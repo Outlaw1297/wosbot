@@ -38,6 +38,22 @@ Experimental rewards-first workflow; not ready for unattended operation.
 - Normal Cast and no-item recognition must finish inside the 250ms input frame
   budget. A stale result is discarded and another frame checked within five
   seconds; only the verified fresh result can send the single cast tap.
+  After that tap, a fresh cast holds for 3 seconds before any tutorial tap or
+  object tracking. Tracking then starts only when the pause HUD and hook are
+  both visible, or at 35 seconds so the paid stage is still watched. The hold
+  does not spend another bait and does not record the cast. A stage resumed
+  from Pause or Go Fish already waited for its HUD and is not held again.
+  On 9 November 2026 the cast was logged at 19:44:40, the upper-right was
+  tapped three times at 6 seconds, and object tracking overloaded at 16 seconds
+  while the dive was still running. Later casts the same evening were ready at
+  the first check after both a 20-second and a 10-second hold, so the blind
+  wait is 3 seconds. A 20:47 cast was ready at 5.3 seconds and then aborted
+  because more than 256 objects were tracked. The next task pressed Back on
+  the open minigame, which paused the cast, and Initialize started after home
+  was not found. A crowded frame now keeps the objects nearest the hook and
+  stays on the paid cast. Descent follows that hook once its steady top band
+  is known; the old rule only placed the finger there while the hook was above
+  y=250, so the way down had no control while the way up did.
 - Ascent color alone is unreliable: a returning hook can remain green.
   Confirm phase with depth trend and hook evidence. Fish-head contact matters;
   ordinary foreground segmentation does not positively identify heads, species,
@@ -71,6 +87,15 @@ Experimental rewards-first workflow; not ready for unattended operation.
   matched Haul title before tapping. The heading's background light animates;
   freezing its entire region blocked a live 20/20 haul despite correct OCR.
   Receipt time alone does not prove capture latency.
+- A first-time catch can cover the round or the overview with one Guide card,
+  and the next new catch shows another. On 9 November 2026 the Sea Urchin card
+  read "Congratulations on earning a new Guide!" around y=250-280 and
+  "Tap anywhere to continue" around y=890-920, and the Toadfish card used the
+  same lines. The heading is enough when it says a new Guide; the continue
+  line can be missed. One fresh frame is tapped on that hint, without a second
+  read that would let the frame go stale. Up to eight cards are cleared. This
+  does not spend bait. The 9 November 20:40 haul never logged a dismissal, and
+  the Toadfish card stayed up.
 
 ## Settings and retries
 

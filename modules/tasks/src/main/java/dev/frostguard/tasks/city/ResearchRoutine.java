@@ -181,9 +181,10 @@ public ResearchRoutine(AccountDescriptor profile, TpDailyTaskEnum tpTask) {
                     Duration recheckDelay = ResearchTimerPolicy.recheckDelay(busyTime);
                     LocalDateTime rescheduleTime = LocalDateTime.now().plus(recheckDelay);
                     logInfo(routineLogResearchLine("Research busy for "
-                            + formatDuration(busyTime)
+                            + GameTimeUtils.formatDuration(busyTime)
                             + ". Planning next run at half time in "
-                            + formatDuration(recheckDelay) + "."));
+                            + GameTimeUtils.formatDuration(recheckDelay)
+                            + " (" + rescheduleTime + ")."));
                     this.reschedule(rescheduleTime);
                 } else {
                     scheduleUnknownQueueRetry("remaining time OCR returned no valid duration");
@@ -248,9 +249,9 @@ public ResearchRoutine(AccountDescriptor profile, TpDailyTaskEnum tpTask) {
                     LocalDateTime rescheduleTime = LocalDateTime.now().plus(recheckDelay);
 
                     logInfo(routineLogResearchLine("Research time is "
-                            + formatDuration(researchTime)
+                            + GameTimeUtils.formatDuration(researchTime)
                             + ". Planning next run at half time in "
-                            + formatDuration(recheckDelay) + "."));
+                            + GameTimeUtils.formatDuration(recheckDelay) + "."));
                     logInfo(routineLogResearchLine("Research task completed. Planning next run for: " + rescheduleTime));
                     this.reschedule(rescheduleTime);
                     return;
@@ -368,11 +369,6 @@ private void rescheduleShortResearchRetry() {
         LocalDateTime retryAt = LocalDateTime.now().plusSeconds(COMPLETED_RESEARCH_RETRY_SECONDS);
         logInfo(routineLogResearchLine("Planning next research check for: " + retryAt));
         this.reschedule(retryAt);
-    }
-
-private static String formatDuration(Duration duration) {
-        return String.format("%02d:%02d:%02d",
-                duration.toHours(), duration.toMinutesPart(), duration.toSecondsPart());
     }
 
 private boolean openResearchTree() {

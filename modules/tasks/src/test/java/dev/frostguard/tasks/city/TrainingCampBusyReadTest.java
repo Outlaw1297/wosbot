@@ -4,6 +4,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNull;
 
 import java.time.Duration;
+import java.time.LocalDateTime;
 import java.util.EnumSet;
 import java.util.Set;
 
@@ -48,5 +49,18 @@ class TrainingCampBusyReadTest {
     void aClockPastOneDayStillCounts() {
         assertEquals(Duration.ofHours(25).plusMinutes(10), TrainingCampBusyRead.fullClock("25:10:00"));
         assertNull(TrainingCampBusyRead.fullClock("07:61:01"));
+    }
+
+    @Test
+    void aBusyBuildingCountdownWaitsUntilThatClock() {
+        LocalDateTime now = LocalDateTime.of(2026, 11, 10, 22, 40);
+
+        assertEquals(Duration.ofHours(14).plusMinutes(55).plusSeconds(25),
+                TrainingCampBusyRead.clockIn("14:55:25"));
+        assertEquals(now.plusHours(14).plusMinutes(55).plusSeconds(25),
+                TrainingCampBusyRead.retryAt(now, "badge 14:55:25"));
+        assertEquals(now.plusMinutes(TrainingCampBusyRead.UNREAD_COUNTDOWN_RETRY_MINUTES),
+                TrainingCampBusyRead.retryAt(now, "not a clock"));
+        assertNull(TrainingCampBusyRead.fullClock("badge 14:55:25"));
     }
 }

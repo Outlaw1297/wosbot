@@ -1,5 +1,6 @@
 package dev.frostguard.tasks.heroes;
 
+import dev.frostguard.engine.nav.SidebarDestination;
 import dev.frostguard.engine.schedule.LaunchPoint;
 
 
@@ -24,6 +25,9 @@ import java.util.*;
  */
 public class ExpertSkillTrainingRoutine extends DelayedTask {
 
+    /** Hat button labeled Expert List on the 11 Nov 2026 expert building. */
+    static final AreaData EXPERT_LIST_BUTTON = new AreaData(new PointData(260, 1165), new PointData(330, 1235));
+
     public ExpertSkillTrainingRoutine(AccountDescriptor profile, TpDailyTaskEnum tpTask) {
         super(profile, tpTask);
     }
@@ -42,29 +46,16 @@ public class ExpertSkillTrainingRoutine extends DelayedTask {
             return;
         }
 
-        // Navigate to experts screen
-        marchHelper.openLeftMenuCitySection(true);
-
-        int maxScrollAttempts = 5;
-        ImageSearchResultData trainingExpertButton = null;
-        for (int attempt = 1; attempt <= maxScrollAttempts; attempt++) {
-            swipe(new PointData(255, 477), new PointData(255, 400));
-            sleepTask(500);
-            trainingExpertButton = templateSearchHelper.locatePattern(
-                    TemplatesEnum.LEFT_MENU_EXPERT_TRAINING_BUTTON,
-                    SearchConfig.builder().build());
-            if (trainingExpertButton.isFound()) {
-                break;
-            }
-
-        }
-        if (!trainingExpertButton.isFound()) {
-            logInfo("No training expert found, ending task.");
+        // Learn Skills sits under the Expert header and starts below the first City viewport.
+        // The book icon identifies the row. The arrow on that row opens the building.
+        logInfo("Scrolling the City menu for Learn Skills under Expert");
+        if (!navigationHelper.navigateToSidebarDestination(SidebarDestination.EXPERT_TRAINING)) {
+            logInfo("Learn Skills row was not found under Expert. Retrying in 10 minutes.");
             reschedule(LocalDateTime.now().plusMinutes(10));
+            marchHelper.closeLeftMenu();
             return;
         }
-        tapInside(trainingExpertButton);
-        sleepTask(2000);
+        logInfo("Expert building opened.");
 
         ImageSearchResultData speedUpButton = templateSearchHelper.locatePattern(
                 TemplatesEnum.EXPERT_TRAINING_SPEEDUP_ICON,
@@ -89,19 +80,15 @@ public class ExpertSkillTrainingRoutine extends DelayedTask {
             reschedule(LocalDateTime.now().plus(trainingTime));
             return;
         }
-        // scroll down to normalize position
-        for (int i = 0; i < 2; i++) {
-            emuManager.swipeScreen(EMULATOR_NUMBER, new PointData(358, 1000), new PointData(258, 100));
-        }
+        // The hat opens the list. Badges are read there. A fixed tap at the old
+        // building point closes the list before those badges can be read.
+        logInfo("Opening Expert List.");
+        tapInside(EXPERT_LIST_BUTTON.topLeft(), EXPERT_LIST_BUTTON.bottomRight(), 1, 1000);
+        logInfo("Searching Expert List for badges.");
 
-        // enter on cyrille
-        tapInside(new PointData(151, 414), new PointData(227, 465), 3, 1000);
-
-        // map the available experts to not over loop on experts that we don't have
         HashMap<EXPERTS, Boolean> expertAvailabilityMap = new HashMap<>();
-        List<EXPERTS> expertsOrderList = new ArrayList<>(); // To keep track of the order of detected experts
-        // search all expert badges to know which experts we have, we must search 1 by 1
-        // then cling on change expert button (right arrow)
+        HashMap<EXPERTS, PointData> expertListBadges = new HashMap<>();
+        List<EXPERTS> expertsOrderList = new ArrayList<>();
 
         TemplatesEnum[] expertBadges = {
                 TemplatesEnum.EXPERT_TRAINING_CYRILLE_BADGE,
@@ -112,38 +99,24 @@ public class ExpertSkillTrainingRoutine extends DelayedTask {
                 TemplatesEnum.EXPERT_TRAINING_FABIAN_BADGE
         };
 
-        for (int i = 0; i < 10; i++) {
-            Optional<BadgeSearchResult> foundResult = Arrays.stream(expertBadges)
-                    .parallel()
-                    .map(expertBadge -> {
-                        ImageSearchResultData badge = templateSearchHelper.locatePattern(
-                                expertBadge,
-                                SearchConfig.builder()
-                                        .withThreshold(90)
-                                        .withMaxAttempts(2)
-                                        .build());
-                        EXPERTS expert = getExpertFromTemplate(expertBadge);
-                        return new BadgeSearchResult(badge, expert, expertBadge);
-                    })
-                    .filter(result -> result.badge.isFound())
-                    .findAny();
-
-            if (foundResult.isPresent()) {
-                BadgeSearchResult result = foundResult.get();
-                boolean alreadyAvailable = expertAvailabilityMap.getOrDefault(result.expert, false);
-
-                if (alreadyAvailable) {
-                    break;
-                }
-                expertsOrderList.add(result.expert);
-                expertAvailabilityMap.put(result.expert, true);
+        for (TemplatesEnum expertBadge : expertBadges) {
+            ImageSearchResultData badge = templateSearchHelper.locatePattern(
+                    expertBadge,
+                    SearchConfig.builder()
+                            .withThreshold(75)
+                            .withMaxAttempts(1)
+                            .withCoordinates(new PointData(0, 620), new PointData(719, 1180))
+                            .build());
+            EXPERTS expert = getExpertFromTemplate(expertBadge);
+            if (badge.isFound() && badge.getPoint() != null) {
+                expertsOrderList.add(expert);
+                expertAvailabilityMap.put(expert, true);
+                expertListBadges.put(expert, badge.getPoint());
+                logInfo(expert + " badge is on Expert List at ("
+                        + badge.getPoint().getX() + ", " + badge.getPoint().getY() + ").");
             } else {
-                Arrays.stream(expertBadges)
-                        .map(this::getExpertFromTemplate)
-                        .forEach(expert -> expertAvailabilityMap.putIfAbsent(expert, false));
+                expertAvailabilityMap.put(expert, false);
             }
-            tapNear(new PointData(671, 650)); // right arrow to change expert
-            sleepTask(300);
         }
 
         long availableCount = expertAvailabilityMap.values().stream().filter(Boolean::booleanValue).count();
@@ -186,13 +159,17 @@ public class ExpertSkillTrainingRoutine extends DelayedTask {
 
                 // Detect current expert by checking which badge is visible
                 if (currentExpert == null) {
-                    currentExpert = detectCurrentExpert();
-                    if (currentExpert != null) {
-                        logInfo("Detected current expert: " + currentExpert);
-                    } else {
-                        logWarning("Could not detect current expert. Assuming first expert in detected order.");
-                        currentExpert = expertsOrderList.isEmpty() ? EXPERTS.CYRILLE : expertsOrderList.get(0);
+                    PointData listBadge = expertListBadges.get(expert);
+                    if (listBadge == null) {
+                        logInfo("Expert List has no badge for " + expert + ". Skipping "
+                                + priorityItem.getName() + ".");
+                        continue;
                     }
+                    logInfo("Opening " + expert + " from Expert List at ("
+                            + listBadge.getX() + ", " + listBadge.getY() + ").");
+                    tapNear(listBadge);
+                    sleepTask(1000);
+                    currentExpert = expert;
                 }
 
                 // Calculate how many taps are needed using the dynamically detected order
@@ -219,8 +196,8 @@ public class ExpertSkillTrainingRoutine extends DelayedTask {
                                 .build());
 
                 if (!expertBadgeResult.isFound()) {
-                    logWarning("Could not verify navigation to expert: " + expert
-                            + ". Badge not found. Skipping skill: " + priorityItem.getName());
+                    logInfo("Could not verify navigation to expert: " + expert
+                            + ". Badge not found. Skipping skill: " + priorityItem.getName() + ".");
                     continue;
                 }
 

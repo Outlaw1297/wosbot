@@ -108,6 +108,7 @@ import org.kordamp.ikonli.Ikon;
 public class LauncherLayoutController implements IProfileLoadListener, StaminaChangeListener {
 
     private static LauncherLayoutController instance;
+    private TelegramLayoutController telegramLayoutController;
 
     final private Map<String, Object> moduleControllers = new HashMap<>();
     @FXML
@@ -243,7 +244,9 @@ public class LauncherLayoutController implements IProfileLoadListener, StaminaCh
         initializeProfileComboBox();
         initializeModules();
         initializeExternalLibraries();
-        initializeTelegramBot();
+        if (initializeTelegramBot()) {
+            confirmTelegramStartup();
+        }
         showVersion();
         updateWindowTitle();
         initializeUptime();
@@ -369,10 +372,11 @@ public class LauncherLayoutController implements IProfileLoadListener, StaminaCh
         }
     }
 
-    private void initializeTelegramBot() { /* internal */
+    private boolean initializeTelegramBot() { /* internal */
+        dev.frostguard.engine.service.TelegramWatcherLauncher.closeOtherChannelWatchers();
         HashMap<String, String> cfg = ConfigService.obtain().loadGlobalSettings();
         if (null == cfg)
-            return;
+            return false;
         boolean enabled = Boolean.parseBoolean(
                 cfg.getOrDefault(ConfigurationKeyEnum.TELEGRAM_BOT_ENABLED_BOOL.name(), "false"));
         String token = cfg.getOrDefault(ConfigurationKeyEnum.TELEGRAM_BOT_TOKEN_STRING.name(), "");
@@ -380,10 +384,28 @@ public class LauncherLayoutController implements IProfileLoadListener, StaminaCh
         if (enabled && !token.isBlank()) {
             long chatId = chatIdStr.isBlank() ? 0L : Long.parseLong(chatIdStr);
             TelegramBotService.getInstance().start(token, chatId);
-            
+
             // Auto-start watcher
             dev.frostguard.engine.service.TelegramWatcherLauncher.startWatcherIfNotRunning();
+            return true;
         }
+        return false;
+    }
+
+    private void confirmTelegramStartup() {
+        if (telegramLayoutController != null) {
+            telegramLayoutController.showStartupCheckPending();
+        }
+        Thread.ofVirtual().start(() -> {
+            dev.frostguard.engine.service.TelegramWatcherLauncher.TelegramStartupCheck check =
+                    dev.frostguard.engine.service.TelegramWatcherLauncher.confirmAtStartup();
+            Platform.runLater(() -> {
+                if (telegramLayoutController != null) {
+                    telegramLayoutController.showStartupCheck(
+                            check.commandsReady(), check.watcherRunning());
+                }
+            });
+        });
     }
 
     private void showVersion() { /* internal */
@@ -589,8 +611,8 @@ public class LauncherLayoutController implements IProfileLoadListener, StaminaCh
         EmuConfigLayoutController configCtrl = new EmuConfigLayoutController();
         Parent configPane = loadNode("EmuConfigLayout", configCtrl);
 
-        TelegramLayoutController telegramCtrl = new TelegramLayoutController();
-        Parent telegramPane = loadNode("TelegramLayout", telegramCtrl);
+        telegramLayoutController = new TelegramLayoutController();
+        Parent telegramPane = loadNode("TelegramLayout", telegramLayoutController);
 
         UpdateLayoutController updateCtrl = new UpdateLayoutController();
         Parent updatePane = loadNode("UpdateLayout", updateCtrl);

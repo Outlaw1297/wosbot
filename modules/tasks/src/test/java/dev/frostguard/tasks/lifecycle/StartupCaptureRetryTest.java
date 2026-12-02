@@ -38,7 +38,8 @@ class StartupCaptureRetryTest {
         assertEquals(List.of(StartupCaptureRetry.RETRY_DELAY_MS), sleeps);
         assertTrue(logs.getFirst().contains("captureAttempt=1/3"));
         assertTrue(logs.getFirst().contains("serial=127.0.0.1:16416"));
-        assertTrue(logs.getFirst().contains("retry fresh frame after 500 ms"));
+        assertTrue(logs.getFirst().contains(
+                "retry fresh frame after " + StartupCaptureRetry.RETRY_DELAY_MS + " ms"));
         assertTrue(logs.getLast().contains("outcome=fresh frame captured"));
     }
 

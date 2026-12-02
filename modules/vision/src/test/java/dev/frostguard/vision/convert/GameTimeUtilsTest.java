@@ -21,6 +21,33 @@ class GameTimeUtilsTest {
     }
 
     @Test
+    void readsADayTimerWhenTheDayLetterIsMisread() {
+        Duration expected = Duration.ofDays(1).plusHours(3).plusMinutes(49).plusSeconds(49);
+
+        assertTrue(GameTimeUtils.isAcceptedFormat("1403:49:49"));
+        assertEquals(expected, GameTimeUtils.parseDuration("1403:49:49"));
+        assertEquals(expected, GameTimeUtils.parseDuration("103:49:49"));
+        assertEquals(
+                Duration.ofDays(1).plusHours(3).plusMinutes(25).plusSeconds(57),
+                GameTimeUtils.parseDuration("Id 03:25:57"));
+        assertEquals(
+                Duration.ofDays(1).plusHours(3).plusMinutes(25).plusSeconds(57),
+                GameTimeUtils.parseDuration("1d 03:25:57"));
+        assertEquals(Duration.ofHours(12).plusMinutes(34).plusSeconds(56),
+                GameTimeUtils.parseDuration("12:34:56"));
+    }
+
+    @Test
+    void formatsDurationsOfADayOrMoreWithADayCount() {
+        assertEquals("4 days 04:46:55", GameTimeUtils.formatDuration(
+                Duration.ofDays(4).plusHours(4).plusMinutes(46).plusSeconds(55)));
+        assertEquals("2 days 02:23:27", GameTimeUtils.formatDuration(
+                Duration.ofHours(50).plusMinutes(23).plusSeconds(27)));
+        assertEquals("1 day 00:00:00", GameTimeUtils.formatDuration(Duration.ofDays(1)));
+        assertEquals("00:30:00", GameTimeUtils.formatDuration(Duration.ofMinutes(30)));
+    }
+
+    @Test
     void formatsSingularAndPluralDaysGrammatically() {
         assertTrue(GameTimeUtils.formatCountdown(LocalDateTime.now().plusDays(1).plusMinutes(1))
                 .startsWith("1 day "));

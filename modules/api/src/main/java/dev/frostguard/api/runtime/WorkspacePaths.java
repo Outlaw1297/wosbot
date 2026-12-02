@@ -93,6 +93,7 @@ public record WorkspacePaths(Path root, RuntimeChannel channel) {
     public Path watcher() { return root.resolve("watcher"); }
     public Path watcherConfig() { return watcher().resolve("telegram-watcher.properties"); }
     public Path watcherLock() { return watcher().resolve("watcher.lock"); }
+    public Path watcherPid() { return watcher().resolve("watcher.pid"); }
     public Path applicationLock() { return root.resolve("frostguard.lock"); }
 
     public String identity() {

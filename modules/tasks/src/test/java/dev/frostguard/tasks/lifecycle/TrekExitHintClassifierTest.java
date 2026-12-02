@@ -2,6 +2,7 @@ package dev.frostguard.tasks.lifecycle;
 
 import dev.frostguard.api.domain.RawImageData;
 import dev.frostguard.api.domain.PointData;
+import dev.frostguard.engine.nav.CommonGameAreas;
 import dev.frostguard.engine.nav.CommonOCRSettings;
 import dev.frostguard.vision.ocr.OcrEngine;
 import dev.frostguard.vision.ocr.OcrException;
@@ -49,6 +50,22 @@ class TrekExitHintClassifierTest {
         TrekExitHintClassifier.Evidence evidence = TrekExitHintClassifier.inspect(ocr);
         assertTrue(evidence.detected(), () -> "OCR='" + ocr + "', normalized='"
                 + evidence.normalizedText() + "'");
+    }
+
+    @Test
+    void recognizesTheChampionshipIntroExitLineAboveTheTrekBand() throws IOException, OcrException {
+        BufferedImage fixture = image("/alliance/alliance-championship-intro-20261109.png");
+        PointData topLeft = CommonGameAreas.ALLIANCE_CHAMPIONSHIP_INTRO_EXIT_OCR_AREA.topLeft();
+        PointData bottomRight = CommonGameAreas.ALLIANCE_CHAMPIONSHIP_INTRO_EXIT_OCR_AREA.bottomRight();
+        String ocr = OcrEngine.recognizeText(rawRgbaFrame(fixture),
+                topLeft,
+                bottomRight,
+                CommonOCRSettings.STARTUP_EXIT_HINT_SETTINGS);
+
+        TrekExitHintClassifier.Evidence evidence = TrekExitHintClassifier.inspect(ocr);
+        assertTrue(evidence.detected(), () -> "OCR='" + ocr + "', normalized='"
+                + evidence.normalizedText() + "'");
+        assertFalse(TrekExitHintClassifier.inspect(recognizeLowerBand(fixture, 1160)).detected());
     }
 
     @Test

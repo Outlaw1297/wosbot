@@ -22,7 +22,9 @@ class GatherResourceStripScrollTest {
         assertTrue(GatherRoutine.RES_TAB_LEFT_FROM.getX() < GatherRoutine.RES_TAB_LEFT_TO.getX());
         assertTrue(GatherRoutine.RES_TAB_RIGHT_FROM.getX() > GatherRoutine.RES_TAB_RIGHT_TO.getX());
         assertEquals(GatherRoutine.RES_TAB_RIGHT_FROM.getY(), GatherRoutine.RES_TAB_RIGHT_TO.getY());
-        assertEquals(250, GatherRoutine.RES_TAB_SWIPE_DURATION_MS);
+        assertEquals(700, GatherRoutine.RES_TAB_SWIPE_DURATION_MS);
+        assertEquals(120, GatherRoutine.RES_TAB_LEFT_TO.getX() - GatherRoutine.RES_TAB_LEFT_FROM.getX());
+        assertEquals(120, GatherRoutine.RES_TAB_RIGHT_FROM.getX() - GatherRoutine.RES_TAB_RIGHT_TO.getX());
         assertEquals(2, GatherRoutine.RES_TAB_EDGE_STABLE_CONFIRMATIONS);
     }
 

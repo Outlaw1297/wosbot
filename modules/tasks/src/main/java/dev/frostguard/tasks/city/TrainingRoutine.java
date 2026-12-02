@@ -64,9 +64,10 @@ private static final PointData TRAIN_TIME_STARTED_TOP_LEFT_MS = new PointData(43
 
 private static final PointData TRAIN_TIME_STARTED_BOTTOM_RIGHT_MS = new PointData(584, 1028);
 
-private static final PointData PROMOTION_TIME_TOP_LEFT_MS = new PointData(398, 897);
+    // The promotion clock is on the blue button before it is pressed. Measured (467, 890)-(595, 937) as "1 14:32:19".
+private static final PointData PROMOTION_TIME_TOP_LEFT_MS = new PointData(460, 885);
 
-private static final PointData PROMOTION_TIME_BOTTOM_RIGHT_MS = new PointData(642, 935);
+private static final PointData PROMOTION_TIME_BOTTOM_RIGHT_MS = new PointData(610, 945);
 
 private static final PointData MINISTRY_TIME_TOP_LEFT_MS = new PointData(397, 1069);
 
@@ -700,11 +701,10 @@ private void scrollToNextTroopTypeFlow() {
     }
 
 private void resetTroopListToStartFlow() {
-        logDebug(routineLogTrainingLine("Resetting troop list to the start."));
-        swipe(TROOP_LIST_LEFT_VALUE, TROOP_LIST_RIGHT_VALUE);
-        swipe(TROOP_LIST_LEFT_VALUE, TROOP_LIST_RIGHT_VALUE);
-        sleepTask(200);
-
+        logInfo(routineLogTrainingLine("Scrolling the troop tier bar to the left for the lower tiers."));
+        swipe(new PointData(120, 773), new PointData(640, 773), 800);
+        swipe(new PointData(120, 773), new PointData(640, 773), 800);
+        sleepTask(400);
     }
 
 private List<Integer> locateUnknownQueueIndices(List<QueueSlot> results) {

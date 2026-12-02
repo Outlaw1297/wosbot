@@ -117,6 +117,7 @@ public class TaskDispatcher implements PreemptionListener, StaminaChangeListener
         monitor.registerInjectionRule(new dev.frostguard.engine.schedule.inject.HelpAllianceInjectionRule());
         monitor.registerInjectionRule(new dev.frostguard.engine.schedule.inject.FurnaceUpgradeInjectionRule());
 
+        EmulatorRotations.resetAll();
         LoggingService.obtain().emit(TpMessageSeverityEnum.INFO, "TaskDispatcher", "-", "Launching all queues");
         log.info("Launching all queues");
 

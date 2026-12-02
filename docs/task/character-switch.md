@@ -1,10 +1,21 @@
 # Character Switch Constraints
 
-Chief Profile OCR runs only after the Settings control is visible. Name and ID
-regions stay stacked with the name strip above the ID row; a higher fallback
-name box is tried when the primary strip still OCR's `ID …`. Digit runs shorter
-than six characters are rejected as furnace or power bleed rather than a
-character ID.
+Chief Profile OCR runs only after the Settings control is visible. On the
+measured 720x1280 name plate the name glyphs sit around y=849-868 and x=301-533,
+and the ID row sits around y=901-927 out to x=488. The name box covers that
+glyph band instead of ending early and cutting the letters off. The ID box
+reaches the last digits instead of stopping at x=430. A higher fallback name
+box is tried when the primary strip still OCR's `ID …`. Alliance tags in
+brackets are left in the OCR alphabet and ignored when comparing names. A roster
+read that glues the tag to the name and drops one letter still matches, as in
+`jiREXILi Mike` and `iREXIL Mike` for Lil Mike. The roster name box stays on
+the name line: on the 30 Nov 2026 emulator 18 list, furnace anchor y=682, the
+clean read was `(212,629)-(398,665)`. A box out to x=500 and down onto the
+furnace label pulled the checkmark into the name. Digit
+runs shorter than six characters are rejected as furnace or power bleed rather
+than a character ID. A configured ID also matches when the OCR text is that
+ID plus one trailing digit, which is the copy icon beside the ID row. That
+ID match verifies the account when the name line is misread.
 
 The home/World avatar tap uses the measured top-left control
 `(0,1)-(92,78)` on 720x1280, above the stamina HUD band. Startup overlays left

@@ -67,7 +67,6 @@ public class MercenaryEventRoutine extends DelayedTask {
         if (!staminaHelper.checkStaminaAndMarchesOrReschedule(minStaminaLevel, refreshStaminaLevel, this))
             return;
 
-        boolean tabWasAbsent = false;
         int attempt = 0;
         while (attempt < 2) {
             EventMenuOpenResult opened = openMercenaryMenu();
@@ -77,7 +76,10 @@ public class MercenaryEventRoutine extends DelayedTask {
                 return;
             }
             if (opened == EventMenuOpenResult.TAB_ABSENT) {
-                tabWasAbsent = true;
+                sleepTask(300);
+                pressBack();
+                respondToMenu(EventMenuOpenResult.TAB_ABSENT);
+                return;
             }
             logDebug("Navigation to Mercenary event failed, attempt " + (attempt + 1));
             sleepTask(300);
@@ -85,7 +87,7 @@ public class MercenaryEventRoutine extends DelayedTask {
             attempt++;
         }
 
-        respondToMenu(tabWasAbsent ? EventMenuOpenResult.TAB_ABSENT : EventMenuOpenResult.PANEL_CLOSED);
+        respondToMenu(EventMenuOpenResult.PANEL_CLOSED);
     }
 
     private void handleMercenaryEvent() {
@@ -257,7 +259,9 @@ public class MercenaryEventRoutine extends DelayedTask {
         EventMenuOpenResult opened = navigationHelper.openEventMenu(EventMenu.MERCENARY);
 
         if (opened != EventMenuOpenResult.REACHED) {
-            logWarning("Failed to navigate to Mercenary event");
+            if (opened != EventMenuOpenResult.TAB_ABSENT) {
+                logWarning("Failed to navigate to Mercenary event");
+            }
             return opened;
         }
 
@@ -278,16 +282,11 @@ public class MercenaryEventRoutine extends DelayedTask {
             return;
         }
 
-        EventMenuRetryState.Choice choice = menuRetry.choose(LocalDateTime.now(), GameTimeUtils.dailyResetTime());
-        String snapshot = diagnosticSnapshot("event-navigation");
-        if (!choice.resting()) {
-            logWarning("Mercenary event tab was not in view. One more menu visit at " + stamp(choice.at())
-                    + "; " + snapshot + ".");
-        } else {
-            logWarning("Mercenary event tab was still not in view after the extra menu visit. Next visit at "
-                    + stamp(choice.at()) + "; hunt was not completed; " + snapshot + ".");
-        }
-        reschedule(choice.at());
+        menuRetry.found();
+        LocalDateTime next = GameTimeUtils.dailyResetTime();
+        logInfo("Mercenary event is not active. Its tab was not on the Events strip after scrolling. Next check at "
+                + stamp(next) + ".");
+        reschedule(next);
     }
 
     void respondToOpenedScreen(boolean huntControlPresent) {

@@ -11,6 +11,7 @@ import java.nio.channels.FileLock;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardOpenOption;
+import java.time.Duration;
 import java.util.Optional;
 import java.util.Properties;
 
@@ -73,5 +74,70 @@ class TelegramWatcherLauncherTest {
         }
 
         assertFalse(TelegramWatcherLauncher.isWatcherRunning(lockPath));
+    }
+
+    @Test
+    void startupCheckDoesNotReportAWatcherThatNeverTakesTheLock() {
+        assertFalse(TelegramWatcherLauncher.awaitRunning(Duration.ofMillis(250)));
+    }
+
+    @Test
+    void stopOnExitStaysOffUntilTheWorkspaceAsksForIt() throws Exception {
+        Path config = tempDir.resolve("telegram-watcher.properties");
+        assertFalse(TelegramWatcherLauncher.stopOnExitEnabled(config));
+
+        Properties properties = new Properties();
+        properties.setProperty("stopOnExit", "true");
+        try (OutputStream output = Files.newOutputStream(config)) {
+            properties.store(output, "test");
+        }
+
+        assertTrue(TelegramWatcherLauncher.stopOnExitEnabled(config));
+    }
+
+    @Test
+    void recordedWatcherMustBeTheSameExecutable() {
+        Path devWatcher = tempDir.resolve("FrostguardNightlyDevWatcher.exe");
+        Path nightlyWatcher = tempDir.resolve("FrostguardNightlyWatcher.exe");
+
+        assertTrue(TelegramWatcherLauncher.sameExecutable(devWatcher.toString(), devWatcher.toString()));
+        assertFalse(TelegramWatcherLauncher.sameExecutable(devWatcher.toString(), nightlyWatcher.toString()));
+        assertFalse(TelegramWatcherLauncher.sameExecutable("", devWatcher.toString()));
+    }
+
+    @Test
+    void nightlyDevClaimsTheBotFromTheOtherChannelWatchers() {
+        Path own = tempDir.resolve("FrostguardNightlyDevWatcher.exe");
+        String workspace = "C:\\frostguard\\workspaces\\nightly_dev\\default";
+
+        assertTrue(TelegramWatcherLauncher.isOtherChannelWatcher(
+                tempDir.resolve("FrostguardNightlyWatcher.exe").toString(), "", own, workspace));
+        assertTrue(TelegramWatcherLauncher.isOtherChannelWatcher(
+                tempDir.resolve("FrostguardWatcher.exe").toString(), "", own, workspace));
+        assertFalse(TelegramWatcherLauncher.isOtherChannelWatcher(own.toString(), "", own, workspace));
+        assertFalse(TelegramWatcherLauncher.isOtherChannelWatcher(
+                tempDir.resolve("Frostguard Nightly Dev.exe").toString(), "", own, workspace));
+        assertTrue(TelegramWatcherLauncher.isOtherChannelWatcher(
+                "C:\\java\\java.exe",
+                "java -cp app dev.frostguard.watcher.TelegramWatcher",
+                own, workspace));
+        assertFalse(TelegramWatcherLauncher.isOtherChannelWatcher(
+                "C:\\java\\java.exe",
+                "java dev.frostguard.watcher.TelegramWatcher " + workspace,
+                own, workspace));
+        assertEquals(tempDir.resolve("FrostguardNightlyWatcher.exe").toString(),
+                TelegramWatcherLauncher.commandFromLine(
+                        "\"" + tempDir.resolve("FrostguardNightlyWatcher.exe") + "\""));
+    }
+
+    @Test
+    void refusesToStopALiveProcessThatIsNotTheRecordedWatcher() throws Exception {
+        Path pidFile = tempDir.resolve("watcher.pid");
+        Files.writeString(pidFile, ProcessHandle.current().pid() + "\n"
+                + tempDir.resolve("not-the-watcher.exe") + "\n");
+
+        assertFalse(TelegramWatcherLauncher.stopRecordedWatcher(pidFile));
+        assertTrue(ProcessHandle.current().isAlive());
+        assertTrue(Files.exists(pidFile));
     }
 }

@@ -11,18 +11,23 @@ public class QueuedEmulatorTask implements Comparable<QueuedEmulatorTask> {
     final Long arrivalTimestampNs;
     final Long associatedProfileId;
     final String targetDeviceIndex;
+    final long turnOrder;
 
-    public QueuedEmulatorTask(Thread workerThread, AccountDescriptor profile) {
+    public QueuedEmulatorTask(Thread workerThread, AccountDescriptor profile, long turnOrder) {
         this.workerThread = workerThread;
         this.schedulingPriority = profile.getPriority();
         this.associatedProfileId = profile.getId();
         this.arrivalTimestampNs = System.nanoTime();
         this.targetDeviceIndex = profile.getEmulatorNumber();
+        this.turnOrder = turnOrder;
     }
 
-    // Higher priority = earlier service. Equal priorities use FIFO order.
+    // A profile that already finished a turn waits behind profiles that have not.
+    // Equal turns keep the higher profile priority first, then arrival time.
     @Override
     public int compareTo(QueuedEmulatorTask other) {
+        int byTurn = Long.compare(this.turnOrder, other.turnOrder);
+        if (byTurn != 0) return byTurn;
         int byPriority = Long.compare(other.schedulingPriority, this.schedulingPriority);
         if (byPriority != 0) return byPriority;
         return Long.compare(this.arrivalTimestampNs, other.arrivalTimestampNs);

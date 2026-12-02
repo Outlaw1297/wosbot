@@ -94,15 +94,15 @@ public class GatherRoutine extends DelayedTask {
     private static final PointData SEARCH_BTN_BR = new PointData(67, 898);
     // Resource-type strip ignores Instant default swipes; seek like Events/Deals.
     static final AreaData RES_TAB_STRIP_AREA = AreaData.of(1, 838, 715, 982);
-    static final PointData RES_TAB_LEFT_FROM = new PointData(80, 913);
-    static final PointData RES_TAB_LEFT_TO = new PointData(620, 913);
-    static final PointData RES_TAB_RIGHT_FROM = new PointData(678, 913);
-    static final PointData RES_TAB_RIGHT_TO = new PointData(200, 913);
-    // Shared with Events/Deals strip seek; 500ms skipped resource tabs.
-    static final int RES_TAB_SWIPE_DURATION_MS = 250;
+    static final PointData RES_TAB_LEFT_FROM = new PointData(300, 913);
+    static final PointData RES_TAB_LEFT_TO = new PointData(420, 913);
+    static final PointData RES_TAB_RIGHT_FROM = new PointData(520, 913);
+    static final PointData RES_TAB_RIGHT_TO = new PointData(400, 913);
+    // Shared with Events/Deals. A long 250ms pull skipped tabs; 120px over 700ms does not.
+    static final int RES_TAB_SWIPE_DURATION_MS = 700;
     static final long RES_TAB_SETTLE_MS = 700L;
     static final int RES_TAB_EDGE_STABLE_CONFIRMATIONS = 2;
-    static final int RES_TAB_MAX_SWIPES_PER_DIRECTION = 8;
+    static final int RES_TAB_MAX_SWIPES_PER_DIRECTION = 12;
     private static final PointData LEVEL_DISPLAY_TL = new PointData(78, 991);
     private static final PointData LEVEL_DISPLAY_BR = new PointData(474, 1028);
     private static final PointData LEVEL_SLIDER_START = new PointData(435, 1052);
@@ -723,6 +723,7 @@ public class GatherRoutine extends DelayedTask {
     }
 
     private boolean openSearchMenu() {
+        navigationHelper.collapseExpandedMarchPanelIfPresent();
         tapInside(SEARCH_BTN_TL, SEARCH_BTN_BR);
         sleepTask(2000);
         // Rewind left once so later right-seek does not miss tiles that opened mid-strip.

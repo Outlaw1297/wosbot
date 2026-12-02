@@ -1,6 +1,6 @@
 package dev.frostguard.tasks.events;
 
-import dev.frostguard.engine.helper.NavigationHelper.DealsTarget;
+import dev.frostguard.engine.helper.NavigationHelper.DealsDestinationResult;
 import dev.frostguard.vision.convert.GameTimeUtils;
 import dev.frostguard.vision.ocr.ResilientOcrExecutor;
 import dev.frostguard.api.configs.TemplatesEnum;
@@ -36,12 +36,17 @@ public class JourneyofLightRoutine extends DelayedTask {
     @Override
     protected void execute() {
 
-        this.textHelper = new ResilientOcrExecutor<>(provider);
-
-        if (!navigationHelper.navigateToDeals(DealsTarget.JOURNEY_OF_LIGHT)) {
+        DealsDestinationResult destination = locateJourneyOfLight();
+        if (destination == DealsDestinationResult.TAB_ABSENT) {
+            leaveInactiveEvent();
+            return;
+        }
+        if (destination != DealsDestinationResult.REACHED) {
             scheduleNavigationRetry("Journey of Light screen was not verified", "event-navigation");
             return;
         }
+
+        this.textHelper = new ResilientOcrExecutor<>(provider);
 
         // Check if the event has ended
         JourneyOfLightEventStatus eventStatus = readEventStatus();
@@ -144,6 +149,22 @@ public class JourneyofLightRoutine extends DelayedTask {
             }
         }
         return "";
+    }
+
+    DealsDestinationResult locateJourneyOfLight() {
+        return navigationHelper.openJourneyOfLight();
+    }
+
+    LocalDateTime inactiveRecheck() {
+        return GameTimeUtils.dailyResetTime();
+    }
+
+    private void leaveInactiveEvent() {
+        consecutiveNavigationFailures = 0;
+        LocalDateTime nextCheck = inactiveRecheck();
+        reschedule(nextCheck);
+        logInfo("Journey of Light is not active. Its tab was not on the Deals strip after scrolling. "
+                + "Next check at " + nextCheck.format(DATETIME_FORMATTER));
     }
 
     private void scheduleNavigationRetry(String reason, String type) {

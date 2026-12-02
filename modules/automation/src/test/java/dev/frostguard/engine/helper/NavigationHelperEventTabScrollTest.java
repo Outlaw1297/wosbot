@@ -25,10 +25,13 @@ class NavigationHelperEventTabScrollTest {
         assertTrue(NavigationHelper.EVENT_TAB_RIGHT_FROM.getX() > NavigationHelper.EVENT_TAB_RIGHT_TO.getX());
         assertEquals(NavigationHelper.EVENT_TAB_RIGHT_FROM.getY(), NavigationHelper.EVENT_TAB_RIGHT_TO.getY());
 
-        assertEquals(250, NavigationHelper.EVENT_TAB_SWIPE_DURATION_MS);
+        assertEquals(700, NavigationHelper.EVENT_TAB_SWIPE_DURATION_MS);
         assertEquals(2, NavigationHelper.EVENT_TAB_EDGE_STABLE_CONFIRMATIONS);
-        assertEquals(14, NavigationHelper.EVENT_TAB_MAX_SWIPES_PER_DIRECTION);
-        assertTrue(NavigationHelper.EVENT_TAB_RIGHT_FROM.getX() - NavigationHelper.EVENT_TAB_RIGHT_TO.getX() >= 300);
+        assertEquals(20, NavigationHelper.EVENT_TAB_MAX_SWIPES_PER_DIRECTION);
+        int leftTravel = NavigationHelper.EVENT_TAB_LEFT_TO.getX() - NavigationHelper.EVENT_TAB_LEFT_FROM.getX();
+        int rightTravel = NavigationHelper.EVENT_TAB_RIGHT_FROM.getX() - NavigationHelper.EVENT_TAB_RIGHT_TO.getX();
+        assertEquals(120, leftTravel);
+        assertEquals(120, rightTravel);
     }
 
     @Test
@@ -48,9 +51,11 @@ class NavigationHelperEventTabScrollTest {
         assertTrue(isInside(searchTopLeft, searchBottomRight, NavigationHelper.DEALS_TAB_RIGHT_FROM));
         assertTrue(isInside(searchTopLeft, searchBottomRight, NavigationHelper.DEALS_TAB_RIGHT_TO));
 
-        assertEquals(250, NavigationHelper.DEALS_TAB_SWIPE_DURATION_MS);
+        assertEquals(700, NavigationHelper.DEALS_TAB_SWIPE_DURATION_MS);
         assertEquals(2, NavigationHelper.DEALS_TAB_EDGE_STABLE_CONFIRMATIONS);
-        assertEquals(14, NavigationHelper.DEALS_TAB_MAX_SWIPES_PER_DIRECTION);
+        assertEquals(20, NavigationHelper.DEALS_TAB_MAX_SWIPES_PER_DIRECTION);
+        assertEquals(120, NavigationHelper.DEALS_TAB_LEFT_TO.getX() - NavigationHelper.DEALS_TAB_LEFT_FROM.getX());
+        assertEquals(120, NavigationHelper.DEALS_TAB_RIGHT_FROM.getX() - NavigationHelper.DEALS_TAB_RIGHT_TO.getX());
     }
 
     private static boolean isInside(PointData topLeft, PointData bottomRight, PointData point) {

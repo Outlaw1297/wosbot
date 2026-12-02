@@ -91,6 +91,9 @@ public class BearTrapLayoutController extends AbstractProfileController {
     private CheckBox checkBoxEnableJoin;
 
     @FXML
+    private CheckBox checkBoxJoinPriority;
+
+    @FXML
     private CheckComboBox<Integer> checkComboBoxJoinFlag;
 
     private List<TimerBinding> timerBindings;
@@ -130,6 +133,7 @@ public class BearTrapLayoutController extends AbstractProfileController {
         checkBoxMappings.put(checkBoxRecallTroops, ConfigurationKeyEnum.BEAR_TRAP_RECALL_TROOPS_BOOL);
         checkBoxMappings.put(checkBoxCallRally, ConfigurationKeyEnum.BEAR_TRAP_CALL_RALLY_BOOL);
         checkBoxMappings.put(checkBoxEnableJoin, ConfigurationKeyEnum.BEAR_TRAP_JOIN_RALLY_BOOL);
+        checkBoxMappings.put(checkBoxJoinPriority, ConfigurationKeyEnum.BEAR_TRAP_JOIN_PRIORITY_BOOL);
 
         registerTextField(textFieldPreparationTime, labelPreparationTimeError,
                 ConfigurationKeyEnum.BEAR_TRAP_PREPARATION_TIME_INT);
@@ -300,6 +304,7 @@ public class BearTrapLayoutController extends AbstractProfileController {
 
         comboBoxRallyFlag.disableProperty().bind(disabledUntilEnabled.or(checkBoxCallRally.selectedProperty().not()));
         checkComboBoxJoinFlag.disableProperty().bind(disabledUntilEnabled.or(checkBoxEnableJoin.selectedProperty().not()));
+        checkBoxJoinPriority.disableProperty().bind(disabledUntilEnabled.or(checkBoxEnableJoin.selectedProperty().not()));
 
         bindManagedVisibility(comboBoxRallyFlag, checkBoxCallRally.selectedProperty());
         bindManagedVisibility(checkComboBoxJoinFlag, checkBoxEnableJoin.selectedProperty());

@@ -2,6 +2,7 @@ package dev.frostguard.tasks.events;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.io.IOException;
@@ -42,21 +43,12 @@ class EventStripMenuVisitTest {
     }
 
     @Test
-    void heroMissionRetriesMissingTabOnThreeVisitsThenWaitsForTheDailyReset() {
+    void heroMissionSkipsUntilTheNextUtcDayWhenTheTabIsMissing() {
         HeroProbe probe = new HeroProbe();
-        for (int attempt = 1; attempt <= 3; attempt++) {
-            probe.respond(EventMenuOpenResult.TAB_ABSENT);
-            if (attempt < 3) {
-                assertTrue(probe.scheduledAt().isAfter(LocalDateTime.now().plusMinutes(4)));
-                assertTrue(probe.scheduledAt().isBefore(LocalDateTime.now().plusMinutes(6)));
-            } else {
-                assertEquals(probe.rest(), probe.scheduledAt());
-            }
-            assertTrue(probe.warning().contains("navigation attempt " + attempt + "/3"));
-            assertEquals(attempt == 3, probe.warning().contains("snapshot=test"));
-        }
+        probe.respond(EventMenuOpenResult.TAB_ABSENT);
         assertEquals(probe.rest(), probe.scheduledAt());
-        assertTrue(probe.warning().contains("navigation attempt 3/3"));
+        assertTrue(probe.warning().contains("not available"));
+        assertTrue(probe.warning().contains(probe.rest().format(java.time.format.DateTimeFormatter.ofPattern("dd-MM-yyyy HH:mm:ss"))));
     }
 
     @Test
@@ -125,9 +117,10 @@ class EventStripMenuVisitTest {
         MobilizationProbe probe = new MobilizationProbe();
         probe.respond(EventMenuOpenResult.TAB_ABSENT);
         assertEquals(probe.rest(), probe.scheduledAt());
-        assertTrue(probe.warning().contains("Skipping until next UTC day"));
-        assertTrue(probe.warning().contains("not completed"));
-        assertTrue(probe.warning().contains("snapshot=test"));
+        assertNull(probe.warning());
+        assertTrue(probe.info().contains("Skipping until next UTC day"));
+        assertTrue(probe.info().contains("not completed"));
+        assertTrue(probe.info().contains("snapshot=test"));
     }
 
     private static void assertOneExtraVisitThenReset(Probe probe) {
@@ -338,6 +331,7 @@ class EventStripMenuVisitTest {
     private static final class MobilizationProbe extends AllianceMobilizationRoutine implements Probe {
         private LocalDateTime scheduledAt;
         private String warning;
+        private String info;
 
         private MobilizationProbe() {
             super(account(), TpDailyTaskEnum.ALLIANCE_MOBILIZATION);
@@ -363,6 +357,10 @@ class EventStripMenuVisitTest {
             return warning;
         }
 
+        private String info() {
+            return info;
+        }
+
         @Override
         protected String diagnosticSnapshot(String type) {
             return "snapshot=test";
@@ -376,6 +374,11 @@ class EventStripMenuVisitTest {
         @Override
         public void logWarning(String message) {
             warning = message;
+        }
+
+        @Override
+        public void logInfo(String message) {
+            info = message;
         }
     }
 

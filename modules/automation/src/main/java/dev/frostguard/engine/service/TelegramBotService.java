@@ -143,6 +143,36 @@ public class TelegramBotService implements BotStateListener {
         return commandServer != null && commandServer.isRunning();
     }
 
+    /** Asks the local command server to identify this workspace. */
+    public boolean localCommandsAnswer() {
+        if (!isRunning()) {
+            return false;
+        }
+        int port = readLocalPort();
+        try {
+            HttpRequest request = HttpRequest.newBuilder()
+                    .uri(URI.create("http://127.0.0.1:" + port + "/pid"))
+                    .timeout(Duration.ofSeconds(2))
+                    .GET()
+                    .build();
+            HttpResponse<String> response = httpClient.send(request, HttpResponse.BodyHandlers.ofString());
+            if (response.statusCode() != 200) {
+                logger.warn("App command server on port {} replied HTTP {}", port, response.statusCode());
+                return false;
+            }
+            JsonNode json = objectMapper.readTree(response.body());
+            boolean sameWorkspace = WorkspacePaths.current().identity()
+                    .equals(json.path("workspaceId").asText());
+            if (!sameWorkspace) {
+                logger.warn("App command server on port {} belongs to another workspace", port);
+            }
+            return sameWorkspace;
+        } catch (Exception failure) {
+            logger.warn("App command server on port {} did not answer: {}", port, failure.getMessage());
+            return false;
+        }
+    }
+
     /** Read localPort from the shared watcher properties file (default 8765). */
     private static int readLocalPort() {
         try {

@@ -73,14 +73,27 @@ public final class GameColors {
                 && red(rgb) < 190;
     }
 
-    /** Saturated blue Intel Execute All control while missions remain runnable. */
+    /**
+     * Vivid blue fill of Intel Execute All. The label includes a changing stamina
+     * count, so a template of the words does not stay on the button.
+     */
     public static boolean isIntelExecuteBlue(int rgb) {
-        return isArenaChallengeBlue(rgb);
+        return blue(rgb) > 200
+                && blue(rgb) > red(rgb) + 80
+                && blue(rgb) > green(rgb) + 40
+                && green(rgb) > 100;
     }
 
     /** Greyed Intel Execute All control after runnable missions are exhausted. */
     public static boolean isIntelExecuteGrey(int rgb) {
         return isArenaChallengeGrey(rgb);
+    }
+
+    /** Green Intel Claim All control while completed missions remain. */
+    public static boolean isIntelClaimGreen(int rgb) {
+        return green(rgb) > 140
+                && green(rgb) > red(rgb) + 25
+                && green(rgb) > blue(rgb) + 15;
     }
 
     /** Dark button shadow/background pixels inside disabled arena challenge buttons. */

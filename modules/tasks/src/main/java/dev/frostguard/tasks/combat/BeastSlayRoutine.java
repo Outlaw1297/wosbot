@@ -81,6 +81,7 @@ public class BeastSlayRoutine extends DelayedTask {
 
 			sleepTask(6000);
 			// Open the creature search menu
+			navigationHelper.collapseExpandedMarchPanelIfPresent();
 			tapInside(new PointData(25, 850), new PointData(67, 898));
 			sleepTask(1500);
 

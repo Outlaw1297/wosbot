@@ -125,6 +125,7 @@ Task-facing code should usually call `TemplateSearchHelper` or `BotOcrEngine` fr
 - `ScheduleService` starts/stops automation, loads profiles/configuration, restores schedules, and publishes bot/queue state.
 - `TaskDispatcher` owns per-profile `TaskQueue` instances and starts queue threads.
 - `TaskQueue` selects ready tasks, executes them, records task state, handles rescheduling, and manages preemption.
+  With another enabled profile, a visit ends when no queued task is due, or when the profile has held the emulator for the configured idle minutes. Due tasks stay due and run on the next turn. A short cooldown is pushed to that idle limit so the profile does not take the emulator back early. A longer cooldown keeps its time. The profile then goes to the back of the queue. A profile that has sat idle with no slot for the same limit joins the queue and is started on its turn. The emulator stays open when another profile on it has work due. A profile alone still uses the idle window. The max-active-time cap can still end a visit early.
 - `DelayedTask` is the base class for all Java automation tasks.
 - Helper classes such as `NavigationHelper`, `MarchHelper`, `StaminaHelper`, and `TemplateSearchHelper` provide reusable game operations.
 - Services such as `ProfileService`, `ConfigService`, `TaskManagementService`, `LoggingService`, and `StatisticsService` coordinate shared state.

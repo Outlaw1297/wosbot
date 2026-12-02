@@ -10,6 +10,13 @@ available. A missing or irregular track is unknown, not completion.
 The saved complete frame originated on a Pixel 9 at 1080×2424; scale it to
 720×1616 and crop the bottom 720×1280 before comparing coordinates.
 
+The tab can open while the event is still a preview. On the 9 November 2026
+720x1280 frame, "Event Coming Soon" sits over the artwork around y=796-812 and
+the white clock is directly under it around y=834-866. That page has no reward
+track. Recognize the heading, wait until the clock plus one minute, and do not
+pause or spend a progress visit. An unreadable clock rechecks in 30 minutes.
+A missing track on any other page remains unknown.
+
 Navigation and unknown progress each have a three-visit budget per profile.
 The last failure timestamp is stored in UTC and compared with the game's 00:00
 UTC daily reset, including after a bot restart. An unreadable bar does not prove

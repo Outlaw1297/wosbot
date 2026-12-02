@@ -1,5 +1,6 @@
 package dev.frostguard.tasks.city;
 
+import dev.frostguard.api.configs.ConfigurationKeyEnum;
 import dev.frostguard.api.configs.TpDailyTaskEnum;
 import dev.frostguard.api.configs.TemplatesEnum;
 import dev.frostguard.api.domain.*;
@@ -14,6 +15,7 @@ import dev.frostguard.engine.nav.SidebarSection;
 import dev.frostguard.engine.schedule.DelayedTask;
 import dev.frostguard.engine.schedule.LaunchPoint;
 import dev.frostguard.vision.convert.GameTimeUtils;
+import dev.frostguard.vision.convert.ImageConverter;
 import java.time.Duration;
 import java.time.LocalDateTime;
 import java.util.ArrayList;
@@ -51,6 +53,10 @@ private static final AreaData BUILDING_CONFIRM_UPGRADE_SEARCH_AREA_VALUE =
 
 static final AreaData BUILDING_NAME_AREA_VALUE = new AreaData(new PointData(260, 510), new PointData(510, 575));
 
+/** Countdown bubble above a selected building, wider than the training-clock slot. */
+private static final AreaData BUSY_BUILDING_CLOCK_AREA_VALUE =
+        new AreaData(new PointData(160, 500), new PointData(560, 760));
+
 private static final int BLOCKER_RELEASE_GRACE_MINUTES = 5;
 
 private static final int COMPLETION_SETTLE_SECONDS = 2;
@@ -84,6 +90,20 @@ public UpgradeBuildingsRoutine(AccountDescriptor profile, TpDailyTaskEnum tpDail
 
 @Override
     protected void execute() {
+        if (Boolean.TRUE.equals(profile.getConfig(
+                ConfigurationKeyEnum.CITY_UPGRADE_PRIORITISE_FURNACE_BOOL, Boolean.class))) {
+            PrioritiseFurnaceRoutine furnace = new PrioritiseFurnaceRoutine(
+                    profile, TpDailyTaskEnum.CITY_UPGRADE_PRIORITISE_FURNACE);
+            if (furnace.attemptFurnaceUpgrade() != FurnaceUpgradeHandoff.Outcome.SIDEBAR) {
+                this.reschedule(furnace.getScheduled());
+                return;
+            }
+            logInfo("UpgradeBuildingsRoutine | Furnace could not be built. Continuing with building upgrades from the left sidebar.");
+        }
+        executeSidebarUpgrades();
+    }
+
+void executeSidebarUpgrades() {
         CityUpgradeFlow.execute(this::executeQueues, new CityUpgradeFlow.Recovery() {
             @Override
             public void retainFailure(String type) {
@@ -1018,10 +1038,73 @@ private Attempt<QueueHandlingResult> handleQueueAttempt(QueueReadout queueResult
         sleepTask(500);
 
         diagnostics.stage("recognize-building-control");
-        // Poll without tapping: claiming completed production may leave no building selected.
+        Attempt<QueueHandlingResult> opened = recognizeOpenedBuilding(queueResult.queueNumber());
+        if (opened != null) {
+            return opened;
+        }
+
+        PointData upgradeMarker = CityUpgradeMarker.locate(
+                ImageConverter.toBufferedImage(emuManager.captureScreen(EMULATOR_NUMBER)));
+        if (upgradeMarker != null) {
+            logInfo(routineLogUpgradeBuildingsLine(
+                    "Tapping the building upgrade marker at " + upgradeMarker));
+            diagnostics.stage("tap-upgrade-marker");
+            tapAround(upgradeMarker, 12, 1000);
+            opened = recognizeOpenedBuilding(queueResult.queueNumber());
+            if (opened != null) {
+                return opened;
+            }
+        }
+
+        diagnostics.stage("recognize-build-control");
+        if (isBuildButtonVisible()) {
+            return buildingAttempt(startBuildingAction("build", null));
+        }
+        ProductionBlocker training = readBusyTrainingCamp(queueResult.queueNumber());
+        if (training != null) {
+            return Attempt.completed(new QueueHandlingResult(false, training));
+        }
+        diagnostics.stage("production-blocker");
+        ProductionBlocker blocker = handleProductionBlocker(queueResult.queueNumber());
+        return blocker == null
+                ? Attempt.unresolved(FailureReason.CONTROL_NOT_RECOGNIZED)
+                : Attempt.completed(new QueueHandlingResult(false, blocker));
+    }
+
+// Poll without tapping: claiming completed production may leave no building selected.
+private Attempt<QueueHandlingResult> recognizeOpenedBuilding(int queueNumber) {
         for (int poll = 0; poll < BUILDING_CONTROL_CHECKS; poll++) {
             checkPreemption();
-            RawImageData frame = emuManager.captureScreen(EMULATOR_NUMBER);
+            Attempt<QueueHandlingResult> recognized = recognizeBuildingControl(queueNumber);
+            if (recognized != null) {
+                return recognized;
+            }
+            if (poll < BUILDING_CONTROL_CHECKS - 1) sleepTask(BUILDING_CONTROL_POLL_MS);
+        }
+        return null;
+    }
+
+private Attempt<QueueHandlingResult> recognizeBuildingControl(int queueNumber) {
+        try {
+            return inspectBuildingControl(queueNumber);
+        } catch (Throwable failure) {
+            CityUpgradeFlow.rethrowControlSignal(failure);
+            logInfo(routineLogUpgradeBuildingsLine(
+                    "Building control check failed: " + failure.getClass().getSimpleName()
+                            + ": " + failure.getMessage()));
+            return null;
+        }
+    }
+
+private Attempt<QueueHandlingResult> inspectBuildingControl(int queueNumber) {
+        RawImageData frame = emuManager.captureScreen(EMULATOR_NUMBER);
+        CityUpgradeAction.Decision radial = CityUpgradeAction.inspect(ImageConverter.toBufferedImage(frame));
+        if (radial.busy()) {
+            diagnostics.decision(frame, "radial-busy");
+            logInfo(routineLogUpgradeBuildingsLine(
+                    "Building is busy; Finish and Speedup were not tapped"));
+            return busySelectedBuilding(queueNumber);
+        }
             FurnacePanelDetector.Evidence furnace = FurnacePanelDetector.inspect(
                     (template, area, threshold) -> locateOnFrame(frame, template, area, threshold));
             diagnostics.decision(frame, furnace.toString());
@@ -1045,22 +1128,67 @@ private Attempt<QueueHandlingResult> handleQueueAttempt(QueueReadout queueResult
             if (upgrade != null && upgrade.isFound()) {
                 return buildingAttempt(startBuildingAction("upgrade", upgrade));
             }
-            if (poll < BUILDING_CONTROL_CHECKS - 1) sleepTask(BUILDING_CONTROL_POLL_MS);
-        }
+            PointData radialUpgrade = radial.upgrade();
+            if (radialUpgrade != null) {
+                diagnostics.decision(frame, "radial-upgrade=" + radialUpgrade);
+                logInfo(routineLogUpgradeBuildingsLine(
+                        "Tapping the building upgrade action at " + radialUpgrade));
+                diagnostics.stage("tap-radial-upgrade");
+                return buildingAttempt(startBuildingAction("upgrade",
+                        ImageSearchResultData.hit(radialUpgrade.getX(), radialUpgrade.getY(), 100)));
+            }
+            String bubble = readClockQuietly(BUSY_BUILDING_CLOCK_AREA_VALUE);
+            if (TrainingCampBusyRead.clockIn(bubble) != null) {
+                diagnostics.decision(frame, "building-countdown=" + bubble);
+                logInfo(routineLogUpgradeBuildingsLine(
+                        "Building countdown is showing. Upgrade was not tapped"));
+                return busySelectedBuilding(queueNumber, bubble);
+            }
+        return null;
+    }
 
-        diagnostics.stage("recognize-build-control");
-        if (isBuildButtonVisible()) {
-            return buildingAttempt(startBuildingAction("build", null));
+private Attempt<QueueHandlingResult> busySelectedBuilding(int queueNumber) {
+        return busySelectedBuilding(queueNumber, null);
+    }
+
+private Attempt<QueueHandlingResult> busySelectedBuilding(int queueNumber, String alreadyRead) {
+        String clock = TrainingCampBusyRead.clockIn(alreadyRead) != null
+                ? alreadyRead
+                : readClockQuietly(TrainingCampBusyRead.CLOCK_AREA);
+        if (TrainingCampBusyRead.clockIn(clock) == null) {
+            String bubble = readClockQuietly(BUSY_BUILDING_CLOCK_AREA_VALUE);
+            if (TrainingCampBusyRead.clockIn(bubble) != null) {
+                clock = bubble;
+            }
         }
-        ProductionBlocker training = readBusyTrainingCamp(queueResult.queueNumber());
-        if (training != null) {
-            return Attempt.completed(new QueueHandlingResult(false, training));
+        LocalDateTime retryAt = TrainingCampBusyRead.retryAt(LocalDateTime.now(), clock);
+        if (TrainingCampBusyRead.clockIn(clock) == null) {
+            logInfo(routineLogUpgradeBuildingsLine(
+                    "Busy building countdown was not read. Next visit at " + retryAt
+                            + ". Construction was not started."));
+        } else {
+            logInfo(routineLogUpgradeBuildingsLine(
+                    "Busy building countdown '" + clock + "'. Next visit at " + retryAt
+                            + ". Construction was not started."));
         }
-        diagnostics.stage("production-blocker");
-        ProductionBlocker blocker = handleProductionBlocker(queueResult.queueNumber());
-        return blocker == null
-                ? Attempt.unresolved(FailureReason.CONTROL_NOT_RECOGNIZED)
-                : Attempt.completed(new QueueHandlingResult(false, blocker));
+        return Attempt.completed(new QueueHandlingResult(false,
+                new ProductionBlocker(Set.of(), queueNumber, retryAt)));
+    }
+
+private String readClockQuietly(AreaData area) {
+        try {
+            String text = emuManager.readText(
+                    EMULATOR_NUMBER,
+                    area.topLeft(),
+                    area.bottomRight(),
+                    CommonOCRSettings.MARCH_QUEUE_TIMER_SETTINGS,
+                    true);
+            return text == null ? "" : text.trim();
+        } catch (Exception e) {
+            CityUpgradeFlow.rethrowControlSignal(e);
+            logInfo(routineLogUpgradeBuildingsLine("Busy building countdown was not read: " + e.getMessage()));
+            return "";
+        }
     }
 
 private Attempt<QueueHandlingResult> buildingAttempt(FailureReason failure) {

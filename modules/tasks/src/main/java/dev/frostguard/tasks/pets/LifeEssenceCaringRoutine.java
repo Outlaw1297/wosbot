@@ -1,18 +1,24 @@
 package dev.frostguard.tasks.pets;
 
+import java.awt.image.BufferedImage;
 import java.time.LocalDateTime;
+import java.util.List;
 
 import dev.frostguard.vision.convert.GameTimeUtils;
+import dev.frostguard.vision.convert.ImageConverter;
 import dev.frostguard.api.configs.ConfigurationKeyEnum;
 import dev.frostguard.api.configs.TemplatesEnum;
 import dev.frostguard.api.configs.TpDailyTaskEnum;
 import dev.frostguard.api.domain.ImageSearchResultData;
 import dev.frostguard.api.domain.PointData;
 import dev.frostguard.api.domain.AccountDescriptor;
+import dev.frostguard.api.domain.RawImageData;
 import dev.frostguard.engine.schedule.DelayedTask;
 import dev.frostguard.engine.schedule.LaunchPoint;
 import dev.frostguard.engine.nav.SidebarDestination;
 import dev.frostguard.engine.helper.TemplateSearchHelper.SearchConfig;
+import dev.frostguard.tasks.diagnostics.TaskControlSignals;
+import dev.frostguard.tasks.diagnostics.TaskDiagnosticSnapshots;
 
 public class LifeEssenceCaringRoutine extends DelayedTask {
 
@@ -21,8 +27,7 @@ public class LifeEssenceCaringRoutine extends DelayedTask {
 	private static final PointData CARING_TAB_BUTTON = new PointData(670, 100);
 	private static final PointData BACK_TO_MAP_BUTTON = new PointData(42, 28);
 
-	private static final PointData ISLAND_LIST_SCROLL_START = new PointData(350, 1100);
-	private static final PointData ISLAND_LIST_SCROLL_END = new PointData(350, 670);
+	private static final int ESSENCE_MARKER_MATCH_PX = 40;
 
 	// Retry limits
 	private static final int MAX_ISLAND_SCROLL_ATTEMPTS = 10;
@@ -51,6 +56,8 @@ public class LifeEssenceCaringRoutine extends DelayedTask {
 			reschedule(LocalDateTime.now().plusMinutes(retryOffsetMinutes));
 			return;
 		}
+
+		claimCurrentIslandEssence();
 
 		int islandsCared = 0;
 		for (int i = 0; i < 4; i++) {
@@ -167,11 +174,12 @@ public class LifeEssenceCaringRoutine extends DelayedTask {
 				return performCaringOnIsland(gotoIslandButton);
 			}
 
-			// Not found on this screen - scroll down to see more islands
+			// Not found on this screen - scroll the ranking, above the pinned self row.
 			if (scrollAttempt < MAX_ISLAND_SCROLL_ATTEMPTS - 1) {
 				logDebug("No island found on this screen. Scrolling to see more islands.");
-				swipe(ISLAND_LIST_SCROLL_START, ISLAND_LIST_SCROLL_END);
-				sleepTask(2000);
+				if (!scrollRanking()) {
+					break;
+				}
 			}
 		}
 
@@ -243,6 +251,106 @@ public class LifeEssenceCaringRoutine extends DelayedTask {
 		sleepTask(1000);
 
 		return false;
+	}
+
+	/**
+	 * Collects the leaf on the island that is already open. Alliance caring
+	 * opens that island first; the leaf is the current account's essence.
+	 * A tap counts only when the marker is gone on the next capture.
+	 */
+	private void claimCurrentIslandEssence() {
+		logInfo("Checking the current island for Life Essence");
+		int confirmed = 0;
+		for (int attempt = 0; attempt < 3; attempt++) {
+			List<PointData> markers = readEssenceMarkers();
+			if (markers == null) {
+				logRetryableWarning("Current island essence could not be read. Continuing to alliance islands.");
+				return;
+			}
+			if (markers.isEmpty()) {
+				logInfo(confirmed == 0
+						? "No Life Essence marker on the current island"
+						: "Collected " + confirmed + " Life Essence marker(s) from the current island");
+				return;
+			}
+			PointData tap = markers.get(0);
+			logInfo("Tapping the current island Life Essence marker at " + tap);
+			tapNear(tap);
+			sleepTask(500);
+			List<PointData> after = readEssenceMarkers();
+			if (after == null) {
+				logRetryableWarning("Current island essence tap was not confirmed. Continuing to alliance islands.");
+				return;
+			}
+			if (markerStillPresent(after, tap)) {
+				logRetryableWarning("Life Essence marker is still present after the tap at " + tap
+						+ ". Continuing to alliance islands.");
+				return;
+			}
+			confirmed++;
+		}
+		logInfo("Collected " + confirmed + " Life Essence marker(s) from the current island");
+	}
+
+	private List<PointData> readEssenceMarkers() {
+		try {
+			RawImageData frame = emuManager.captureScreen(EMULATOR_NUMBER);
+			BufferedImage image = ImageConverter.toBufferedImage(frame);
+			if (image == null) {
+				return null;
+			}
+			return LifeEssenceMarkerDetector.locate(image);
+		} catch (Exception ex) {
+			TaskControlSignals.rethrowControlSignal(ex);
+			logDebug("Life Essence capture failed: " + ex.getClass().getSimpleName()
+					+ ": " + ex.getMessage());
+			return null;
+		}
+	}
+
+	private static boolean markerStillPresent(List<PointData> markers, PointData tap) {
+		for (PointData marker : markers) {
+			if (Math.abs(marker.getX() - tap.getX()) <= ESSENCE_MARKER_MATCH_PX
+					&& Math.abs(marker.getY() - tap.getY()) <= ESSENCE_MARKER_MATCH_PX) {
+				return true;
+			}
+		}
+		return false;
+	}
+
+	/**
+	 * Drags the ranking through the chief rows. The pinned self row at the
+	 * bottom does not scroll the list, so a stroke that leaves the sampled
+	 * rows unchanged is retried once higher up and then the search stops.
+	 */
+	private boolean scrollRanking() {
+		BufferedImage before = captureRanking();
+		swipe(IslandRankingScroll.START, IslandRankingScroll.END, IslandRankingScroll.DURATION_MS);
+		sleepTask(800);
+		BufferedImage after = captureRanking();
+		if (IslandRankingScroll.moved(before, after)) {
+			return true;
+		}
+		logDebug("Ranking list did not move. Retrying the scroll from a higher row.");
+		swipe(IslandRankingScroll.RETRY_START, IslandRankingScroll.RETRY_END, IslandRankingScroll.DURATION_MS);
+		sleepTask(800);
+		BufferedImage retried = captureRanking();
+		if (IslandRankingScroll.moved(after, retried)) {
+			return true;
+		}
+		logRetryableWarning("Island ranking did not scroll. "
+				+ TaskDiagnosticSnapshots.capture(emuManager, EMULATOR_NUMBER, "lifeessence", "ranking-scroll"));
+		return false;
+	}
+
+	private BufferedImage captureRanking() {
+		try {
+			RawImageData frame = emuManager.captureScreen(EMULATOR_NUMBER);
+			return ImageConverter.toBufferedImage(frame);
+		} catch (Exception ex) {
+			TaskControlSignals.rethrowControlSignal(ex);
+			return null;
+		}
 	}
 
 	/**

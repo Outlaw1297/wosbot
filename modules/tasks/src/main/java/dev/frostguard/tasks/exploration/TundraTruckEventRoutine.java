@@ -31,16 +31,18 @@ import dev.frostguard.tasks.events.EventPeriodVisit;
 
 public class TundraTruckEventRoutine extends DelayedTask {
 
-	private static final Pattern TRUCK_COUNT_PATTERN = Pattern.compile("^(\\d+)\\s*/\\s*(\\d+)$");
+	private static final Pattern TRUCK_COUNT_PATTERN = Pattern.compile("(\\d+)\\s*/\\s*(\\d+)");
 
 	// ===================== CONSTANTS =====================
 	// UI Areas
 	private static final AreaData MY_TRUCKS_TAB = new AreaData(
 			new PointData(120, 250),
 			new PointData(280, 270));
+	// The full "Remaining Departures: 4/4" line. A box around only the fraction
+	// read "3: 4/" on the 9 November 2026 My Truck screen.
 	private static final AreaData REMAINING_TRUCKS_OCR = new AreaData(
-			new PointData(477, 1151),
-			new PointData(527, 1179));
+			new PointData(192, 1137),
+			new PointData(552, 1189));
 	private static final AreaData COUNTDOWN_OCR = new AreaData(
 			new PointData(194, 943),
 			new PointData(345, 976));
@@ -78,6 +80,10 @@ public class TundraTruckEventRoutine extends DelayedTask {
 	private static final AreaData TIPS_POPUP_CHECKBOX = new AreaData(
 			new PointData(198, 699),
 			new PointData(225, 726));
+	// Blue Confirm on the escort Tips dialog. Measured 9 November 2026 at (372,742)-(637,822).
+	private static final AreaData TIPS_CONFIRM = new AreaData(
+			new PointData(372, 742),
+			new PointData(637, 822));
 
 	// When a truck is already departed and selected, the details screen is different and the truck position is shifted up by 143 pixels.
 	private static final int TRUCK_ALT_POSITION_Y_OFFSET = -143;
@@ -458,20 +464,22 @@ public class TundraTruckEventRoutine extends DelayedTask {
 	}
 
 	static TruckCount parseTruckCount(String text) {
-		if (text == null) {
+		if (text == null || text.isBlank()) {
 			return null;
 		}
-		Matcher matcher = TRUCK_COUNT_PATTERN.matcher(text.trim());
-		if (!matcher.matches()) {
-			return null;
+		Matcher matcher = TRUCK_COUNT_PATTERN.matcher(text);
+		while (matcher.find()) {
+			try {
+				int remaining = Integer.parseInt(matcher.group(1));
+				int total = Integer.parseInt(matcher.group(2));
+				if (total > 0 && remaining >= 0 && remaining <= total) {
+					return new TruckCount(remaining, total);
+				}
+			} catch (NumberFormatException malformed) {
+				// A clipped or oversized token is not a departure count.
+			}
 		}
-		try {
-			int remaining = Integer.parseInt(matcher.group(1));
-			int total = Integer.parseInt(matcher.group(2));
-			return total > 0 && remaining <= total ? new TruckCount(remaining, total) : null;
-		} catch (NumberFormatException malformed) {
-			return null;
-		}
+		return null;
 	}
 
 	/**
@@ -634,9 +642,11 @@ public class TundraTruckEventRoutine extends DelayedTask {
 				TemplatesEnum.TUNDRA_TRUCK_TIPS_POPUP,
 				SearchConfigConstants.SINGLE_WITH_2_RETRIES);
 		if (tipsPopup.isFound()) {
+			logInfo("Escort tips dialog is open. Confirming the truck.");
 			tapInside(TIPS_POPUP_CHECKBOX.topLeft(), TIPS_POPUP_CHECKBOX.bottomRight(), 1, 300);
 			sleepTask(100);
-			tapInside(CONFIRM_CHECKBOX.topLeft(), CONFIRM_CHECKBOX.bottomRight(), 1, 300);
+			tapInside(TIPS_CONFIRM.topLeft(), TIPS_CONFIRM.bottomRight());
+			sleepTask(700);
 		}
 
 		return true;

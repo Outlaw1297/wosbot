@@ -200,9 +200,8 @@ public class NomadicMerchantRoutine extends DelayedTask {
             logInfo("Resource claim confirmed. Rescanning the full shop for replacement items.");
         } else {
             visitResults.recordUnconfirmedResourceClaim();
-            visitResults.recordFailedActivityAction();
-            logWarning("Resource claim in slot " + slot
-                    + " was not confirmed. Rescanning without assuming the offer changed.");
+            logInfo("Resource claim in slot " + slot
+                    + " was not confirmed after another screenshot. Rescanning without assuming the offer changed.");
         }
     }
 
@@ -537,7 +536,9 @@ public class NomadicMerchantRoutine extends DelayedTask {
                 return true;
             }
             if (!replaced && elapsed >= RESOURCE_CONFIRM_WINDOW_MS) {
-                return false;
+                logInfo("Resource claim is still settling. Taking another screenshot.");
+                sleepTask(2000);
+                return slotReplaced(slot, before);
             }
         }
     }

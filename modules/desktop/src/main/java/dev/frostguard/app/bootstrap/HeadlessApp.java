@@ -52,6 +52,7 @@ public class HeadlessApp {
 	}
 
 	private static void initializeTelegramBot() {
+		dev.frostguard.engine.service.TelegramWatcherLauncher.closeOtherChannelWatchers();
 		HashMap<String, String> cfg = ConfigService.obtain().loadGlobalSettings();
 		if (cfg == null) {
 			return;
@@ -69,6 +70,8 @@ public class HeadlessApp {
 
 			// Launch the background watcher to monitor the app process
 			dev.frostguard.engine.service.TelegramWatcherLauncher.startWatcherIfNotRunning();
+			Thread.ofVirtual().start(
+					dev.frostguard.engine.service.TelegramWatcherLauncher::confirmAtStartup);
 		} else {
 			logger.warn("Telegram integration is disabled or missing token. The headless bot might be unreachable unless autostart is used.");
 		}

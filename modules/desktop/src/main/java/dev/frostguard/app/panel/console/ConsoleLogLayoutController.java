@@ -15,6 +15,7 @@ import dev.frostguard.api.configs.ConfigurationKeyEnum;
 import dev.frostguard.api.configs.TpMessageSeverityEnum;
 import dev.frostguard.api.domain.AccountDescriptor;
 import dev.frostguard.api.domain.LogMessageData;
+import dev.frostguard.engine.diagnostics.DebugBreakSettings;
 import dev.frostguard.engine.listener.ProfileDataChangeListener;
 import dev.frostguard.engine.service.ConfigService;
 import dev.frostguard.engine.service.ProfileService;
@@ -58,6 +59,9 @@ public class ConsoleLogLayoutController implements ProfileDataChangeListener {
 	private CheckBox checkboxDebug;
 
 	@FXML
+	private CheckBox checkboxPauseOnWarning;
+
+	@FXML
 	private ComboBox<String> comboBoxProfileFilter;
 
 	@FXML
@@ -97,6 +101,7 @@ public class ConsoleLogLayoutController implements ProfileDataChangeListener {
 		filteredLogMessages = new FilteredList<>(logMessages);
 
 		configureDebugToggle();
+		configurePauseOnWarningToggle();
 		configureTableColumns();
 		configureFilters();
 		tableviewLogMessages.setItems(filteredLogMessages);
@@ -149,6 +154,17 @@ public class ConsoleLogLayoutController implements ProfileDataChangeListener {
 		checkboxDebug.setOnAction(event -> ScheduleService.obtain().persistEmulatorPath(
 				ConfigurationKeyEnum.BOOL_DEBUG.name(),
 				String.valueOf(checkboxDebug.isSelected())));
+	}
+
+	private void configurePauseOnWarningToggle() {
+		if (checkboxPauseOnWarning == null) {
+			return;
+		}
+		boolean pauseOnWarning = DebugBreakSettings.enabled();
+		checkboxPauseOnWarning.setSelected(pauseOnWarning);
+		checkboxPauseOnWarning.setOnAction(event -> ScheduleService.obtain().persistEmulatorPath(
+				ConfigurationKeyEnum.DEBUG_BREAK_ON_ERROR_BOOL.name(),
+				String.valueOf(checkboxPauseOnWarning.isSelected())));
 	}
 
 	private void configureTableColumns() {

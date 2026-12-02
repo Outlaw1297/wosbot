@@ -27,6 +27,12 @@ public final class CommonGameAreas {
     public static final AreaData FISHING_HAUL_HEADING = AreaData.of(265, 193, 455, 264);
     public static final AreaData FISHING_HAUL_EXIT_LABEL = AreaData.of(170, 1090, 275, 1147);
     public static final AreaData FISHING_HAUL_EXIT_BUTTON = AreaData.of(100, 1090, 325, 1155);
+    // New Guide celebration on 720x1280, measured 9 November 2026 from the Sea Urchin card.
+    // "Congratulations on earning a new Guide!" is about y=250-280. "Tap anywhere to continue"
+    // is about y=890-920. The card sits between them, so the dismiss tap stays on the hint.
+    public static final AreaData FISHING_GUIDE_HEADING = AreaData.of(40, 220, 680, 320);
+    public static final AreaData FISHING_GUIDE_CONTINUE = AreaData.of(80, 860, 640, 960);
+    public static final AreaData FISHING_GUIDE_CONTINUE_TAP = AreaData.of(180, 880, 540, 940);
 
     private CommonGameAreas() {}
 
@@ -53,6 +59,31 @@ public final class CommonGameAreas {
     // English "Tap anywhere to exit" hints are rendered in this lower strip on result overlays.
     public static final AreaData STARTUP_EXIT_HINT_OCR_AREA = region(0, 1160, 719, 1279);
     public static final AreaData STARTUP_EXIT_HINT_TAP_AREA = region(180, 1160, 540, 1279);
+    // First-visit Alliance Championship overlay on 720x1280. The white
+    // "Tap anywhere to exit" glyphs run about y=1143-1160 and x=232-486,
+    // just above the result-overlay band, so that band misses this line.
+    public static final AreaData ALLIANCE_CHAMPIONSHIP_INTRO_EXIT_OCR_AREA = region(200, 1128, 520, 1176);
+    public static final AreaData ALLIANCE_CHAMPIONSHIP_INTRO_EXIT_TAP_AREA = region(232, 1143, 486, 1160);
+
+    // Survivor Status gives deterministic City camera navigation to these newer buildings.
+    // Both flows use fixed controls measured from the standard 720 x 1280 viewport.
+    public static final AreaData SURVIVOR_STATUS_ENTRY = region(238, 0, 366, 30);
+    public static final AreaData SURVIVOR_STATUS_BAKERY_ENTRY = region(41, 721, 124, 808);
+    public static final AreaData SURVIVOR_STATUS_BAKERY_GO = region(162, 626, 326, 674);
+    public static final AreaData SURVIVOR_STATUS_BAKERY_UNFOCUS = region(166, 669, 618, 860);
+    public static final PointData SURVIVOR_STATUS_BAKERY_RESET_FROM = point(355, 664);
+    public static final PointData SURVIVOR_STATUS_BAKERY_RESET_TO = point(351, 900);
+    public static final PointData SURVIVOR_STATUS_FARM_SCROLL_FROM = point(344, 934);
+    public static final PointData SURVIVOR_STATUS_FARM_SCROLL_TO = point(341, 600);
+    public static final AreaData SURVIVOR_STATUS_FARM_NAME = region(140, 1023, 229, 1061);
+    public static final AreaData SURVIVOR_STATUS_FARM_ENTRY = region(37, 1032, 124, 1118);
+    public static final AreaData SURVIVOR_STATUS_FARM_GO = region(160, 936, 326, 985);
+    public static final AreaData SURVIVOR_STATUS_FARM_UNFOCUS = region(600, 804, 703, 884);
+
+    // These compact zones contain the reward indicator after the City building navigation.
+    public static final AreaData BAKERY_REWARD_ICON_SEARCH = region(319, 470, 391, 532);
+    public static final AreaData FARM_REWARD_ICON_SEARCH = region(272, 474, 351, 548);
+    public static final AreaData BUILDING_DAILY_REWARD_OVERLAY_EXIT = region(110, 1046, 673, 1252);
 
     // The cooldown stays in the top banner while Intel markers remain, then moves to the center
     // after every completed Intel reward has been claimed.
@@ -62,6 +93,8 @@ public final class CommonGameAreas {
     // Claim All search stays wide enough for older centered single-button Intel layouts.
     public static final AreaData INTEL_EXECUTE_ALL_AREA               = region(15, 1090, 355, 1250);
     public static final AreaData INTEL_CLAIM_ALL_AREA                 = region(180, 1050, 710, 1250);
+    // The right-hand Claim All fill. Grey means the count is zero and the button stays visible.
+    public static final AreaData INTEL_CLAIM_BUTTON_FILL             = region(390, 1140, 660, 1235);
 
     // Furnace detail entry, distinct from the final building confirmation dialog.
     public static final AreaData FURNACE_PANEL_TITLE = region(0, 650, 245, 760);
@@ -177,7 +210,9 @@ public final class CommonGameAreas {
     private static final int[] MARCH_QUEUE_ROW_Y = { 375, 448, 521, 594, 667, 740 };
 
     public static final AreaData[] MARCH_QUEUE_STATUS = marchQueueRows(150, 0, 300, 28);
-    public static final AreaData[] MARCH_QUEUE_TIMER  = marchQueueRows(152, 3, 292, 22);
+    // The day prefix sits above the HH:mm:ss digits. A window that starts at the
+    // digits reads "1d 03:49:49" as "1403:49:49".
+    public static final AreaData[] MARCH_QUEUE_TIMER  = marchQueueRows(155, -4, 290, 24);
     public static final AreaData[] MARCH_QUEUE_TITLE  = marchQueueRows(70, -29, 340, -1);
     // padded past the 46x46 icon so template matching has room to slide
     public static final AreaData[] MARCH_QUEUE_ICON   = marchQueueRows(18, -27, 72, 27);
@@ -226,8 +261,11 @@ public final class CommonGameAreas {
     // slider bar itself.
     public static final AreaData POLAR_LEVEL_DISPLAY = region(565, 1030, 665, 1078);
     public static final AreaData POLAR_SEARCH_BUTTON = region(301, 1200, 412, 1229);
-    // A newly revealed section heading enters this strip before more reward rows are swiped into view.
-    public static final AreaData POLAR_SPECIAL_REWARDS_HEADER = region(35, 1090, 685, 1185);
+    // Without Expert Bonus, Special Rewards is the first section in the initial Reward Details viewport.
+    public static final AreaData POLAR_SPECIAL_REWARDS_WITHOUT_EXPERT_HEADER = region(35, 510, 685, 565);
+    // When Expert Bonus is active, the Reward Details dialog initially presents both headers here.
+    public static final AreaData POLAR_EXPERT_BONUS_HEADER = region(35, 510, 685, 565);
+    public static final AreaData POLAR_SPECIAL_REWARDS_WITH_EXPERT_HEADER = region(35, 800, 685, 860);
     public static final PointData POLAR_REWARD_DETAILS_CLOSE = point(665, 195);
 
     // ── stamina "Obtain more" dialog ─────────────────────────────────
@@ -243,13 +281,15 @@ public final class CommonGameAreas {
     public static final AreaData TRAVEL_TIME_OCR_AREA   = region(500, 1134, 622, 1162);
 
     // ── character identity ───────────────────────────────────────────
-    // Measured on LDPlayer 720x1280 Chief Profile: name sits above the ID row.
-    // Keep the name strip clear of the ID label; a fallback box sits higher when
-    // the primary strip still OCR's `ID …`. Narrow the ID box so furnace/power
-    // digits on the right are not read as a short character ID.
-    public static final AreaData CHARACTER_NAME_OCR_AREA = region(277, 790, 663, 860);
-    public static final AreaData CHARACTER_NAME_OCR_FALLBACK_AREA = region(277, 760, 663, 830);
-    public static final AreaData CHARACTER_ID_OCR_AREA   = region(267, 885, 430, 925);
+    // Measured on a 720x1280 Chief Profile name plate. The name glyphs run about
+    // y=849-868 and x=301-533, clear of the avatar on the left and the edit icon
+    // near x=626. The previous name box ended at y=860 and cut off the letters.
+    // The ID row runs about y=901-927 out to x=488. Ending the ID box at x=430
+    // dropped the last digits and read a different number. A fallback name box
+    // sits slightly higher when the primary strip still OCR's `ID …`.
+    public static final AreaData CHARACTER_NAME_OCR_AREA = region(280, 840, 560, 878);
+    public static final AreaData CHARACTER_NAME_OCR_FALLBACK_AREA = region(280, 820, 560, 860);
+    public static final AreaData CHARACTER_ID_OCR_AREA   = region(250, 888, 510, 936);
 
     public static final AreaData PROFILE_SETTINGS_BUTTON_AREA =
             region(500, 1120, 720, 1260);
@@ -266,10 +306,13 @@ public final class CommonGameAreas {
     public static final AreaData PROFILE_SETTINGS_SWITCH_CHARACTER_CONFIRM_DIALOG_NAME_OCR_AREA =
             region(170, 650, 550, 700);
 
-    // ── character name above furnace template (relative offsets) ─────
-
-    public static final int CHARACTER_NAME_ABOVE_FURNACE_TOP_OFFSET_Y    = 60;
-    public static final int CHARACTER_NAME_ABOVE_FURNACE_BOTTOM_OFFSET_Y = 10;
+    // Name line above the furnace badge on the character roster.
+    // Measured 30 Nov 2026 on emulator 18, furnace anchor y=682:
+    // a clean "[REX]Lil Mike" read used (212,629)-(398,665). The old box
+    // (210,622)-(500,672) included the checkmark and the furnace label,
+    // which glued the tag into the name ("jiREXILi Mike", "iREXIL Mike").
+    public static final int CHARACTER_NAME_ABOVE_FURNACE_TOP_OFFSET_Y    = 56;
+    public static final int CHARACTER_NAME_ABOVE_FURNACE_BOTTOM_OFFSET_Y = 18;
     public static final int CHARACTER_NAME_ABOVE_FURNACE_X_START          = 210;
-    public static final int CHARACTER_NAME_ABOVE_FURNACE_X_END            = 500;
+    public static final int CHARACTER_NAME_ABOVE_FURNACE_X_END            = 400;
 }

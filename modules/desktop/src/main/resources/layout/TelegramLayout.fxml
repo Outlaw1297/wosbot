@@ -84,6 +84,8 @@
 
                                         <CheckBox fx:id="checkBoxAutoStart" onAction="#handleAutoStartToggle"
                                                   text="Auto-start watcher at Windows login" />
+                                        <CheckBox fx:id="checkBoxStopOnExit" onAction="#handleStopOnExitToggle"
+                                                  text="Stop the watcher when Frostguard closes" />
 
                                         <Separator style="-fx-opacity: 0.25;" />
 
@@ -98,6 +100,7 @@
                                             <children>
                                                 <Label fx:id="labelWatcherStatus" style="-fx-text-fill: #e57373;" text="Watcher: Not running" />
                                                 <Button onAction="#handleCheckWatcher" text="Check watcher" />
+                                                <Button onAction="#handleStopWatcher" text="Stop watcher" />
                                             </children>
                                         </HBox>
 

@@ -134,6 +134,11 @@
                             </HBox>
                             <CheckBox fx:id="checkBoxEnableJoin" mnemonicParsing="false"
                                       text="Enable Join Rally" />
+                            <CheckBox fx:id="checkBoxJoinPriority" mnemonicParsing="false"
+                                      text="Priority joiner on this emulator" />
+                            <Label maxWidth="Infinity" styleClass="task-card-description"
+                                   text="Several accounts share one emulator, and Bear Trap stays on the character that started it. Mark the account that should join rallies."
+                                   wrapText="true" />
                             <HBox alignment="CENTER_LEFT" spacing="10">
                                 <Label minWidth="90.0" styleClass="task-field-label"
                                        text="Join Flag" />
@@ -157,6 +162,9 @@
                                wrapText="true" />
                         <Label styleClass="task-info-panel-bullet"
                                text="Participation uses the UTC schedule selected under Participate in; protection remains independent."
+                               wrapText="true" />
+                        <Label styleClass="task-info-panel-bullet"
+                               text="On a shared emulator, only the account marked as the priority joiner joins rallies. The trap does not switch characters until it ends."
                                wrapText="true" />
                     </VBox>
                 </TitledPane>

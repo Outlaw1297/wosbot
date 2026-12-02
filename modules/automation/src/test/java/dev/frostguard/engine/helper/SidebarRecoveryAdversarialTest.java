@@ -50,6 +50,30 @@ class SidebarRecoveryAdversarialTest {
         return RawImageData.capture(pixels, 720, 1280, 4);
     }
 
+    private static RawImageData dailyFrame(boolean checked) {
+        byte[] pixels = new byte[720 * 1280 * 4];
+        paint(pixels, CommonGameAreas.LEFT_MENU_CLOSE, 255);
+        paint(pixels, CommonGameAreas.sidebarTabSample(SidebarSection.DAILY), 170);
+        if (checked) {
+            paintRgb(pixels, 396, 896, 417, 911, 115, 236, 89);
+        } else {
+            paintRgb(pixels, 387, 885, 422, 920, 44, 47, 75);
+        }
+        return RawImageData.capture(pixels, 720, 1280, 4);
+    }
+
+    private static void paintRgb(byte[] pixels, int x0, int y0, int x1, int y1,
+                                 int red, int green, int blue) {
+        for (int y = y0; y <= y1; y++) {
+            for (int x = x0; x <= x1; x++) {
+                int offset = (y * 720 + x) * 4;
+                pixels[offset] = (byte) red;
+                pixels[offset + 1] = (byte) green;
+                pixels[offset + 2] = (byte) blue;
+            }
+        }
+    }
+
     private static void paint(byte[] pixels, AreaData area, int value) {
         for (int y = area.topLeft().getY(); y <= area.bottomRight().getY(); y++) {
             for (int x = area.topLeft().getX(); x <= area.bottomRight().getX(); x++) {
@@ -197,6 +221,35 @@ class SidebarRecoveryAdversarialTest {
 
         assertEquals(SidebarRowLookup.Status.DESTINATION_ABSENT,
                 rig.nav.findRowWithStatus(SidebarDestination.LIGHTHOUSE_INTEL).status());
+    }
+
+    @Test
+    void lifeEssenceMissClearsTheHideCompletedBoxAndChecksItAgain() throws Exception {
+        Rig rig = new Rig();
+        RawImageData checked = dailyFrame(true);
+        RawImageData clear = dailyFrame(false);
+        rig.backend.current = checked;
+        rig.backend.preserveSectionOnSwipe = true;
+        AtomicInteger preferenceTaps = new AtomicInteger();
+        put(rig.nav, "taps", new TapInteractionService(point -> {
+            int tap = preferenceTaps.incrementAndGet();
+            rig.backend.current = tap == 1 ? clear : checked;
+        }, null, millis -> {}));
+
+        assertEquals(SidebarRowLookup.Status.DESTINATION_ABSENT,
+                rig.nav.findRowWithStatus(SidebarDestination.LIFE_ESSENCE).status());
+        assertEquals(2, preferenceTaps.get());
+    }
+
+    @Test
+    void lifeEssenceMissWithoutTheFooterBoxDoesNotTap() throws Exception {
+        Rig rig = new Rig();
+        rig.backend.current = frame(true);
+        rig.backend.preserveSectionOnSwipe = true;
+
+        assertEquals(SidebarRowLookup.Status.DESTINATION_ABSENT,
+                rig.nav.findRowWithStatus(SidebarDestination.LIFE_ESSENCE).status());
+        assertEquals(0, rig.taps.get());
     }
 
     @Test

@@ -23,7 +23,7 @@ class ChiefOrderTypeTest {
 
         assertEquals(24, ChiefOrderRoutine.ChiefOrderType.RUSH_JOB.getCooldownHours());
         assertEquals(12, ChiefOrderRoutine.ChiefOrderType.CRUNCH_TIME.getCooldownHours());
-        assertEquals(12, ChiefOrderRoutine.ChiefOrderType.COMPREHENSIVE_CARE.getCooldownHours());
+        assertEquals(4, ChiefOrderRoutine.ChiefOrderType.COMPREHENSIVE_CARE.getCooldownHours());
         assertEquals(12, ChiefOrderRoutine.ChiefOrderType.DOUBLE_TIME.getCooldownHours());
         assertEquals(12, ChiefOrderRoutine.ChiefOrderType.ADVANCED_TRAINING.getCooldownHours());
         assertEquals(12, ChiefOrderRoutine.ChiefOrderType.DAWN_ALLIANCE_COMMENDATION.getCooldownHours());

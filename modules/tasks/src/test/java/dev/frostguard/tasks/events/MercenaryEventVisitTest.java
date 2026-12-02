@@ -27,39 +27,36 @@ class MercenaryEventVisitTest {
     }
 
     @Test
-    void firstTabMissRetriesOnceAndTheSecondWaitsUntilTheDailyReset() {
+    void absentTabWaitsUntilTheDailyResetWithoutPausing() {
         TestRoutine routine = new TestRoutine();
 
         routine.respondToMenu(EventMenuOpenResult.TAB_ABSENT);
-        LocalDateTime first = routine.scheduledAt;
-        assertTrue(first.isAfter(LocalDateTime.now().plusMinutes(4)));
-        assertTrue(first.isBefore(LocalDateTime.now().plusMinutes(6)));
-        assertTrue(routine.warnings.get(0).contains("One more menu visit"));
-        assertTrue(routine.warnings.get(0).contains("snapshot=test"));
-        assertFalse(routine.warnings.get(0).contains("completed"));
 
-        routine.respondToMenu(EventMenuOpenResult.TAB_ABSENT);
         assertEquals(GameTimeUtils.dailyResetTime(), routine.scheduledAt);
-        assertTrue(routine.warnings.get(1).contains("hunt was not completed"));
-        assertTrue(routine.warnings.get(1).contains("snapshot=test"));
+        assertTrue(routine.warnings.isEmpty());
+        assertTrue(routine.infos.get(0).contains("not active"));
+        assertTrue(routine.infos.get(0).contains("after scrolling"));
+        assertTrue(routine.infos.get(0).contains("Next check at "));
+        assertEquals(0, routine.snapshots);
 
         routine.respondToMenu(EventMenuOpenResult.REACHED);
         routine.respondToMenu(EventMenuOpenResult.TAB_ABSENT);
-        assertTrue(routine.scheduledAt.isAfter(LocalDateTime.now().plusMinutes(4)));
-        assertTrue(routine.scheduledAt.isBefore(LocalDateTime.now().plusMinutes(6)));
+        assertEquals(GameTimeUtils.dailyResetTime(), routine.scheduledAt);
+        assertTrue(routine.warnings.isEmpty());
     }
 
     @Test
-    void closedEventsPanelRetriesWithoutSpendingTheMenuVisit() {
+    void closedEventsPanelRetriesWithoutTreatingTheEventAsInactive() {
         TestRoutine routine = new TestRoutine();
 
         routine.respondToMenu(EventMenuOpenResult.PANEL_CLOSED);
         routine.respondToMenu(EventMenuOpenResult.PANEL_CLOSED);
         routine.respondToMenu(EventMenuOpenResult.TAB_ABSENT);
 
-        assertTrue(routine.scheduledAt.isAfter(LocalDateTime.now().plusMinutes(4)));
-        assertTrue(routine.scheduledAt.isBefore(LocalDateTime.now().plusMinutes(6)));
-        assertTrue(routine.warnings.get(2).contains("One more menu visit"));
+        assertEquals(2, routine.warnings.size());
+        assertTrue(routine.warnings.get(0).contains("Events panel did not open"));
+        assertEquals(GameTimeUtils.dailyResetTime(), routine.scheduledAt);
+        assertTrue(routine.infos.get(0).contains("not active"));
     }
 
     @Test
@@ -78,6 +75,7 @@ class MercenaryEventVisitTest {
 
     private static final class TestRoutine extends MercenaryEventRoutine {
         private final List<String> warnings = new ArrayList<>();
+        private final List<String> infos = new ArrayList<>();
         private LocalDateTime scheduledAt;
         private int snapshots;
 
@@ -103,6 +101,7 @@ class MercenaryEventVisitTest {
 
         @Override
         public void logInfo(String message) {
+            infos.add(message);
         }
 
         @Override

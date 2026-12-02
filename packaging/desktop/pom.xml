@@ -275,6 +275,8 @@
                                             <arg value="--java-options" />
                                             <arg value="--enable-native-access=ALL-UNNAMED" />
                                             <arg value="--java-options" />
+                                            <arg value="-Djavax.net.ssl.trustStoreType=Windows-ROOT" />
+                                            <arg value="--java-options" />
                                             <arg value="-Dfrostguard.channel=${frostguard.release.channel}" />
                                             <arg value="--java-options" />
                                             <arg value="-Dfrostguard.application.id=${frostguard.product.identifier}" />

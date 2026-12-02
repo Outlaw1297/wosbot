@@ -12,4 +12,12 @@ class FishingBaitTest {
             assertEquals(-1, FishingMinigameRoutine.parseBait(invalid));
         }
     }
+
+    @Test
+    void theFirstTabCongratulationsMeansTheEventIsOver() {
+        assertTrue(FishingMinigameRoutine.fishingEventIsOver(
+                "Congratulations on ranking No. 219. Your reward has been sent via mail."));
+        assertFalse(FishingMinigameRoutine.fishingEventIsOver("Sunken Treasure Hunt 02:54:37"));
+        assertFalse(FishingMinigameRoutine.fishingEventIsOver(null));
+    }
 }

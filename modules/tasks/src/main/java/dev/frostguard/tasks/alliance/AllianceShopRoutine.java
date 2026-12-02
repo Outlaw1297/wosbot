@@ -169,6 +169,9 @@ private enum BuyResult {
         CANT_AFFORD,
 
 
+        NOT_IN_TAB,
+
+
         ERROR
     }
 
@@ -380,6 +383,10 @@ private boolean managePurchaseOutcome(
                 logInfo(routineLogAllianceShopLine("Item " + shopItem.getDisplayName() +
                         " does not meet discount threshold in " + tab +
                         " tab. Continuing."));
+                break;
+            case NOT_IN_TAB:
+                logInfo(routineLogAllianceShopLine(shopItem.getDisplayName()
+                        + " is not on the " + tab + " tab. Continuing."));
                 break;
             case ERROR:
             default:
@@ -663,8 +670,9 @@ private BuyResult handleItemInTab(AllianceShopItemEnum shopItem, AllianceShopIte
         AreaData cardCoords = cardIndex != null ? resolveItemArea(cardIndex) : null;
 
         if (cardCoords == null) {
-            logWarning(routineLogAllianceShopLine("Could not determine card coordinates for item: " + shopItem.getDisplayName()));
-            return BuyResult.ERROR;
+            logInfo(routineLogAllianceShopLine(shopItem.getDisplayName()
+                    + " is not on the " + currentTab + " tab."));
+            return BuyResult.NOT_IN_TAB;
         }
 
         if (hasSoldOut(cardCoords, shopItem)) {

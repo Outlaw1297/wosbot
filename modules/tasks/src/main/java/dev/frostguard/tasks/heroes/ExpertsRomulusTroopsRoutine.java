@@ -8,6 +8,7 @@ import dev.frostguard.api.domain.AreaData;
 import dev.frostguard.api.domain.ImageSearchResultData;
 import dev.frostguard.api.domain.PointData;
 import dev.frostguard.api.domain.AccountDescriptor;
+import dev.frostguard.engine.nav.SidebarDestination;
 import dev.frostguard.engine.schedule.DelayedTask;
 import dev.frostguard.engine.schedule.LaunchPoint;
 import dev.frostguard.engine.helper.TemplateSearchHelper;
@@ -25,7 +26,8 @@ import java.time.LocalDateTime;
  * <li>Claim button appears above the selected troop building</li>
  * <li>Three troop buildings exist on map, each with potential claim button</li>
  * <li>Search area restricted to prevent claiming from wrong building</li>
- * <li>Navigation overlay must be cleared before claim button is visible</li>
+ * <li>The City row's right-side check moves the camera to that barracks</li>
+ * <li>Back leaves the menu and is not part of this claim</li>
  * <li>Resets daily at 00:00 UTC</li>
  * </ul>
  * 
@@ -38,11 +40,10 @@ import java.time.LocalDateTime;
  * <b>Navigation Path:</b>
  * <ol>
  * <li>Home screen</li>
- * <li>Left menu (City section)</li>
- * <li>Tap selected troop building shortcut</li>
- * <li>Wait for camera to move to building</li>
- * <li>Tap back button to clear navigation overlay</li>
- * <li>Romulus claim button becomes visible above building</li>
+ * <li>City sidebar</li>
+ * <li>Tap the check on the selected troop row so the camera moves to that barracks</li>
+ * <li>Wait until the sidebar has closed</li>
+ * <li>Romulus claim button becomes visible above the barracks</li>
  * <li>Tap claim button (within restricted search area)</li>
  * </ol>
  * 
@@ -109,6 +110,7 @@ public class ExpertsRomulusTroopsRoutine extends DelayedTask {
 
     private static final int NAVIGATION_RETRY_MINUTES = 10;
     private static final int INVALID_CONFIG_RETRY_HOURS = 1;
+    private static final long CAMERA_MOVE_SETTLE_MS = 1_500L;
 
     // ========================================================================
     // SEARCH CONFIGURATION
@@ -167,8 +169,7 @@ public class ExpertsRomulusTroopsRoutine extends DelayedTask {
      * <b>Process:</b>
      * <ol>
      * <li>Load and validate troop type configuration</li>
-     * <li>Navigate to selected troop building</li>
-     * <li>Clear navigation overlay</li>
+     * <li>Open the selected barracks from its City row</li>
      * <li>Search for and claim Romulus troops</li>
      * <li>Reschedule appropriately based on outcome</li>
      * </ol>
@@ -189,18 +190,14 @@ public class ExpertsRomulusTroopsRoutine extends DelayedTask {
             return; // Invalid config, already rescheduled
         }
 
-        TemplatesEnum troopTemplate = getTroopTemplate(troopType);
-        if (troopTemplate == null) {
+        SidebarDestination barracks = barracksFor(troopType);
+        if (barracks == null) {
             return; // Invalid troop type, already rescheduled
         }
 
-        // Navigate to troop building
-        if (!navigateToTroopBuilding(troopTemplate, troopType)) {
+        if (!navigateToTroopBuilding(barracks, troopType)) {
             return; // Navigation failed, already rescheduled
         }
-
-        // Clear overlay and claim troops
-        clearNavigationOverlay();
 
         boolean claimed = attemptToClaimRomulusTroops(troopType);
 
@@ -238,27 +235,22 @@ public class ExpertsRomulusTroopsRoutine extends DelayedTask {
     }
 
     /**
-     * Converts troop type string to corresponding template enum.
-     * 
+     * Converts the configured troop type to its City sidebar barracks row.
+     *
      * <p>
      * Valid troop types: Infantry, Lancer, Marksman
-     * 
+     *
      * @param troopType The troop type string from configuration
-     * @return The template enum for the troop building, or null if invalid
+     * @return The barracks row, or null if invalid
      */
-    private TemplatesEnum getTroopTemplate(String troopType) {
-        TemplatesEnum template;
-
+    private SidebarDestination barracksFor(String troopType) {
         switch (troopType) {
             case "Infantry":
-                template = TemplatesEnum.GAME_HOME_SHORTCUTS_INFANTRY;
-                break;
+                return SidebarDestination.INFANTRY_CAMP;
             case "Lancer":
-                template = TemplatesEnum.GAME_HOME_SHORTCUTS_LANCER;
-                break;
+                return SidebarDestination.LANCER_CAMP;
             case "Marksman":
-                template = TemplatesEnum.GAME_HOME_SHORTCUTS_MARKSMAN;
-                break;
+                return SidebarDestination.MARKSMAN_CAMP;
             default:
                 logError("Invalid troop type in configuration: '" + troopType + "'. " +
                         "Valid options: Infantry, Lancer, Marksman. " +
@@ -266,8 +258,6 @@ public class ExpertsRomulusTroopsRoutine extends DelayedTask {
                 rescheduleForInvalidConfig();
                 return null;
         }
-
-        return template;
     }
 
     // ========================================================================
@@ -275,67 +265,27 @@ public class ExpertsRomulusTroopsRoutine extends DelayedTask {
     // ========================================================================
 
     /**
-     * Navigates to the selected troop building via left menu shortcut.
-     * 
+     * Opens the selected barracks from its City row.
+     *
      * <p>
-     * <b>Navigation Steps:</b>
-     * <ol>
-     * <li>Open left menu (City section)</li>
-     * <li>Search for troop building shortcut</li>
-     * <li>Tap shortcut to move camera to building</li>
-     * <li>Wait for camera movement to complete</li>
-     * </ol>
-     * 
-     * <p>
-     * After this navigation, a small overlay appears that must be cleared
-     * with the back button before the claim button becomes visible.
-     * 
-     * @param troopTemplate The template for the troop building to navigate to
-     * @param troopType     The troop type name (for logging)
-     * @return true if navigation succeeded, false if shortcut not found
+     * The left icon does not move the camera. The check on the right of the
+     * Infantry, Lancer, or Marksman row does. Back leaves the menu, so this
+     * path never presses it. The sidebar must close before the claim search.
+     *
+     * @param barracks  The configured troop row
+     * @param troopType The troop type name (for logging)
+     * @return true when the barracks view is open
      */
-    private boolean navigateToTroopBuilding(TemplatesEnum troopTemplate, String troopType) {
-        logDebug("Navigating to " + troopType + " building");
-
-        // Open left menu on city section
-        marchHelper.openLeftMenuCitySection(true);
-
-        // Search for troop building shortcut
-        ImageSearchResultData troopChoice = templateSearchHelper.locatePattern(
-                troopTemplate,
-                TemplateSearchHelper.SearchConfig.builder()
-                        .withMaxAttempts(3)
-                        .withThreshold(90)
-                        .withDelay(300L)
-                        .build());
-
-        if (!troopChoice.isFound()) {
-            logWarning(troopType + " building shortcut not found in left menu");
-            rescheduleForNavigationRetry();
-            marchHelper.closeLeftMenu();
+    private boolean navigateToTroopBuilding(SidebarDestination barracks, String troopType) {
+        logInfo("Opening the " + troopType + " barracks from its City row");
+        if (!navigationHelper.navigateToSidebarDestination(barracks)) {
+            holdForNavigationRetry(troopType + " barracks row did not move the camera.");
             return false;
         }
 
-        logDebug("Opening " + troopType + " building view");
-        tapInside(troopChoice);
-        sleepTask(1000); // Wait for camera to move to building
-
+        logInfo(troopType + " row opened the barracks");
+        sleepTask(CAMERA_MOVE_SETTLE_MS);
         return true;
-    }
-
-    /**
-     * Clears the navigation overlay that appears after moving to a building.
-     * 
-     * <p>
-     * When tapping a building shortcut, the game displays a small overlay
-     * that obscures the Romulus claim button. Tapping the back button removes
-     * this overlay without changing the camera position, making the claim
-     * button visible and interactable.
-     */
-    private void clearNavigationOverlay() {
-        logDebug("Clearing navigation overlay");
-        pressBack();
-        sleepTask(500); // Wait for overlay to clear
     }
 
     // ========================================================================
@@ -410,10 +360,11 @@ public class ExpertsRomulusTroopsRoutine extends DelayedTask {
      * Used when troop building shortcut is not found in left menu.
      * This typically indicates a temporary UI issue.
      */
-    private void rescheduleForNavigationRetry() {
+    private void holdForNavigationRetry(String reason) {
         LocalDateTime retryTime = LocalDateTime.now().plusMinutes(NAVIGATION_RETRY_MINUTES);
         reschedule(retryTime);
-        logWarning("Navigation failed. Retrying at " + retryTime.format(TIME_FORMATTER));
+        marchHelper.closeLeftMenu();
+        logWarning(reason + " Retrying at " + retryTime.format(TIME_FORMATTER));
     }
 
     /**

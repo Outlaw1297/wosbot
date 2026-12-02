@@ -10,7 +10,7 @@ import java.util.function.Supplier;
 final class StartupCaptureRetry {
 
     static final int MAX_ATTEMPTS = 3;
-    static final long RETRY_DELAY_MS = 500;
+    static final long RETRY_DELAY_MS = 2000;
 
     private StartupCaptureRetry() {
     }

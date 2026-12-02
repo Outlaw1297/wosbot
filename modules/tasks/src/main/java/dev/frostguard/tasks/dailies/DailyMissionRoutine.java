@@ -156,7 +156,9 @@ private LocalDateTime queueFinalCheckBeforeReset(LocalDateTime gameReset) {
 	}
 
 private boolean redeemRewardsIndividually() {
-		logWarning(routineLogDailyMissionLine("'Claim All' button not detected. Collecting missions individually"));
+		// Claim All is optional. Individual Claim buttons, or none, are a normal visit.
+		logInfo(routineLogDailyMissionLine(
+				"Claim All is not on this screen. Checking for individual Claim buttons"));
 
 		int claimedCount = 0;
 
@@ -231,6 +233,7 @@ private ImageSearchResultData seekForClaimAllButton() {
 private void reachDailyMissions() {
 		logInfo(routineLogDailyMissionLine("Moving to daily missions interface"));
 
+		navigationHelper.collapseExpandedMarchPanelIfPresent();
 		tapNear(DAILY_MISSIONS_BUTTON_VALUE);
 		sleepTask(3000);
 

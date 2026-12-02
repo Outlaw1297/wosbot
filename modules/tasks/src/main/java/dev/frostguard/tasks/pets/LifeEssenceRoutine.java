@@ -60,6 +60,11 @@ public class LifeEssenceRoutine extends DelayedTask {
 			return;
 		}
 
+		if (!waitForIslandScene()) {
+			scheduleRetry("Life Essence island did not finish loading");
+			return;
+		}
+
 		// Claim available Life Essence
 		ClaimRun claim = claimLifeEssence();
 		if (!claim.cleanFinish()) {
@@ -134,6 +139,32 @@ public class LifeEssenceRoutine extends DelayedTask {
 	private boolean navigateToLifeEssenceMenu() {
 		logInfo("Navigating to Life Essence menu");
 		return navigationHelper.navigateToSidebarDestination(SidebarDestination.LIFE_ESSENCE);
+	}
+
+	/**
+	 * The sidebar settle returns while My Island is still opening. Marker reads
+	 * before the header is up look empty and must not be recorded as a collection.
+	 */
+	private boolean waitForIslandScene() {
+		logInfo("Waiting for the Life Essence island to finish loading");
+		for (int attempt = 1; attempt <= 8; attempt++) {
+			if (islandHeaderVisible()) {
+				logInfo("Life Essence island is on screen");
+				sleepTask(1500);
+				return true;
+			}
+			sleepTask(700);
+		}
+		return false;
+	}
+
+	private boolean islandHeaderVisible() {
+		try {
+			RawImageData frame = emuManager.captureScreen(EMULATOR_NUMBER);
+			return LifeEssenceIsland.headerVisible(ImageConverter.toBufferedImage(frame));
+		} catch (RuntimeException ex) {
+			return false;
+		}
 	}
 
 	/**
@@ -336,7 +367,7 @@ public class LifeEssenceRoutine extends DelayedTask {
 
 		logWarning(reason + ". Consecutive failures: " + consecutiveFailures
 				+ ". Task remains enabled and will retry in " + retryDelay.toMinutes()
-				+ " minutes at " + GameTimeUtils.formatCountdown(nextAttempt));
+				+ " minutes at " + nextAttempt);
 	}
 
 	/**

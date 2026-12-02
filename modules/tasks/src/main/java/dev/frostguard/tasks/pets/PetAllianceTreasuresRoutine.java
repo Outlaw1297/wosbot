@@ -4,13 +4,16 @@ import dev.frostguard.vision.convert.GameTimeUtils;
 import dev.frostguard.api.configs.TemplatesEnum;
 import dev.frostguard.api.configs.TpDailyTaskEnum;
 import dev.frostguard.api.domain.ImageSearchResultData;
+import dev.frostguard.api.domain.PointData;
 import dev.frostguard.api.domain.AccountDescriptor;
 import dev.frostguard.engine.schedule.DelayedTask;
 import dev.frostguard.engine.schedule.LaunchPoint;
 import dev.frostguard.engine.nav.SidebarDestination;
 import dev.frostguard.engine.nav.SearchConfigConstants;
+import dev.frostguard.engine.helper.TemplateSearchHelper.SearchConfig;
 
 import java.time.LocalDateTime;
+import java.util.List;
 
 /**
  * Task that claims alliance treasures from Pet Adventure.
@@ -91,6 +94,8 @@ public class PetAllianceTreasuresRoutine extends DelayedTask {
 			return;
 		}
 
+		startPersonalAdventures();
+
 		if (!openAllyTreasureScreen()) {
 			rescheduleForRetry();
 			return;
@@ -147,6 +152,92 @@ public class PetAllianceTreasuresRoutine extends DelayedTask {
 		tapInside(allyTreasure);
 		sleepTask(1000);
 		return true;
+	}
+
+	/**
+	 * Starts idle personal chests that are already on the adventure map.
+	 * Ally Treasure is a separate claim and still runs after this. A chest
+	 * whose start cannot be confirmed does not change the alliance schedule.
+	 */
+	private void startPersonalAdventures() {
+		int stamina = staminaHelper.getCurrentStamina();
+		if (stamina > 0 && stamina < PetAdventureLaunch.STAMINA_PER_CHEST) {
+			logInfo("Skipping pet adventure starts; stamina is " + stamina
+					+ " and each chest needs " + PetAdventureLaunch.STAMINA_PER_CHEST);
+			return;
+		}
+
+		int started = 0;
+		for (int attempt = 0; attempt < 4; attempt++) {
+			PetAdventureLaunch.Result result = PetAdventureLaunch.startFirstIdle(launchHost());
+			switch (result.outcome()) {
+				case STARTED -> {
+					started++;
+					pressBack();
+					sleepTask(500);
+				}
+				case NOT_FOUND -> {
+					logInfo("Started " + started + " pet adventure(s). No more idle chests are visible.");
+					return;
+				}
+				case NO_ATTEMPTS -> {
+					logInfo("Pet adventure attempts are exhausted after starting " + started);
+					pressBack();
+					sleepTask(500);
+					return;
+				}
+				case UNKNOWN -> {
+					logRetryableWarning("Pet adventure start was not confirmed: " + result.reason()
+							+ ". Alliance treasure claim will still be checked.");
+					pressBack();
+					sleepTask(500);
+					return;
+				}
+				default -> {
+					return;
+				}
+			}
+		}
+		logInfo("Started " + started + " pet adventure(s)");
+	}
+
+	private PetAdventureLaunch.Host launchHost() {
+		return new PetAdventureLaunch.Host() {
+			@Override
+			public List<ImageSearchResultData> locateAll(TemplatesEnum template, SearchConfig config) {
+				return templateSearchHelper.locateAllPatterns(template, config);
+			}
+
+			@Override
+			public ImageSearchResultData locate(TemplatesEnum template) {
+				return templateSearchHelper.locatePattern(template, SearchConfigConstants.DEFAULT_SINGLE);
+			}
+
+			@Override
+			public void tap(ImageSearchResultData hit) {
+				tapInside(hit);
+			}
+
+			@Override
+			public void tapPoint(PointData point) {
+				tapInside(point, point);
+			}
+
+			@Override
+			public void sleep(long millis) {
+				sleepTask(millis);
+			}
+
+			@Override
+			public void subtractStamina(int amount) {
+				staminaHelper.subtractStamina(amount, false);
+			}
+
+			@Override
+			public void info(String message) {
+				logInfo(message);
+			}
+		};
 	}
 
 	// ========================================================================

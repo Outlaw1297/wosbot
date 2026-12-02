@@ -165,15 +165,15 @@ private MailClaimResult claimMailRewards(String tabName) {
                 return new MailClaimResult(after, decision);
             }
             if (decision == Decision.STOP_NO_PROGRESS) {
-                logWarning(routineLogMailRewardsLine(tabName + " tab still has " + after.count()
+                logInfo(routineLogMailRewardsLine(tabName + " tab still has " + after.count()
                         + " unread marker(s) after claim pass " + completedPasses
-                        + "; no claim progress detected, ending claim passes."));
+                        + ". Read & Claim All left them, so they stay for a person. Continuing."));
                 return new MailClaimResult(after, decision);
             }
             if (decision == Decision.STOP_BUDGET_EXHAUSTED) {
-                logWarning(routineLogMailRewardsLine(tabName + " tab still has " + after.count()
+                logInfo(routineLogMailRewardsLine(tabName + " tab still has " + after.count()
                         + " unread marker(s) after the bounded " + MAX_MAIL_CLAIM_PASSES
-                        + " claim passes; ending claim passes."));
+                        + " claim passes. The remaining mail stays for a person. Continuing."));
                 return new MailClaimResult(after, decision);
             }
 
@@ -203,9 +203,9 @@ private void openUnreadSystemReports(Evidence initialEvidence) {
         for (int completedOpens = 1; completedOpens <= MAX_UNREAD_REPORT_OPENS; completedOpens++) {
             ImageSearchResultData shortcut = findUnreadReportShortcut();
             if (!shortcut.isFound()) {
-                logWarning(routineLogMailRewardsLine("System tab has " + before.count()
-                        + " persistent unread marker(s), but the unread-report shortcut is not visible; "
-                        + "continuing with the next tab."));
+                logInfo(routineLogMailRewardsLine("System tab has " + before.count()
+                        + " persistent unread marker(s). The unread-report shortcut is not visible, "
+                        + "so this mail stays for a person. Continuing with the next tab."));
                 return;
             }
 
@@ -225,13 +225,13 @@ private void openUnreadSystemReports(Evidence initialEvidence) {
                 return;
             }
             if (decision == Decision.STOP_NO_PROGRESS) {
-                logWarning(routineLogMailRewardsLine("Opening the unread System report made no progress; "
-                        + after.count() + " unread marker(s) remain, continuing with the next tab."));
+                logInfo(routineLogMailRewardsLine("Opening the unread System report made no progress; "
+                        + after.count() + " unread marker(s) remain for a person. Continuing with the next tab."));
                 return;
             }
             if (decision == Decision.STOP_BUDGET_EXHAUSTED) {
-                logWarning(routineLogMailRewardsLine("System report open budget exhausted; "
-                        + after.count() + " unread marker(s) remain, continuing with the next tab."));
+                logInfo(routineLogMailRewardsLine("System report open budget exhausted; "
+                        + after.count() + " unread marker(s) remain for a person. Continuing with the next tab."));
                 return;
             }
 

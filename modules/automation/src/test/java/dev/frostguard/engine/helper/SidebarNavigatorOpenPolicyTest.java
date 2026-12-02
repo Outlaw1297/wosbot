@@ -30,6 +30,10 @@ class SidebarNavigatorOpenPolicyTest {
         assertEquals(SidebarNavigator.SCROLL_DISTANCE_PX,
                 Math.abs(CommonGameAreas.SIDEBAR_SCROLL_TOWARD_BOTTOM_FROM.getY()
                         - CommonGameAreas.SIDEBAR_SCROLL_TOWARD_BOTTOM_TO.getY()));
+        assertEquals(CommonGameAreas.SIDEBAR_SCROLL_TOWARD_BOTTOM_TO.getY(),
+                SidebarNavigator.scrollTowardTopFrom().getY());
+        assertEquals(CommonGameAreas.SIDEBAR_SCROLL_TOWARD_BOTTOM_FROM.getY(),
+                SidebarNavigator.scrollTowardTopTo().getY());
         assertEquals(2_000, SidebarNavigator.SCROLL_SETTLE_MS);
     }
 
@@ -39,6 +43,20 @@ class SidebarNavigatorOpenPolicyTest {
         assertEquals(546, CommonGameAreas.LEFT_MENU_TRIGGER.topLeft().getY());
         assertEquals(16, CommonGameAreas.LEFT_MENU_TRIGGER.bottomRight().getX());
         assertEquals(554, CommonGameAreas.LEFT_MENU_TRIGGER.bottomRight().getY());
+    }
+
+    @Test
+    void troopCampRowsUseTheActionSlotWhenGoIsAbsent() {
+        assertTrue(SidebarNavigator.usesActionSlotWhenUnmatched(SidebarDestination.INFANTRY_CAMP));
+        assertTrue(SidebarNavigator.usesActionSlotWhenUnmatched(SidebarDestination.LANCER_CAMP));
+        assertTrue(SidebarNavigator.usesActionSlotWhenUnmatched(SidebarDestination.MARKSMAN_CAMP));
+        assertTrue(SidebarNavigator.usesActionSlotWhenUnmatched(SidebarDestination.EXPERT_TRAINING));
+        assertFalse(SidebarNavigator.usesActionSlotWhenUnmatched(SidebarDestination.RESEARCH_CENTER));
+        assertEquals(SidebarSection.CITY, SidebarDestination.INFANTRY_CAMP.section());
+        assertEquals(SidebarSection.CITY, SidebarDestination.LANCER_CAMP.section());
+        assertEquals(SidebarSection.CITY, SidebarDestination.MARKSMAN_CAMP.section());
+        assertEquals(SidebarSection.CITY, SidebarDestination.EXPERT_TRAINING.section());
+        assertEquals(TemplatesEnum.LEFT_MENU_EXPERT_TRAINING_BUTTON, SidebarDestination.EXPERT_TRAINING.rowIcon());
     }
 
     @Test

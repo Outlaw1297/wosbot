@@ -6,6 +6,7 @@ import java.nio.file.Path;
 import java.util.*;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.locks.*;
 
 import dev.frostguard.vision.match.OpenCvPatternLocator;
@@ -46,6 +47,8 @@ public class EmulatorController {
     private final Map<Thread,String> thread2dev   = new HashMap<>();
     private final Map<String,String> dev2profile  = new ConcurrentHashMap<>();
     private final Map<String,Long>   cooldowns    = new HashMap<>();
+    private final Map<Long, Long>    slotTurn     = new ConcurrentHashMap<>();
+    private final AtomicLong         nextSlotTurn = new AtomicLong(1);
     private EmulatorInstance backend;
     private int maxSlots = 3;
 
@@ -337,12 +340,13 @@ public class EmulatorController {
                 }
                 thread2dev.remove(self);
             }
-            // try immediate claim
-            if (slots.size() < maxSlots && !devConflict(devIdx, self) && !coolingDown(devIdx)) {
+            // A free slot still belongs to whoever is already waiting. A profile that
+            // just finished must not walk back in ahead of that queue.
+            if (slotIsFreeForImmediateClaim(queue.size(), slots.size(), maxSlots)
+                    && !devConflict(devIdx, self) && !coolingDown(devIdx)) {
                 grant(self, devIdx, profile); return;
             }
-            // queue
-            QueuedEmulatorTask ticket = new QueuedEmulatorTask(self, profile);
+            QueuedEmulatorTask ticket = new QueuedEmulatorTask(self, profile, slotTurnFor(profile));
             queue.add(ticket);
             LOG.info("{} queued (slots {}/{})", profile.getName(), slots.size(), maxSlots);
             while (true) {
@@ -373,7 +377,9 @@ public class EmulatorController {
                 dev2profile.remove(devIdx);
                 long cd = readCooldownMs();
                 if (cd > 0) cooldowns.put(devIdx, System.currentTimeMillis() + cd);
-                LOG.info("{} released dev {}, {}/{}", profile.getName(), devIdx, slots.size(), maxSlots);
+                placeReleasedProfileAtEnd(profile);
+                LOG.info("{} released dev {} and moved to the end of the slot queue, {}/{}",
+                        profile.getName(), devIdx, slots.size(), maxSlots);
             }
             cond.signalAll();
         } finally { lock.unlock(); }
@@ -381,13 +387,40 @@ public class EmulatorController {
 
     public void resetSlots() {
         lock.lock();
-        try { queue.clear(); slots.clear(); dev2thread.clear(); thread2dev.clear(); dev2profile.clear(); cooldowns.clear(); cond.signalAll(); }
+        try {
+            queue.clear(); slots.clear(); dev2thread.clear(); thread2dev.clear();
+            dev2profile.clear(); cooldowns.clear(); slotTurn.clear(); nextSlotTurn.set(1);
+            cond.signalAll();
+        }
         finally { lock.unlock(); }
+    }
+
+    static boolean slotIsFreeForImmediateClaim(int waiting, int held, int maxSlots) {
+        return waiting == 0 && held < maxSlots;
+    }
+
+    private long slotTurnFor(AccountDescriptor profile) {
+        if (profile.getId() == null) return 0L;
+        return slotTurn.getOrDefault(profile.getId(), 0L);
+    }
+
+    private void placeReleasedProfileAtEnd(AccountDescriptor profile) {
+        if (profile.getId() == null) return;
+        slotTurn.put(profile.getId(), nextSlotTurn.getAndIncrement());
     }
 
     private void grant(Thread t, String d, AccountDescriptor p) {
         slots.add(t); dev2thread.put(d, t); thread2dev.put(t, d); dev2profile.put(d, p.getName()); p.setQueuePosition(0); cond.signalAll();
         LOG.info("{} got slot dev {}, {}/{}", p.getName(), d, slots.size(), maxSlots);
+    }
+
+    public java.util.Set<String> slottedDeviceIndexes() {
+        lock.lock();
+        try {
+            return java.util.Set.copyOf(dev2thread.keySet());
+        } finally {
+            lock.unlock();
+        }
     }
 
     private boolean devConflict(String d, Thread t) {

@@ -255,6 +255,10 @@ class TaskQueueInitializeRecoveryTest {
         }
 
         @Override
+        protected void quitReleasedEmulator(DelayedTask task) {
+        }
+
+        @Override
         protected void handleIdleTransitions() {
             idleTransitionCount++;
         }
@@ -265,6 +269,11 @@ class TaskQueueInitializeRecoveryTest {
 
         @Override
         protected void sleepPausedTick() {
+        }
+
+        @Override
+        protected boolean closesUnownedEmulators() {
+            return false;
         }
     }
 }

@@ -29,12 +29,12 @@ import java.util.Properties;
 import java.util.concurrent.locks.ReentrantLock;
 
 /**
- * Always-on standalone Telegram watcher — the ONLY Telegram long-poll process.
+ * Standalone Telegram watcher — the only Telegram long-poll process for its workspace.
  *
- * This process runs permanently (Windows Startup / HKCU\Run) and is the sole
- * consumer of the Telegram Bot API's getUpdates endpoint. The main bot app no
- * longer polls Telegram; instead it exposes a local HTTP command server on
- * 127.0.0.1:{localPort} that this watcher forwards app-level commands to.
+ * Windows Startup can launch it for one channel. The desktop can also stop the
+ * process recorded for that same workspace when Frostguard closes. The main bot
+ * app no longer polls Telegram; instead it exposes a local HTTP command server
+ * on 127.0.0.1:{localPort} that this watcher forwards app-level commands to.
  *
  * Watcher-owned commands (handled here regardless of app state):
  *   /launch          — start the main bot JAR
@@ -101,7 +101,12 @@ public class TelegramWatcher {
             System.err.println("        If you are sure no other instance is running, delete: " + lockFilePath);
             System.exit(0);
         }
+        Path pidFile = WorkspacePaths.current().watcherPid();
+        Files.writeString(pidFile, ProcessHandle.current().pid() + System.lineSeparator()
+                + ProcessHandle.current().info().command().orElse("") + System.lineSeparator(),
+                StandardCharsets.UTF_8);
         Runtime.getRuntime().addShutdownHook(new Thread(() -> {
+            try { Files.deleteIfExists(pidFile); } catch (Exception ignored) {}
             try { fileLock.release(); lockChannel.close(); } catch (Exception ignored) {}
         }));
 

@@ -15,6 +15,7 @@ import dev.frostguard.engine.input.TapInteractionService;
 import dev.frostguard.engine.nav.CommonGameAreas;
 import dev.frostguard.engine.nav.SidebarDestination;
 import dev.frostguard.engine.nav.SidebarFrameClassifier;
+import dev.frostguard.engine.nav.SidebarHideCompletedBox;
 import dev.frostguard.engine.nav.SidebarRowAction;
 import dev.frostguard.engine.nav.SidebarRowLookup;
 import dev.frostguard.engine.nav.SidebarSection;
@@ -33,6 +34,14 @@ public final class SidebarNavigator {
     static final int SIDEBAR_OPEN_SETTLE_MS = 2_000;
     static final int SCROLL_SETTLE_MS = 2_000;
     static final int SCROLL_DISTANCE_PX = 120;
+
+    static PointData scrollTowardTopFrom() {
+        return ScrollDirection.TOWARD_TOP.from();
+    }
+
+    static PointData scrollTowardTopTo() {
+        return ScrollDirection.TOWARD_TOP.to();
+    }
     private static final int SCROLL_DURATION_MS = 500;
     private static final int MAX_BOUNDARY_STEPS = 10;
     private static final int DESTINATION_SETTLE_MS = 2_000;
@@ -79,20 +88,38 @@ public final class SidebarNavigator {
 
         AreaData actionArea = rowActionAreaFor(rowIcon);
         ImageSearchResultData action = locateRowAction(destination, actionArea, actionFrame);
-        if (action == null || !action.isFound()) {
+        if (action != null && action.isFound()) {
+            log.info("Sidebar destination found: " + destination + " icon=" + rowIcon
+                    + " action=" + action);
+            taps.tapInside(action, 1, DESTINATION_SETTLE_MS);
+        } else if (usesActionSlotWhenUnmatched(destination)) {
+            log.info("Sidebar row has no Go or Claim control; tapping its action slot: "
+                    + destination + " icon=" + rowIcon + " slot=" + actionArea);
+            taps.tapInside(actionArea, 1, DESTINATION_SETTLE_MS);
+        } else {
             log.info("Sidebar row found without an expected action: " + destination
                     + " icon=" + rowIcon + " actionArea=" + actionArea);
             return false;
         }
 
-        log.info("Sidebar destination found: " + destination + " icon=" + rowIcon
-                + " action=" + action);
-        taps.tapInside(action, 1, DESTINATION_SETTLE_MS);
         if (selectedSection().isEmpty()) {
             return true;
         }
         log.warn("Sidebar stayed open after tapping destination " + destination);
         return false;
+    }
+
+    /**
+     * Troop-camp rows put a green check in the action slot. That check moves the
+     * camera to the barracks. The blue Go arrow is absent on those rows, and the
+     * left icon does not. Learn Skills keeps its arrow, and a badge on that arrow
+     * can hide the Go template, so the same slot is tapped when the template misses.
+     */
+    static boolean usesActionSlotWhenUnmatched(SidebarDestination destination) {
+        return destination == SidebarDestination.INFANTRY_CAMP
+                || destination == SidebarDestination.LANCER_CAMP
+                || destination == SidebarDestination.MARKSMAN_CAMP
+                || destination == SidebarDestination.EXPERT_TRAINING;
     }
 
     /** Finds a row from its left icon in the current viewport and after every settled scroll. */
@@ -125,9 +152,194 @@ public final class SidebarNavigator {
         if (bottomScan.rowIcon().isFound()) {
             return SidebarRowLookup.fromRow(bottomScan.rowIcon());
         }
+        // The list may already be below the destination. Hiding completed rows
+        // moves the remaining rows up, so a downward scan can reach the footer
+        // without passing the icon. Walk back toward the top before calling it absent.
+        ScrollScanResult topScan = scan(destination, ScrollDirection.TOWARD_TOP, bottomScan.frame());
+        if (!topScan.completed()) {
+            log.warn("Sidebar scan did not complete on a verified " + destination.section()
+                    + " section: " + destination);
+            return SidebarRowLookup.sidebarUnavailable();
+        }
+        if (topScan.rowIcon().isFound()) {
+            return SidebarRowLookup.fromRow(topScan.rowIcon());
+        }
+        if (destination == SidebarDestination.LIFE_ESSENCE) {
+            return revealLifeEssenceByTogglingHideCompleted(topScan.frame(),
+                    bottomScan.boundaryReached(), topScan.boundaryReached());
+        }
         log.info("Sidebar destination unavailable after bounded icon scan: " + destination
-                + " bottomBoundary=" + bottomScan.boundaryReached());
+                + " bottomBoundary=" + bottomScan.boundaryReached()
+                + " topBoundary=" + topScan.boundaryReached());
         return SidebarRowLookup.fromRow(ImageSearchResultData.miss());
+    }
+
+    /**
+     * Life Essence can sit above the starting viewport while completed rows are
+     * hidden. Clearing the footer checkbox rebuilds that list. The checkbox is
+     * turned back on before the row is accepted, so a mission that exists only
+     * while the box is clear is still absent.
+     */
+    private SidebarRowLookup revealLifeEssenceByTogglingHideCompleted(RawImageData frame,
+                                                                      boolean bottomBoundary,
+                                                                      boolean topBoundary) {
+        SidebarDestination destination = SidebarDestination.LIFE_ESSENCE;
+        RawImageData footer = scrollToBoundary(destination, ScrollDirection.TOWARD_BOTTOM, frame);
+        if (footer == null) {
+            return SidebarRowLookup.sidebarUnavailable();
+        }
+        SidebarHideCompletedBox.Control box = SidebarHideCompletedBox.locate(
+                ImageConverter.toBufferedImage(footer));
+        if (box.state() != SidebarHideCompletedBox.State.CHECKED) {
+            log.info("Sidebar destination unavailable after bounded icon scan: " + destination
+                    + " bottomBoundary=" + bottomBoundary
+                    + " topBoundary=" + topBoundary
+                    + " hideCompleted=" + box.state());
+            return SidebarRowLookup.fromRow(ImageSearchResultData.miss());
+        }
+
+        log.info("Hide after mission completion is checked and Life Essence is still absent. "
+                + "Clearing it, then checking it again.");
+        RawImageData cleared = tapHideCompleted(destination, box.center(),
+                SidebarHideCompletedBox.State.CHECKED);
+        if (cleared == null) {
+            return SidebarRowLookup.sidebarUnavailable();
+        }
+        if (SidebarHideCompletedBox.locate(ImageConverter.toBufferedImage(cleared)).state()
+                == SidebarHideCompletedBox.State.CHECKED) {
+            log.info("Hide after mission completion stayed checked. Leaving it on.");
+            return SidebarRowLookup.fromRow(ImageSearchResultData.miss());
+        }
+
+        ScrollScanResult whileClear = searchBothDirections(destination, cleared);
+        if (!whileClear.completed()) {
+            log.warn("Sidebar scan did not complete on a verified " + destination.section()
+                    + " section: " + destination);
+            return SidebarRowLookup.sidebarUnavailable();
+        }
+        if (whileClear.rowIcon().isFound()) {
+            log.info("Life Essence is visible while Hide after mission completion is clear. "
+                    + "Checking the box again before using the row.");
+        }
+        RawImageData restored = checkHideCompletedAgain(destination, whileClear.frame());
+        if (restored == null) {
+            log.warn("Hide after mission completion could not be checked again after looking for "
+                    + destination);
+            return SidebarRowLookup.sidebarUnavailable();
+        }
+        ScrollScanResult restoredScan = searchBothDirections(destination, restored);
+        if (!restoredScan.completed()) {
+            log.warn("Sidebar scan did not complete on a verified " + destination.section()
+                    + " section: " + destination);
+            return SidebarRowLookup.sidebarUnavailable();
+        }
+        if (restoredScan.rowIcon().isFound()) {
+            log.info("Sidebar destination found after checking Hide after mission completion again: "
+                    + destination + " icon=" + restoredScan.rowIcon());
+            return SidebarRowLookup.fromRow(restoredScan.rowIcon());
+        }
+        log.info("Sidebar destination unavailable after checking Hide after mission completion again: "
+                + destination);
+        return SidebarRowLookup.fromRow(ImageSearchResultData.miss());
+    }
+
+    private RawImageData checkHideCompletedAgain(SidebarDestination destination, RawImageData from) {
+        RawImageData footer = scrollToBoundary(destination, ScrollDirection.TOWARD_BOTTOM, from);
+        if (footer == null) {
+            return null;
+        }
+        SidebarHideCompletedBox.Control box = SidebarHideCompletedBox.locate(
+                ImageConverter.toBufferedImage(footer));
+        if (box.state() == SidebarHideCompletedBox.State.CHECKED) {
+            log.info("Hide after mission completion is already checked.");
+            return footer;
+        }
+        if (box.state() != SidebarHideCompletedBox.State.UNCHECKED) {
+            return null;
+        }
+        log.info("Checking Hide after mission completion again.");
+        RawImageData checked = tapHideCompleted(destination, box.center(),
+                SidebarHideCompletedBox.State.UNCHECKED);
+        if (checked == null) {
+            return null;
+        }
+        if (SidebarHideCompletedBox.locate(ImageConverter.toBufferedImage(checked)).state()
+                == SidebarHideCompletedBox.State.CHECKED) {
+            return checked;
+        }
+        return null;
+    }
+
+    private RawImageData tapHideCompleted(SidebarDestination destination, PointData center,
+                                          SidebarHideCompletedBox.State unchanged) {
+        taps.tapNear(center, 3);
+        if (!interruptibleWait(SCROLL_SETTLE_MS)) {
+            return null;
+        }
+        RawImageData frame = emu.captureScreen(device);
+        if (frame == null || selectedSection(frame).orElse(null) != destination.section()) {
+            log.warn("Sidebar state changed after toggling Hide after mission completion: "
+                    + destination);
+            return null;
+        }
+        SidebarHideCompletedBox.Control box = SidebarHideCompletedBox.locate(
+                ImageConverter.toBufferedImage(frame));
+        if (box.state() != unchanged || box.center() == null || !sameControl(center, box.center())) {
+            return frame;
+        }
+        taps.tapNear(box.center(), 3);
+        if (!interruptibleWait(SCROLL_SETTLE_MS)) {
+            return null;
+        }
+        frame = emu.captureScreen(device);
+        if (frame == null || selectedSection(frame).orElse(null) != destination.section()) {
+            log.warn("Sidebar state changed after toggling Hide after mission completion: "
+                    + destination);
+            return null;
+        }
+        return frame;
+    }
+
+    private static boolean sameControl(PointData first, PointData second) {
+        return Math.abs(first.getX() - second.getX()) <= 8
+                && Math.abs(first.getY() - second.getY()) <= 8;
+    }
+
+    private ScrollScanResult searchBothDirections(SidebarDestination destination, RawImageData frame) {
+        if (frame == null || selectedSection(frame).orElse(null) != destination.section()) {
+            return new ScrollScanResult(ImageSearchResultData.miss(), frame, false, false);
+        }
+        ImageSearchResultData current = locateRowIcon(destination, frame);
+        if (current.isFound()) {
+            return new ScrollScanResult(current, frame, false, true);
+        }
+        ScrollScanResult bottomScan = scan(destination, ScrollDirection.TOWARD_BOTTOM, frame);
+        if (!bottomScan.completed() || bottomScan.rowIcon().isFound()) {
+            return bottomScan;
+        }
+        return scan(destination, ScrollDirection.TOWARD_TOP, bottomScan.frame());
+    }
+
+    private RawImageData scrollToBoundary(SidebarDestination destination, ScrollDirection direction,
+                                          RawImageData initialFrame) {
+        RawImageData before = initialFrame;
+        for (int step = 1; step <= MAX_BOUNDARY_STEPS; step++) {
+            RawImageData after = scrollAndCapture(direction);
+            if (after == null || selectedSection(after).orElse(null) != destination.section()) {
+                log.warn("Sidebar state changed while moving toward the list boundary: "
+                        + destination + " direction=" + direction + " step=" + step);
+                return null;
+            }
+            boolean changed = SidebarViewportChangeDetector.materiallyChanged(
+                    ImageConverter.toBufferedImage(before), ImageConverter.toBufferedImage(after));
+            if (!changed) {
+                return after;
+            }
+            before = after;
+        }
+        log.info("Sidebar list did not settle at its boundary: " + destination
+                + " direction=" + direction);
+        return null;
     }
 
     public boolean close() {
@@ -263,37 +475,44 @@ public final class SidebarNavigator {
     }
 
     /**
-     * Expanded World Marching chrome can cover Quick Access and the thin left-edge
-     * sidebar handle. Collapse it via the header caret before the trigger tap.
+     * An expanded World Marching list covers the left-side buttons. Collapse it
+     * through the header caret before any of those buttons is used.
      */
-    private void collapseExpandedMarchPanelIfPresent() {
-        RawImageData frame = emu.captureScreen(device);
-        if (frame == null) {
-            return;
-        }
-        ImageSearchResultData header = emu.locatePattern(
-                device,
-                frame,
-                TemplatesEnum.MARCHES_AREA_HEADER,
-                CommonGameAreas.MARCH_PANEL_HEADER_AREA.topLeft(),
-                CommonGameAreas.MARCH_PANEL_HEADER_AREA.bottomRight(),
-                MARCH_COLLAPSE_THRESHOLD);
-        if (!header.isFound()) {
-            return;
-        }
-        ImageSearchResultData caret = emu.locatePattern(
-                device,
-                frame,
-                TemplatesEnum.MARCHES_AREA_COLLAPSE_CARET,
-                CommonGameAreas.MARCH_PANEL_COLLAPSE_AREA.topLeft(),
-                CommonGameAreas.MARCH_PANEL_COLLAPSE_AREA.bottomRight(),
-                MARCH_COLLAPSE_THRESHOLD);
-        log.debug("Expanded Marching panel detected; collapsing before sidebar trigger");
-        if (caret.isFound()) {
+    public void collapseExpandedMarchPanelIfPresent() {
+        for (int attempt = 1; attempt <= 2; attempt++) {
+            RawImageData frame = emu.captureScreen(device);
+            if (frame == null) {
+                return;
+            }
+            ImageSearchResultData caret = locateCollapseCaret(frame);
+            if (!caret.isFound()) {
+                return;
+            }
+            log.info("Expanded Marching panel covers the left-side buttons. Collapsing it. caret="
+                    + caret);
             taps.tapInside(caret, 1, MARCH_COLLAPSE_SETTLE_MS);
-        } else {
-            taps.tapInside(CommonGameAreas.MARCH_PANEL_COLLAPSE_AREA, 1, MARCH_COLLAPSE_SETTLE_MS);
         }
+        log.info("Marching panel was still expanded after two collapse taps");
+    }
+
+    /**
+     * The expanded list can sit higher than the original header box, and the
+     * current caret does not match the older template. Search the left strip
+     * for either caret and only tap a detected one.
+     */
+    private ImageSearchResultData locateCollapseCaret(RawImageData frame) {
+        PointData topLeft = new PointData(0, 160);
+        PointData bottomRight = new PointData(120, 620);
+        for (TemplatesEnum template : new TemplatesEnum[] {
+                TemplatesEnum.MARCHES_AREA_COLLAPSE_CARET_CURRENT,
+                TemplatesEnum.MARCHES_AREA_COLLAPSE_CARET }) {
+            ImageSearchResultData caret = emu.locatePattern(
+                    device, frame, template, topLeft, bottomRight, MARCH_COLLAPSE_THRESHOLD);
+            if (caret.isFound()) {
+                return caret;
+            }
+        }
+        return ImageSearchResultData.miss();
     }
 
     private ImageSearchResultData locateRowIcon(SidebarDestination destination, RawImageData frame) {
@@ -396,7 +615,9 @@ public final class SidebarNavigator {
 
     private enum ScrollDirection {
         TOWARD_BOTTOM(CommonGameAreas.SIDEBAR_SCROLL_TOWARD_BOTTOM_FROM,
-                CommonGameAreas.SIDEBAR_SCROLL_TOWARD_BOTTOM_TO);
+                CommonGameAreas.SIDEBAR_SCROLL_TOWARD_BOTTOM_TO),
+        TOWARD_TOP(CommonGameAreas.SIDEBAR_SCROLL_TOWARD_BOTTOM_TO,
+                CommonGameAreas.SIDEBAR_SCROLL_TOWARD_BOTTOM_FROM);
 
         private final PointData from;
         private final PointData to;

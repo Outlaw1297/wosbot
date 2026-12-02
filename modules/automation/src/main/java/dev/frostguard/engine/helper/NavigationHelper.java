@@ -14,6 +14,7 @@ import dev.frostguard.engine.error.ProfileInReconnectStateException;
 import dev.frostguard.engine.input.TapInteractionService;
 import dev.frostguard.engine.nav.ButtonConstants;
 import dev.frostguard.engine.nav.CommonGameAreas;
+import dev.frostguard.engine.nav.CommonOCRSettings;
 import dev.frostguard.engine.nav.HorizontalStripSeeker;
 import dev.frostguard.engine.nav.SearchConfigConstants;
 import dev.frostguard.engine.nav.SidebarDestination;
@@ -38,15 +39,16 @@ public class NavigationHelper {
     private static final PointData DEALS_TAB_BAR_BOTTOM_RIGHT = new PointData(720, 190);
     // Deals uses the same Instant-ignored carousel behavior as Events.
     static final AreaData DEALS_TAB_STRIP_AREA = area(0, 80, 720, 210);
-    static final PointData DEALS_TAB_LEFT_FROM = new PointData(80, 120);
-    static final PointData DEALS_TAB_LEFT_TO = new PointData(578, 130);
-    static final PointData DEALS_TAB_RIGHT_FROM = new PointData(630, 143);
-    static final PointData DEALS_TAB_RIGHT_TO = new PointData(280, 143);
-    // 500ms overshot and skipped tabs; 250ms matches other controlled list scrolls.
-    static final int DEALS_TAB_SWIPE_DURATION_MS = 250;
+    static final PointData DEALS_TAB_LEFT_FROM = new PointData(220, 120);
+    static final PointData DEALS_TAB_LEFT_TO = new PointData(340, 120);
+    static final PointData DEALS_TAB_RIGHT_FROM = new PointData(500, 143);
+    static final PointData DEALS_TAB_RIGHT_TO = new PointData(380, 143);
+    // A 250ms pull of several hundred pixels skipped tabs. 120px over 700ms
+    // moves about one tab without a fling.
+    static final int DEALS_TAB_SWIPE_DURATION_MS = 700;
     static final long DEALS_TAB_SETTLE_MS = 1000L;
     static final int DEALS_TAB_EDGE_STABLE_CONFIRMATIONS = 2;
-    static final int DEALS_TAB_MAX_SWIPES_PER_DIRECTION = 14;
+    static final int DEALS_TAB_MAX_SWIPES_PER_DIRECTION = 20;
     static final AreaData WORLD_INTEL_BUTTON_AREA = area(615, 800, 715, 1000);
     private static final TemplateSearchHelper.SearchConfig WORLD_INTEL_BUTTON_SEARCH =
             TemplateSearchHelper.SearchConfig.builder()
@@ -59,20 +61,20 @@ public class NavigationHelper {
     private static final PointData EVENT_TAB_SEARCH_TOP_LEFT = new PointData(0, 80);
     private static final PointData EVENT_TAB_SEARCH_BOTTOM_RIGHT = new PointData(720, 210);
     static final AreaData EVENT_TAB_STRIP_AREA = area(0, 80, 720, 210);
-    // Horizontal Events strip ignores instant default swipes; use a short timed pull.
-    // 500ms overshot and skipped tabs; 250ms matches other controlled list scrolls.
+    // Horizontal Events strip ignores instant default swipes. A 250ms pull of
+    // several hundred pixels skipped tabs. Each step is a 120px drag over 700ms.
     // The strip is dynamic (tab count/order changes) and may open mid-list, so seeking
     // rewinds left until the header stops changing, then walks right by a fixed pull
     // until the header stops changing again. OCR of icon tabs is unreliable; strip
     // identity uses ImageRegionStability instead.
-    static final PointData EVENT_TAB_LEFT_FROM = new PointData(80, 120);
-    static final PointData EVENT_TAB_LEFT_TO = new PointData(578, 130);
-    static final PointData EVENT_TAB_RIGHT_FROM = new PointData(630, 143);
-    static final PointData EVENT_TAB_RIGHT_TO = new PointData(280, 143);
-    static final int EVENT_TAB_SWIPE_DURATION_MS = 250;
+    static final PointData EVENT_TAB_LEFT_FROM = new PointData(220, 120);
+    static final PointData EVENT_TAB_LEFT_TO = new PointData(340, 120);
+    static final PointData EVENT_TAB_RIGHT_FROM = new PointData(500, 143);
+    static final PointData EVENT_TAB_RIGHT_TO = new PointData(380, 143);
+    static final int EVENT_TAB_SWIPE_DURATION_MS = 700;
     static final long EVENT_TAB_SETTLE_MS = 1000L;
     static final int EVENT_TAB_EDGE_STABLE_CONFIRMATIONS = 2;
-    static final int EVENT_TAB_MAX_SWIPES_PER_DIRECTION = 14;
+    static final int EVENT_TAB_MAX_SWIPES_PER_DIRECTION = 20;
     private static final AreaData LABYRINTH_LEADERBOARD = area(646, 185, 704, 264);
     private static final AreaData LABYRINTH_CATEGORY = area(90, 190, 320, 450);
     private static final AreaData ALLIANCE_POWER_RANKINGS = area(80, 1035, 290, 1100);
@@ -88,6 +90,7 @@ public class NavigationHelper {
     private static final int CRYSTAL_LAB_UI_CHECKS = 3;
     private static final long CRYSTAL_LAB_CHECK_DELAY_MS = 500L;
     private static final long CRYSTAL_LAB_CITY_SETTLE_MS = 1_000L;
+    private static final long BUILDING_NAVIGATION_SETTLE_MS = 500L;
 
     private final TemplateSearchHelper searcher;
     private final EmulatorController emu;
@@ -136,6 +139,98 @@ public class NavigationHelper {
     public boolean navigateToLabyrinth() {
         ensureCorrectScreenLocation(LaunchPoint.HOME);
         return navigateToSidebarDestination(SidebarDestination.LAND_OF_HEROES);
+    }
+
+    /**
+     * Reaches a supported new City building through Survivor Status and leaves
+     * the camera unfocused so the caller can perform its own interaction.
+     */
+    public boolean navigateToBuilding(BuildingDestination destination) {
+        return navigateToBuilding(destination, true);
+    }
+
+    /**
+     * Reaches a supported new City building while making Farm-entry absence either required or optional.
+     */
+    public boolean navigateToBuilding(BuildingDestination destination, boolean farmExpected) {
+        ensureCorrectScreenLocation(LaunchPoint.HOME);
+        broadcastInfo("Navigating through Survivor Status to " + destination.displayName());
+        tapSurvivorStatusEntry();
+        waitForBuildingTransition();
+
+        if (destination == BuildingDestination.BAKERY) {
+            swipeToBakeryEntry();
+            waitForBuildingTransition();
+        } else if (destination == BuildingDestination.FARM) {
+            swipeToFarmEntry();
+            waitForBuildingTransition();
+            if (!isFarmEntryVisible()) {
+                pressBackFromSurvivorStatus();
+                if (farmExpected) {
+                    broadcastWarn("Farm entry was not confirmed after the bounded Survivor Status scroll");
+                } else {
+                    broadcastInfo("Farm entry was not confirmed; Farm is optional for this visit.");
+                }
+                return false;
+            }
+        }
+
+        tapBuildingEntry(destination);
+        waitForBuildingTransition();
+        tapBuildingGo(destination);
+        waitForBuildingTransition();
+        tapBuildingUnfocusArea(destination);
+        waitForBuildingTransition();
+        broadcastInfo("Building navigation completed without an action confirmation: "
+                + destination.displayName());
+        return true;
+    }
+
+    void tapSurvivorStatusEntry() {
+        taps.tapInside(CommonGameAreas.SURVIVOR_STATUS_ENTRY);
+    }
+
+    void swipeToFarmEntry() {
+        emu.swipeScreen(device, CommonGameAreas.SURVIVOR_STATUS_FARM_SCROLL_FROM,
+                CommonGameAreas.SURVIVOR_STATUS_FARM_SCROLL_TO);
+    }
+
+    void swipeToBakeryEntry() {
+        emu.swipeScreen(device, CommonGameAreas.SURVIVOR_STATUS_BAKERY_RESET_FROM,
+                CommonGameAreas.SURVIVOR_STATUS_BAKERY_RESET_TO);
+    }
+
+    boolean isFarmEntryVisible() {
+        try {
+            String text = emu.readText(device, CommonGameAreas.SURVIVOR_STATUS_FARM_NAME.topLeft(),
+                    CommonGameAreas.SURVIVOR_STATUS_FARM_NAME.bottomRight(),
+                    CommonOCRSettings.SURVIVOR_STATUS_BUILDING_NAME_SETTINGS);
+            return text != null && text.toLowerCase(java.util.Locale.ROOT).contains("farm");
+        } catch (Exception exception) {
+            broadcastWarn("Could not read the Farm Survivor Status entry: "
+                    + exception.getClass().getSimpleName());
+            return false;
+        }
+    }
+
+    void tapBuildingEntry(BuildingDestination destination) {
+        taps.tapInside(destination.entryArea());
+    }
+
+    void tapBuildingGo(BuildingDestination destination) {
+        taps.tapInside(destination.goArea());
+    }
+
+    void tapBuildingUnfocusArea(BuildingDestination destination) {
+        taps.tapInside(destination.unfocusArea());
+    }
+
+    void pressBackFromSurvivorStatus() {
+        emu.pressBack(device);
+    }
+
+    void waitForBuildingTransition() {
+        interruptibleWait(BUILDING_NAVIGATION_SETTLE_MS);
     }
 
     /** Completes the Crystal Laboratory city transition after its Daily sidebar destination is selected. */
@@ -241,8 +336,24 @@ public class NavigationHelper {
         }
     }
 
+    /**
+     * An expanded Marching list covers every left-side button. Collapse it before
+     * search, missions, the sidebar handle, or any other button in that column.
+     */
+    public void collapseExpandedMarchPanelIfPresent() {
+        sidebar.collapseExpandedMarchPanelIfPresent();
+    }
+
     public boolean openSidebarSection(SidebarSection section) {
         return sidebar.openSection(section);
+    }
+
+    /**
+     * Opens the destination's section and scans downward until its left icon is visible.
+     * The returned hit is the icon, not the row's right-side action.
+     */
+    public ImageSearchResultData findSidebarRow(SidebarDestination destination) {
+        return sidebar.findRow(destination);
     }
 
     public boolean navigateToSidebarDestination(SidebarDestination destination) {
@@ -449,7 +560,7 @@ public class NavigationHelper {
     public boolean navigateToDeals(DealsTarget target) {
         return switch (target) {
             case BANK -> navigateToBankDealsTab();
-            case JOURNEY_OF_LIGHT -> navigateToJourneyOfLight();
+            case JOURNEY_OF_LIGHT -> openJourneyOfLight() == DealsDestinationResult.REACHED;
         };
     }
 
@@ -486,7 +597,15 @@ public class NavigationHelper {
     }
 
     private ImageSearchResultData seekDealsTabAcrossStrip(TemplatesEnum template) {
-        HorizontalStripSeeker.Config config = new HorizontalStripSeeker.Config(
+        return HorizontalStripSeeker.seek(
+                stripSeekHost("Deals tab"),
+                dealsTabStrip(),
+                "Deals tab",
+                () -> locateDealsTab(template));
+    }
+
+    private HorizontalStripSeeker.Config dealsTabStrip() {
+        return new HorizontalStripSeeker.Config(
                 DEALS_TAB_STRIP_AREA,
                 DEALS_TAB_LEFT_FROM,
                 DEALS_TAB_LEFT_TO,
@@ -496,18 +615,19 @@ public class NavigationHelper {
                 DEALS_TAB_SETTLE_MS,
                 DEALS_TAB_EDGE_STABLE_CONFIRMATIONS,
                 DEALS_TAB_MAX_SWIPES_PER_DIRECTION);
-        return HorizontalStripSeeker.seek(
-                stripSeekHost("Deals tab"),
-                config,
-                "Deals tab",
-                () -> searcher.locatePattern(
-                        template,
-                        TemplateSearchHelper.SearchConfig.builder()
-                                .withMaxAttempts(1)
-                                .withThreshold(90)
-                                .withDelay(300L)
-                                .withCoordinates(DEALS_TAB_BAR_TOP_LEFT, DEALS_TAB_BAR_BOTTOM_RIGHT)
-                                .build()));
+    }
+
+    private TemplateSearchHelper.SearchConfig dealsTabSearch() {
+        return TemplateSearchHelper.SearchConfig.builder()
+                .withMaxAttempts(1)
+                .withThreshold(90)
+                .withDelay(300L)
+                .withCoordinates(DEALS_TAB_BAR_TOP_LEFT, DEALS_TAB_BAR_BOTTOM_RIGHT)
+                .build();
+    }
+
+    private ImageSearchResultData locateDealsTab(TemplatesEnum template) {
+        return searcher.locatePattern(template, dealsTabSearch());
     }
 
     private String findBankInterfaceEvidence() {
@@ -520,32 +640,44 @@ public class NavigationHelper {
         return null;
     }
 
-    private boolean navigateToJourneyOfLight() {
+    /**
+     * Scrolls the Deals tab strip the same way Bank does. A missing tab after
+     * that walk means the event is not offered. Failing to open Deals stays a
+     * separate navigation failure.
+     */
+    public DealsDestinationResult openJourneyOfLight() {
         broadcastInfo("Navigating to Journey of Light through Deals");
         if (!openDealsPanel(1500L)) {
             broadcastWarn("Journey of Light navigation could not open Deals");
-            return false;
+            return DealsDestinationResult.PANEL_CLOSED;
         }
-        for (int attempt = 1; attempt <= 4; attempt++) {
-            if (attempt > 1) {
-                broadcastDebug("Retrying Journey of Light tab detection, attempt " + attempt + "/4");
-                interruptibleWait(1000L);
-            }
-            taps.tapInside(new AreaData(new PointData(529, 27), new PointData(635, 63)), 5, 300);
-            ImageSearchResultData selected = searcher.locatePattern(
-                    TemplatesEnum.JOURNEY_OF_LIGHT_TAB, SearchConfigConstants.DEFAULT_SINGLE);
-            ImageSearchResultData unselected = searcher.locatePattern(
-                    TemplatesEnum.JOURNEY_OF_LIGHT_UNSELECTED_TAB, SearchConfigConstants.DEFAULT_SINGLE);
-            if (!selected.isFound() && !unselected.isFound()) continue;
-            taps.tapInside(selected.isFound() ? selected : unselected);
-            interruptibleWait(500L);
-            taps.tapInside(new AreaData(new PointData(50, 220), new PointData(350, 260)));
-            interruptibleWait(500L);
-            broadcastInfo("Reached Journey of Light and selected its main tab");
-            return true;
+        ImageSearchResultData tab = seekJourneyOfLightTab();
+        if (!tab.isFound()) {
+            broadcastInfo("Journey of Light tab is not on the Deals strip after scrolling");
+            return DealsDestinationResult.TAB_ABSENT;
         }
-        broadcastWarn("Journey of Light tab was not detected after 4 attempts");
-        return false;
+        taps.tapInside(tab);
+        interruptibleWait(500L);
+        taps.tapInside(new AreaData(new PointData(50, 220), new PointData(350, 260)));
+        interruptibleWait(500L);
+        broadcastInfo("Reached Journey of Light and selected its main tab");
+        return DealsDestinationResult.REACHED;
+    }
+
+    private ImageSearchResultData seekJourneyOfLightTab() {
+        return HorizontalStripSeeker.seek(
+                stripSeekHost("Journey of Light tab"),
+                dealsTabStrip(),
+                "Journey of Light tab",
+                this::locateJourneyOfLightTab);
+    }
+
+    private ImageSearchResultData locateJourneyOfLightTab() {
+        ImageSearchResultData selected = locateDealsTab(TemplatesEnum.JOURNEY_OF_LIGHT_TAB);
+        if (selected.isFound()) {
+            return selected;
+        }
+        return locateDealsTab(TemplatesEnum.JOURNEY_OF_LIGHT_UNSELECTED_TAB);
     }
 
     private boolean openDealsPanel(long settleMs) {
@@ -676,6 +808,12 @@ public class NavigationHelper {
         ensureCorrectScreenLocation(target, () -> {});
     }
 
+    /** The Marching list can still be expanded on a confirmed map, so collapse it before the caller uses a side button. */
+    private LaunchPoint finishOnMap(LaunchPoint location) {
+        collapseExpandedMarchPanelIfPresent();
+        return location;
+    }
+
     /** Allows task-owned recovery to yield before every navigation action. */
     public LaunchPoint ensureCorrectScreenLocation(LaunchPoint target, Runnable checkpoint) {
         broadcastDebug("Locating screen - need " + target);
@@ -696,9 +834,11 @@ public class NavigationHelper {
 
             checkpoint.run();
             // check if already at desired location
-            if (target == LaunchPoint.ANY && (atHome || atWorld)) return atHome ? LaunchPoint.HOME : LaunchPoint.WORLD;
-            if (target == LaunchPoint.HOME && atHome) return LaunchPoint.HOME;
-            if (target == LaunchPoint.WORLD && atWorld) return LaunchPoint.WORLD;
+            if (target == LaunchPoint.ANY && (atHome || atWorld)) {
+                return finishOnMap(atHome ? LaunchPoint.HOME : LaunchPoint.WORLD);
+            }
+            if (target == LaunchPoint.HOME && atHome) return finishOnMap(LaunchPoint.HOME);
+            if (target == LaunchPoint.WORLD && atWorld) return finishOnMap(LaunchPoint.WORLD);
 
             // try to navigate to desired location
             if (target == LaunchPoint.HOME && atWorld) {
@@ -709,7 +849,7 @@ public class NavigationHelper {
                     taps.tapInside(w);
                     interruptibleWait(2000);
                     if (searcher.locatePattern(TemplatesEnum.GAME_HOME_FURNACE,
-                            SearchConfigConstants.DEFAULT_SINGLE).isFound()) return target;
+                            SearchConfigConstants.DEFAULT_SINGLE).isFound()) return finishOnMap(target);
                 }
             } else if (target == LaunchPoint.WORLD && atHome) {
                 ImageSearchResultData h = searcher.locatePattern(TemplatesEnum.GAME_HOME_FURNACE,
@@ -719,7 +859,7 @@ public class NavigationHelper {
                     taps.tapInside(h);
                     interruptibleWait(2000);
                     if (searcher.locatePattern(TemplatesEnum.GAME_HOME_WORLD,
-                            SearchConfigConstants.DEFAULT_SINGLE).isFound()) return target;
+                            SearchConfigConstants.DEFAULT_SINGLE).isFound()) return finishOnMap(target);
                 }
             }
 
@@ -766,6 +906,45 @@ public class NavigationHelper {
     public enum AllianceMenu { WAR, CHESTS, TERRITORY, SHOP, TECH, HELP, TRIUMPH }
     public enum EventMenu { HERO_MISSION, MERCENARY, ALLIANCE_CHAMPIONSHIP, ALLIANCE_MOBILIZATION, TUNDRA_TRUCK }
     public enum DealsTarget { BANK, JOURNEY_OF_LIGHT }
+    public enum BuildingDestination {
+        BAKERY("Bakery", CommonGameAreas.SURVIVOR_STATUS_BAKERY_ENTRY,
+                CommonGameAreas.SURVIVOR_STATUS_BAKERY_GO,
+                CommonGameAreas.SURVIVOR_STATUS_BAKERY_UNFOCUS),
+        FARM("Farm", CommonGameAreas.SURVIVOR_STATUS_FARM_ENTRY,
+                CommonGameAreas.SURVIVOR_STATUS_FARM_GO,
+                CommonGameAreas.SURVIVOR_STATUS_FARM_UNFOCUS);
+
+        private final String displayName;
+        private final AreaData entryArea;
+        private final AreaData goArea;
+        private final AreaData unfocusArea;
+
+        BuildingDestination(String displayName, AreaData entryArea, AreaData goArea,
+                            AreaData unfocusArea) {
+            this.displayName = displayName;
+            this.entryArea = entryArea;
+            this.goArea = goArea;
+            this.unfocusArea = unfocusArea;
+        }
+
+        public String displayName() {
+            return displayName;
+        }
+
+        AreaData entryArea() {
+            return entryArea;
+        }
+
+        AreaData goArea() {
+            return goArea;
+        }
+
+        AreaData unfocusArea() {
+            return unfocusArea;
+        }
+    }
+
+    public enum DealsDestinationResult { REACHED, PANEL_CLOSED, TAB_ABSENT }
 
     public enum EventMenuOpenResult { REACHED, PANEL_CLOSED, TAB_ABSENT }
 }

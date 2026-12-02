@@ -6,8 +6,11 @@ island is not evidence that the next opportunity is the reset itself. No
 recharge duration was supplied. The scheduler must not invent one, and the
 marker count is not a storage capacity.
 
-A valid capture with no marker means the island is already collected. The
-routine then reschedules at the profile offset. A failed capture — device
+A valid capture with no marker means the island is already collected. That
+capture has to be the loaded My Island screen. The visit waits until the
+island header is visible, then gives the marker bubble a moment to finish,
+before an empty read can end the collection. A screen that never shows the
+header is retried and is not recorded as an empty island. A failed capture — device
 missing or offline, incomplete screencap, null frame, unsupported pixel depth,
 or an invalid pixel buffer — uses `LifeEssenceRetryPolicy` and keeps the
 failure count.
@@ -19,7 +22,13 @@ retry policy. The weekly scroll and the Like action run only after a clean
 finish.
 
 Alliance Life Essence caring is a separate routine: it spends up to three
-daily assists on other members' islands, then schedules the reset.
+daily assists on other members' islands, then schedules the reset. Before
+opening that ranking it claims the leaf on the island already on screen.
+That leaf is the current account's essence. A tap counts only when the
+marker is absent from the next capture. The ranking drag runs through the
+chief rows from (320, 860) to (320, 480), above the pinned self row. A
+stroke that leaves those rows unchanged is retried once from (320, 720);
+if the list still does not move, the search stops.
 
 A marker is an orange region with a vivid-green leaf in its upper part. On both
 saved island frames the leaf centroid sits 6 to 14 pixels above the box center,

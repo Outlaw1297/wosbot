@@ -12,12 +12,15 @@ import java.util.Map;
  */
 public class DefaultTaskPriorityProvider implements TaskPriorityProvider {
 
-    // Lookup table for built-in task priorities (descending urgency)
+    // Startup tasks outrank everything. A due building upgrade is next: other
+    // work moves the city, and the furnace check cannot run after that.
     private static final Map<TpDailyTaskEnum, Integer> BUILTIN_SCORES = Map.of(
-            TpDailyTaskEnum.INITIALIZE,     1000,
-            TpDailyTaskEnum.SKIP_TUTORIAL,   950,
-            TpDailyTaskEnum.BEAR_TRAP,       900,
-            TpDailyTaskEnum.ARENA,           800
+            TpDailyTaskEnum.INITIALIZE,                     1000,
+            TpDailyTaskEnum.SKIP_TUTORIAL,                   950,
+            TpDailyTaskEnum.CITY_UPGRADE_FURNACE,            940,
+            TpDailyTaskEnum.CITY_UPGRADE_PRIORITISE_FURNACE, 940,
+            TpDailyTaskEnum.BEAR_TRAP,                       900,
+            TpDailyTaskEnum.ARENA,                           800
     );
 
     @Override

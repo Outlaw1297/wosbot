@@ -148,8 +148,10 @@ private boolean usePets;
 
 private boolean recallTroops;
 
-// Changed by pernerch | Date: 2026-07-02 | Why: detect shared-emulator profiles to avoid rally contention across accounts.
-private boolean sharedEmulator;
+// One marked account joins on a shared emulator. The active trap does not switch characters.
+private BearTrapJoinPriority.Decision joinDecision = new BearTrapJoinPriority.Decision(
+        BearTrapJoinPriority.Outcome.JOIN_DISABLED, false);
+private boolean loggedJoinGate;
 
 private int trapNumber;
 
@@ -552,14 +554,13 @@ private void hydrateConfiguration() {
 
         this.joinFlags = decodeJoinFlags();
         this.currentJoinFlagIndex = 0;
-        // Changed by pernerch | Date: 2026-07-02 | Why: resolve shared-emulator state at hydration for deterministic active-phase behavior.
-        this.sharedEmulator = isSharedEmulatorProfile();
+        this.joinDecision = BearTrapJoinPriority.decide(profile, ProfileService.obtain().fetchAllAccounts());
 
 
         logDebug(routineLogBearTrapLine(String.format(
-                "Configuration loaded - Trap: %d, PrepTime: %dmin, OwnRally: %s (flag:%d), JoinRally: %s (flags:%s), Pets: %s, Recall: %s, SharedEmulator: %s",
+                "Configuration loaded - Trap: %d, PrepTime: %dmin, OwnRally: %s (flag:%d), JoinRally: %s (flags:%s), Pets: %s, Recall: %s, JoinDecision: %s",
                 trapNumber, trapPreparationTime, callOwnRally, ownRallyFlag, joinRally, joinFlags, usePets,
-                recallTroops, sharedEmulator)));
+                recallTroops, joinDecision.outcome())));
     }
 
 private ConfigurationKeyEnum selectedTrapScheduleKey() {
@@ -727,14 +728,17 @@ private int inspectFreeMarches() {
     }
 
 private void handleJoinRallies2() {
-		// Changed by pernerch | Date: 2026-07-02 | Why: skip rally joining on shared emulators while keeping other Bear Trap actions active.
-        if (!joinRally || sharedEmulator) {
-            if (sharedEmulator) {
-                logInfo(routineLogBearTrapLine("Skipping rally joining because this profile shares an emulator with another account."));
-            } else {
-                logDebug(routineLogBearTrapLine("Skipping rally joining because joining is disabled."));
+        if (!joinDecision.join()) {
+            if (!loggedJoinGate) {
+                logInfo(routineLogBearTrapLine(joinSkipReason(joinDecision.outcome())));
+                loggedJoinGate = true;
             }
             return;
+        }
+        if (joinDecision.sharedEmulator() && !loggedJoinGate) {
+            logInfo(routineLogBearTrapLine(
+                    "Joining rallies as the priority account for this emulator."));
+            loggedJoinGate = true;
         }
 
         try {
@@ -859,14 +863,15 @@ private int resolveConfigInt(ConfigurationKeyEnum key, int defaultValue) {
         return (value != null) ? value : defaultValue;
     }
 
-private boolean isSharedEmulatorProfile() {
-        if (profile == null || profile.getEmulatorNumber() == null || profile.getEmulatorNumber().isBlank()) {
-            return false;
-        }
-        return ProfileService.obtain().fetchAllAccounts().stream()
-                .filter(other -> other != null && other.getId() != null && !other.getId().equals(profile.getId()))
-                .filter(other -> profile.getEmulatorNumber().equals(other.getEmulatorNumber()))
-                .anyMatch(other -> Boolean.TRUE.equals(other.getEnabled()));
+private String joinSkipReason(BearTrapJoinPriority.Outcome outcome) {
+        return switch (outcome) {
+            case SHARED_OTHER_ACCOUNT ->
+                    "Skipping rally joining. Another account on this emulator is the priority joiner.";
+            case SHARED_UNMARKED ->
+                    "Skipping rally joining because this profile shares an emulator and is not marked as the priority joiner.";
+            case JOIN, JOIN_DISABLED ->
+                    "Skipping rally joining because joining is disabled.";
+        };
     }
 
 private void recallMarchFlow() {

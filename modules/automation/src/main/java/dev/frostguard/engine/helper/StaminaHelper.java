@@ -20,6 +20,7 @@ import dev.frostguard.vision.ocr.ResilientOcrExecutor;
 
 import java.time.Instant;
 import java.time.LocalDateTime;
+import java.util.Optional;
 
 // Orchestrates stamina tracking: OCR reads, regen delay computation,
 // availability gating, item top-ups, and travel time parsing.
@@ -320,10 +321,15 @@ public class StaminaHelper {
             return false;
         }
 
-        if (verifyMarches && !marchSupport.checkMarchesAvailable()) {
-            scheduler.reschedule(LocalDateTime.now().plusMinutes(1));
-            emitWarn("No march slots - retry in 1 min");
-            return false;
+        if (verifyMarches) {
+            LocalDateTime now = LocalDateTime.now();
+            Optional<LocalDateTime> freeAt = marchSupport.nextFreeSlotAt(now);
+            if (freeAt.isEmpty() || freeAt.get().isAfter(now.plusSeconds(2))) {
+                LocalDateTime retry = freeAt.orElse(now.plusMinutes(5));
+                scheduler.reschedule(retry);
+                emitInfo("No march queue is free. Next check at " + GameTimeUtils.formatCountdown(retry) + ".");
+                return false;
+            }
         }
 
         return true;

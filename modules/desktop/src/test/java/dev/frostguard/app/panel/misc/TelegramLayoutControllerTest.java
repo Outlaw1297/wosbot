@@ -1,6 +1,7 @@
 package dev.frostguard.app.panel.misc;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.nio.file.Files;
@@ -18,6 +19,19 @@ class TelegramLayoutControllerTest {
 
     @TempDir
     Path tempDir;
+
+    @Test
+    void startupShortcutNamesStayOnSeparateChannels() {
+        WorkspacePaths dev = new WorkspacePaths(tempDir.resolve("default"), RuntimeChannel.NIGHTLY_DEV);
+        WorkspacePaths nightly = new WorkspacePaths(tempDir.resolve("default"), RuntimeChannel.NIGHTLY);
+
+        assertEquals("Frostguard-nightly_dev-Telegram-Watcher.lnk",
+                TelegramLayoutController.startupShortcutName(dev));
+        assertEquals("Frostguard-nightly-Telegram-Watcher.lnk",
+                TelegramLayoutController.startupShortcutName(nightly));
+        assertNotEquals(TelegramLayoutController.startupShortcutName(dev),
+                TelegramLayoutController.startupShortcutName(nightly));
+    }
 
     @Test
     void startupWrapperPreservesWorkspaceIdentity() {

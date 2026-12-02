@@ -2,13 +2,13 @@ package dev.frostguard.tasks.lifecycle;
 
 import java.util.Locale;
 
-/** Identifies the English result-overlay instruction that safely dismisses Trek results. */
-final class TrekExitHintClassifier {
+/** Identifies the English "tap … exit" instruction on a dismissible overlay. */
+public final class TrekExitHintClassifier {
 
     private TrekExitHintClassifier() {
     }
 
-    static Evidence inspect(String ocrText) {
+    public static Evidence inspect(String ocrText) {
         String normalized = normalize(ocrText);
         int tap = wordIndex(normalized, "tap", 0);
         int exit = tap < 0 ? -1 : wordIndex(normalized, "exit", tap + 3);
@@ -39,6 +39,6 @@ final class TrekExitHintClassifier {
         return -1;
     }
 
-    record Evidence(boolean detected, String normalizedText) {
+    public record Evidence(boolean detected, String normalizedText) {
     }
 }

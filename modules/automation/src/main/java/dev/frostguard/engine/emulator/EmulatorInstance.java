@@ -241,7 +241,7 @@ public abstract class EmulatorInstance {
         } catch (Exception e) { return false; }
     }
 
-    // --- screen capture ---
+    static final int SCREENCAP_COMMAND_TIMEOUT_MS = 4000;
 
     public RawImageData captureScreenshot(String idx) {
         String serial = getDeviceSerial(idx);
@@ -254,7 +254,7 @@ public abstract class EmulatorInstance {
             }
             d.executeShellCommand("screencap", new CollectingOutputReceiver() {
                 @Override public void addOutput(byte[] data, int off, int len) { buf.write(data, off, len); }
-            }, 2000, TimeUnit.MILLISECONDS);
+            }, SCREENCAP_COMMAND_TIMEOUT_MS, TimeUnit.MILLISECONDS);
             byte[] raw = buf.toByteArray();
             if (raw.length < 12) throw new RuntimeException("screencap too small");
             int w = le32(raw, 0), h = le32(raw, 4), fmt = le32(raw, 8);
@@ -279,8 +279,9 @@ public abstract class EmulatorInstance {
 
     static String captureFailureMessage(String idx, String serial, int receivedBytes, Exception failure) {
         String timeout = failure instanceof com.android.ddmlib.TimeoutException
-                ? "commandTimeoutMs=2000"
-                : "commandTimeoutMs=2000 (not reached or not identified as timeout)";
+                ? "commandTimeoutMs=" + SCREENCAP_COMMAND_TIMEOUT_MS
+                : "commandTimeoutMs=" + SCREENCAP_COMMAND_TIMEOUT_MS
+                        + " (not reached or not identified as timeout)";
         return "ADB screencap failed; emulator=" + idx
                 + "; serial=" + serial
                 + "; command=screencap"

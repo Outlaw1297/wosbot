@@ -2,15 +2,22 @@ package dev.frostguard.tasks.combat;
 
 import java.awt.Color;
 import java.awt.image.BufferedImage;
+import java.time.DayOfWeek;
+import java.time.Instant;
 import java.time.ZoneId;
+import java.time.ZoneOffset;
 import java.time.ZonedDateTime;
 import java.time.format.DateTimeFormatter;
+import java.time.temporal.ChronoUnit;
+import java.time.temporal.TemporalAdjusters;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.function.IntPredicate;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
@@ -54,9 +61,33 @@ public class ArenaRoutine extends DelayedTask {
     private static final PointData ARENA_SCORE_TOP_LEFT = new PointData(548, 1064);
     private static final PointData ARENA_SCORE_BOTTOM_RIGHT = new PointData(650, 1100);
 
-    private static final PointData CHALLENGES_LEFT_TOP_LEFT = new PointData(405, 948);
-    private static final PointData CHALLENGES_LEFT_BOTTOM_RIGHT = new PointData(438, 994);
+    // "Daily challenges: N" on the challenge list. Measured 10 November 2026: desktop OCR of
+    // (214, 940)-(438, 991) returned "Daily challenges: 5". The previous digit box
+    // (405, 948)-(438, 994) clipped that line and read 75.
+    private static final PointData CHALLENGES_LEFT_TOP_LEFT = new PointData(214, 940);
+    private static final PointData CHALLENGES_LEFT_BOTTOM_RIGHT = new PointData(438, 991);
     private static final PointData EXTRA_ATTEMPTS_BUTTON = new PointData(467, 965);
+    // Bottom-left Daily Challenges chest. The icon sits above its "N/5" progress.
+    // Measured on the same 720x1280 challenge list: icon body (100, 968)-(150, 1024),
+    // progress text about (77, 1068)-(170, 1090).
+    private static final PointData DAILY_CHEST_TOP_LEFT = new PointData(100, 968);
+    private static final PointData DAILY_CHEST_BOTTOM_RIGHT = new PointData(150, 1024);
+    private static final PointData DAILY_CHEST_PROGRESS_TOP_LEFT = new PointData(55, 1060);
+    private static final PointData DAILY_CHEST_PROGRESS_BOTTOM_RIGHT = new PointData(185, 1105);
+    private static final int DAILY_CHALLENGE_CHEST_SIZE = 5;
+    // The Rewards panel says "Tap anywhere to exit". An empty stretch below the
+    // reward tiles dismisses it without landing on a building underneath.
+    private static final PointData REWARDS_DISMISS_POINT = new PointData(360, 900);
+    private static final int REWARDS_BANNER_THRESHOLD = 85;
+    private static final int REWARDS_PANEL_TIMEOUT_MS = 6_000;
+    private static final int REWARDS_PANEL_POLL_MS = 400;
+    private static final int REWARDS_PANEL_SETTLE_MS = 1_200;
+    // The city bubble drifts about six pixels. Several short attempts span that
+    // travel. Across the saved frames the chest template peaks at 0.713 where
+    // no chest is present and stays at or above 0.849 where one is.
+    private static final int CITY_CHEST_THRESHOLD = 80;
+    private static final int CITY_CHEST_SEARCH_ATTEMPTS = 6;
+    private static final long CITY_CHEST_SEARCH_DELAY_MS = 250L;
 
     private static final int OPPONENT_BASE_Y_FIRST_RUN = 380;
     private static final int OPPONENT_BASE_Y_NORMAL = 376;
@@ -117,17 +148,35 @@ public class ArenaRoutine extends DelayedTask {
             .withDelay(500)
             .build();
     private static final int[] ATTEMPT_PRICES = { 100, 200, 400, 600, 800 };
+
+    // ========== Daily Challenges chest ==========
+    // The Challenge List carries its own chest, with a count under it that runs
+    // 0/5 to 5/5. Only the leading digit of a finished count is drawn green;
+    // measured on the live screen it gives 98 green pixels at 5/5 and none at
+    // 0/5 through 4/5, while the chest art above it pulses and cannot be matched.
+    private static final PointData DAILY_CHEST_POINT = new PointData(115, 985);
+    private static final AreaData DAILY_CHEST_COUNT_LEADING_DIGIT = new AreaData(
+            new PointData(99, 1071),
+            new PointData(115, 1093));
+    private static final int MIN_DAILY_CHEST_GREEN_PIXELS = 40;
+    private static final int DAILY_CHEST_GREEN_MARGIN = 30;
+    // The list is still fading back in when the last battle's result closes.
+    private static final int DAILY_CHEST_CHECK_ATTEMPTS = 4;
+    private static final int DAILY_CHEST_CHECK_DELAY_MS = 700;
     private static final int MIN_COLORED_PIXELS_THRESHOLD = 10;
     private static final double GREEN_DOMINANCE_RATIO = 1.5;
     private static final double RED_DOMINANCE_RATIO = 1.5;
     private static final int COLOR_ANALYSIS_STEP_SIZE = 2;
     private static final int MAX_OPPONENTS = 5;
+    private static final Map<String, Instant> lastArenaBattleAt = new ConcurrentHashMap<>();
     private static final Pattern ALLIANCE_TAG_PATTERN = Pattern.compile("\\[([A-Za-z0-9]{1,4})]");
     private static final Pattern MALFORMED_ALLIANCE_TAG_PATTERN = Pattern.compile("\\[([A-Za-z0-9]{1,4})");
     private static final Pattern BRACKETLESS_ALLIANCE_TAG_PATTERN = Pattern.compile("^[\\[\\|Il1t]([A-Z0-9]{2,4})(?=[a-z\\]|Il1~\\-])");
     private static final Pattern BRACKETLESS_TRAILING_BRACKET_PATTERN = Pattern.compile("^[\\[\\|Il1t]?([A-Z0-9]{2,4})[^\\]]*]");
     private static final Pattern SERVER_PATTERN = Pattern.compile("(\\d{3,5})");
     private static final Pattern POWER_VALUE_PATTERN = Pattern.compile("([0-9]+[.,][0-9]+)([KMBkmb])");
+    // Below a million the list prints power in full, "660,265" rather than "660K".
+    private static final Pattern FULL_POWER_VALUE_PATTERN = Pattern.compile("[0-9]{1,3}(?:[.,][0-9]{3})+");
     private static final int OCR_RETRY_DELAY_MS = 250;
 
     // ========== Configuration ==========
@@ -141,7 +190,10 @@ public class ArenaRoutine extends DelayedTask {
 
     // ========== Execution State ==========
     private int attempts;
+    private Integer verifiedChallengesRemaining;
+    private int dailyBattlesCompleted;
     private boolean firstRun;
+    private boolean openingBattlePending;
     private int freeRefreshCount;
     private int gemRefreshCount;
     private boolean extraAttemptsPurchased;
@@ -198,7 +250,12 @@ public class ArenaRoutine extends DelayedTask {
 
     private void resetExecutionState() {
         this.attempts = 0;
+        this.verifiedChallengesRemaining = null;
+        this.dailyBattlesCompleted = 0;
         this.firstRun = false;
+        this.openingBattlePending = !battleRecordedThisArenaWeek(
+                lastArenaBattleAt.get(arenaProfileKey()),
+                arenaWeekStart(ZonedDateTime.now(ZoneOffset.UTC)).toInstant());
         this.freeRefreshCount = 0;
         this.gemRefreshCount = 0;
         this.extraAttemptsPurchased = false;
@@ -275,6 +332,8 @@ public class ArenaRoutine extends DelayedTask {
         }
 
         processChallenges();
+        claimDailyChallengesChest();
+        claimCityRewardChest();
 
         rescheduleWithActivationHour();
     }
@@ -374,52 +433,100 @@ public class ArenaRoutine extends DelayedTask {
     private boolean readInitialAttempts() {
         logDebug("Reading initial challenge attempts");
 
-        OcrSettingsData strictSettings = OcrSettingsData.assembler()
-                .textLayout(OcrSettingsData.TextLayout.SINGLE_LINE)
-
-                .stripBackground(true)
-                .setTextColor(new Color(91, 112, 147))
-                .charWhitelist("0123456789")
-                .build();
-
-        Integer attemptsRead = readNumberValue(
+        String phrase = readStringValue(
                 CHALLENGES_LEFT_TOP_LEFT,
                 CHALLENGES_LEFT_BOTTOM_RIGHT,
-                strictSettings);
+                dailyChallengesOcrSettings());
+        Integer attemptsRead = parseDailyChallengesRemaining(phrase);
 
         if (attemptsRead == null) {
-            logDebug("Attempt count strict OCR did not produce a value. Retrying with relaxed settings.");
-
+            logDebug("Attempt count phrase OCR did not produce a value. Retrying with digits only.");
             OcrSettingsData relaxedSettings = OcrSettingsData.assembler()
                     .textLayout(OcrSettingsData.TextLayout.SINGLE_LINE)
-
-                    .stripBackground(true)
                     .charWhitelist("0123456789")
                     .build();
-
-            attemptsRead = readNumberValue(
+            attemptsRead = parseDailyChallengesRemaining(readStringValue(
                     CHALLENGES_LEFT_TOP_LEFT,
                     CHALLENGES_LEFT_BOTTOM_RIGHT,
-                    relaxedSettings);
+                    relaxedSettings));
         }
 
         if (attemptsRead == null) {
             logWarning("Attempt count OCR failed. Assuming 5 attempts and checking each challenge button before attacking.");
+            this.verifiedChallengesRemaining = null;
             this.attempts = 5;
             return true;
         }
 
-        if (attemptsRead < 0 || attemptsRead > MAX_REASONABLE_CHALLENGE_ATTEMPTS) {
+        if (!plausibleChallengeCount(attemptsRead)) {
             logWarning(String.format(
                     "Attempt count OCR produced implausible value %d. Assuming 5 attempts and checking each challenge button before attacking.",
                     attemptsRead));
+            this.verifiedChallengesRemaining = null;
             this.attempts = 5;
             return true;
         }
 
+        this.verifiedChallengesRemaining = attemptsRead;
         this.attempts = attemptsRead;
         logInfo("Initial attempts available: " + attempts);
         return true;
+    }
+
+    static OcrSettingsData dailyChallengesOcrSettings() {
+        return OcrSettingsData.assembler()
+                .textLayout(OcrSettingsData.TextLayout.SINGLE_LINE)
+                .charWhitelist("Daily challenges:0123456789")
+                .build();
+    }
+
+    static AreaData dailyChallengesRemainingArea() {
+        return AreaData.of(
+                CHALLENGES_LEFT_TOP_LEFT.col(),
+                CHALLENGES_LEFT_TOP_LEFT.row(),
+                CHALLENGES_LEFT_BOTTOM_RIGHT.col(),
+                CHALLENGES_LEFT_BOTTOM_RIGHT.row());
+    }
+
+    static boolean plausibleChallengeCount(Integer value) {
+        return value != null && value >= 0 && value <= MAX_REASONABLE_CHALLENGE_ATTEMPTS;
+    }
+
+    /**
+     * Reads the remaining count from "Daily challenges: N". A lone 0-10 digit is accepted
+     * when the words are stripped. A clipped read such as 75 is returned so the caller can
+     * reject it instead of treating it as a remaining count.
+     */
+    static Integer parseDailyChallengesRemaining(String text) {
+        if (text == null || text.isBlank()) {
+            return null;
+        }
+        Matcher phrase = Pattern.compile("(?i)challenges\\D*(\\d+)").matcher(text);
+        if (phrase.find()) {
+            return Integer.parseInt(phrase.group(1));
+        }
+        String digits = text.replaceAll("\\D", "");
+        if (digits.isEmpty() || digits.length() > 2) {
+            return null;
+        }
+        return Integer.parseInt(digits);
+    }
+
+    /**
+     * The chest fills after five daily challenges. Purchased extra attempts do not count.
+     * An unverified starting count claims only after five battles in this run.
+     */
+    static boolean dailyChallengeChestReady(Integer verifiedRemaining, int dailyBattlesCompleted) {
+        if (dailyBattlesCompleted >= DAILY_CHALLENGE_CHEST_SIZE) {
+            return true;
+        }
+        if (verifiedRemaining == null
+                || verifiedRemaining < 0
+                || verifiedRemaining > DAILY_CHALLENGE_CHEST_SIZE) {
+            return false;
+        }
+        int alreadyUsed = DAILY_CHALLENGE_CHEST_SIZE - verifiedRemaining;
+        return alreadyUsed + dailyBattlesCompleted >= DAILY_CHALLENGE_CHEST_SIZE;
     }
 
     private void processChallenges() {
@@ -493,6 +600,171 @@ public class ArenaRoutine extends DelayedTask {
         }
     }
 
+    /**
+     * Claims the chest left above the Arena building after the day's attempts
+     * are spent. A missing bubble is ordinary and is not a failed claim.
+     */
+    private void claimCityRewardChest() {
+        navigationHelper.ensureCorrectScreenLocation(LaunchPoint.HOME);
+
+        ImageSearchResultData chest = templateSearchHelper.locatePattern(
+                TemplatesEnum.ARENA_CITY_REWARD_CHEST,
+                SearchConfig.builder()
+                        .withMaxAttempts(CITY_CHEST_SEARCH_ATTEMPTS)
+                        .withDelay(CITY_CHEST_SEARCH_DELAY_MS)
+                        .withThreshold(CITY_CHEST_THRESHOLD)
+                        .build());
+        if (!chest.isFound()) {
+            logInfo("No arena reward chest waiting in the city.");
+            return;
+        }
+
+        logInfo(String.format("Arena reward chest found in the city (score %.0f). Opening it.",
+                chest.getMatchScore()));
+        tapInside(chest);
+        if (!waitForRewardsPanel()) {
+            logWarning("Arena reward chest tapped but no Rewards panel appeared. Leaving it for the next run.");
+            pressBack();
+            return;
+        }
+
+        tapNear(REWARDS_DISMISS_POINT);
+        sleepTask(REWARDS_PANEL_SETTLE_MS);
+
+        ImageSearchResultData leftover = templateSearchHelper.locatePattern(
+                TemplatesEnum.ARENA_CITY_REWARD_CHEST,
+                SearchConfig.builder()
+                        .withMaxAttempts(CITY_CHEST_SEARCH_ATTEMPTS)
+                        .withDelay(CITY_CHEST_SEARCH_DELAY_MS)
+                        .withThreshold(CITY_CHEST_THRESHOLD)
+                        .build());
+        if (leftover.isFound()) {
+            logWarning("Arena reward chest is still showing after the Rewards panel closed.");
+            return;
+        }
+
+        StatisticsService.obtain().addToCounter(profile, "Arena Chests", 1);
+        logInfo("Arena reward chest claimed.");
+    }
+
+    private boolean waitForRewardsPanel() {
+        int waited = 0;
+        while (waited < REWARDS_PANEL_TIMEOUT_MS) {
+            if (templateSearchHelper.locatePattern(
+                    TemplatesEnum.ARENA_REWARDS_BANNER,
+                    SearchConfig.builder()
+                            .withThreshold(REWARDS_BANNER_THRESHOLD)
+                            .build()).isFound()) {
+                return true;
+            }
+            sleepTask(REWARDS_PANEL_POLL_MS);
+            waited += REWARDS_PANEL_POLL_MS;
+        }
+        return false;
+    }
+
+    static OcrSettingsData dailyChestProgressOcrSettings() {
+        return OcrSettingsData.assembler()
+                .textLayout(OcrSettingsData.TextLayout.SINGLE_LINE)
+                .charWhitelist("0123456789/")
+                .build();
+    }
+
+    static AreaData dailyChestProgressArea() {
+        return AreaData.of(
+                DAILY_CHEST_PROGRESS_TOP_LEFT.col(),
+                DAILY_CHEST_PROGRESS_TOP_LEFT.row(),
+                DAILY_CHEST_PROGRESS_BOTTOM_RIGHT.col(),
+                DAILY_CHEST_PROGRESS_BOTTOM_RIGHT.row());
+    }
+
+    static Integer parseDailyChestProgress(String text) {
+        if (text == null || text.isBlank()) {
+            return null;
+        }
+        Matcher progress = Pattern.compile("(\\d+)\\s*/\\s*" + DAILY_CHALLENGE_CHEST_SIZE).matcher(text);
+        if (!progress.find()) {
+            return null;
+        }
+        return Integer.parseInt(progress.group(1));
+    }
+
+    /**
+     * Claims the Daily Challenges chest from the Challenge List, where the run
+     * is still standing when its last attempt ends.
+     *
+     * <p>This is the dependable route to the day's reward. The same chest also
+     * floats over the Arena building, but the city camera pans freely and a
+     * building scrolled off screen reads exactly like a chest already taken.</p>
+     */
+    private void claimDailyChallengesChest() {
+        if (!isDailyChestReady() && !dailyChallengeProgressIsComplete()) {
+            logInfo("Daily Challenges chest is not ready in the Challenge List.");
+            return;
+        }
+
+        logInfo("Daily Challenges chest is ready. Opening it.");
+        tapNear(DAILY_CHEST_POINT);
+
+        if (!waitForRewardsPanel()) {
+            logWarning("Daily Challenges chest tapped but no Rewards panel appeared. Leaving it for the next run.");
+            pressBack();
+            return;
+        }
+
+        tapNear(REWARDS_DISMISS_POINT);
+        sleepTask(REWARDS_PANEL_SETTLE_MS);
+
+        StatisticsService.obtain().addToCounter(profile, "Arena Chests", 1);
+        logInfo("Daily Challenges chest claimed.");
+    }
+
+    private boolean isDailyChestReady() {
+        for (int attempt = 1; attempt <= DAILY_CHEST_CHECK_ATTEMPTS; attempt++) {
+            BufferedImage image = captureFrameForPixelScan("arena daily chest");
+            if (image != null && showsFinishedDailyChestCount(image)) {
+                return true;
+            }
+            if (attempt < DAILY_CHEST_CHECK_ATTEMPTS) {
+                sleepTask(DAILY_CHEST_CHECK_DELAY_MS);
+            }
+        }
+        return false;
+    }
+
+    static boolean showsFinishedDailyChestCount(BufferedImage image) {
+        int green = PixelStats.count(image, DAILY_CHEST_COUNT_LEADING_DIGIT, ArenaRoutine::isDailyChestCountGreen);
+        return green >= MIN_DAILY_CHEST_GREEN_PIXELS;
+    }
+
+    private static boolean isDailyChestCountGreen(int rgb) {
+        int red = (rgb >> 16) & 0xFF;
+        int green = (rgb >> 8) & 0xFF;
+        int blue = rgb & 0xFF;
+        return green > red + DAILY_CHEST_GREEN_MARGIN && green > blue + DAILY_CHEST_GREEN_MARGIN;
+    }
+
+    private boolean dailyChallengeProgressIsComplete() {
+        String progressText = readStringValue(
+                DAILY_CHEST_PROGRESS_TOP_LEFT,
+                DAILY_CHEST_PROGRESS_BOTTOM_RIGHT,
+                dailyChestProgressOcrSettings());
+        Integer battlesDone = parseDailyChestProgress(progressText);
+        if (battlesDone == null) {
+            return false;
+        }
+        if (battlesDone < DAILY_CHALLENGE_CHEST_SIZE) {
+            logInfo(String.format(
+                    "Daily challenge chest shows %d/%d battles done. Leaving it uncollected.",
+                    battlesDone, DAILY_CHALLENGE_CHEST_SIZE));
+            return false;
+        }
+        logInfo(String.format(
+                "Daily challenge chest shows %d/%d battles done.",
+                battlesDone, DAILY_CHALLENGE_CHEST_SIZE));
+        return true;
+    }
+
     static boolean shouldRefreshAfterDefeat(int remainingAttempts) {
         return remainingAttempts > 0;
     }
@@ -560,7 +832,8 @@ public class ArenaRoutine extends DelayedTask {
             AllianceRead alliance = AllianceRead.notChecked();
             ServerRead server = ServerRead.notChecked();
             if (power.relation() == PowerRelation.WEAKER) {
-                if (alliancePolicy != AlliancePolicy.ANY && profileAllianceTag != null) {
+                if (openingBattlePending
+                        || (alliancePolicy != AlliancePolicy.ANY && profileAllianceTag != null)) {
                     alliance = readAllianceTag(opponentY, opponentNumber);
                 }
                 if (serverPolicy != ServerPolicy.ANY && profileServer != null) {
@@ -581,6 +854,11 @@ public class ArenaRoutine extends DelayedTask {
                                                AllianceRead alliance, ServerRead server) {
         if (power.relation() != PowerRelation.WEAKER) {
             return OpponentCandidate.skipped(number, opponentY, power, alliance, server, power.relation().skipReason);
+        }
+
+        if (openingBattlePending && alliance.status == AllianceStatus.GUARD) {
+            return new OpponentCandidate(number, opponentY, power, alliance, server, true,
+                    "eligible:guard before first weekly battle");
         }
 
         if (alliancePolicy == AlliancePolicy.NEVER_PROFILE_ALLIANCE && profileAllianceTag != null) {
@@ -767,6 +1045,13 @@ public class ArenaRoutine extends DelayedTask {
             return null;
         }
         String normalized = text.trim().replace(" ", "");
+        if (FULL_POWER_VALUE_PATTERN.matcher(normalized).matches()) {
+            try {
+                return Double.parseDouble(normalized.replace(",", "").replace(".", ""));
+            } catch (NumberFormatException ex) {
+                return null;
+            }
+        }
         Matcher matcher = POWER_VALUE_PATTERN.matcher(normalized);
         if (!matcher.matches()) {
             return null;
@@ -1012,14 +1297,41 @@ public class ArenaRoutine extends DelayedTask {
         return tag == null || tag.isBlank() ? null : tag;
     }
 
-    private boolean looksLikeGuard(String text) {
+    static boolean looksLikeGuard(String text) {
         if (text == null || text.isBlank()) {
             return false;
         }
         String normalized = text.replaceAll("[^A-Za-z]", "").toUpperCase(Locale.ROOT);
         return normalized.contains("COMMONGUARD")
                 || normalized.contains("VETERANGUARD")
+                || normalized.contains("ELITEGUARD")
                 || normalized.equals("GUARD");
+    }
+
+    /**
+     * Arena weeks open Monday 00:00 UTC. The first opponents are guards and have no server
+     * row, so alliance and server avoidance stay off until one battle in that week is done.
+     */
+    static ZonedDateTime arenaWeekStart(ZonedDateTime utcNow) {
+        return utcNow.with(TemporalAdjusters.previousOrSame(DayOfWeek.MONDAY)).truncatedTo(ChronoUnit.DAYS);
+    }
+
+    static boolean battleRecordedThisArenaWeek(Instant battleAt, Instant weekStart) {
+        return battleAt != null && weekStart != null && !battleAt.isBefore(weekStart);
+    }
+
+    static boolean guardAvoidanceExempt(String text, boolean firstBattleOfWeekPending) {
+        return firstBattleOfWeekPending && looksLikeGuard(text);
+    }
+
+    private String arenaProfileKey() {
+        Long profileId = profile == null ? null : profile.getId();
+        return profileId == null ? "unknown" : profileId.toString();
+    }
+
+    private void recordWeeklyArenaBattle() {
+        lastArenaBattleAt.put(arenaProfileKey(), Instant.now());
+        openingBattlePending = false;
     }
 
     private ChallengeOutcome challengeOpponent(OpponentCandidate opponent) {
@@ -1040,6 +1352,10 @@ public class ArenaRoutine extends DelayedTask {
 
         executeBattleSequence();
         attempts--;
+        if (!extraAttemptsPurchased) {
+            dailyBattlesCompleted++;
+        }
+        recordWeeklyArenaBattle();
 
         boolean victory = checkBattleResult();
         firstRun = false;

@@ -26,8 +26,10 @@ import dev.frostguard.vision.ocr.OcrEngine;
 
 import java.awt.image.BufferedImage;
 import java.time.Duration;
+import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Optional;
 import java.util.stream.Collectors;
 
 // Handles march-slot availability checks, rally flag interaction,
@@ -79,6 +81,38 @@ public class MarchHelper {
             log.info("No idle march slot");
         }
         return anyIdle;
+    }
+
+    /**
+     * Wilderness march times. An idle row is available now. Otherwise the soonest
+     * countdown, plus five minutes for the march to return. Empty when no time was read.
+     */
+    public Optional<LocalDateTime> nextFreeSlotAt(LocalDateTime now) {
+        return nextFreeSlotAt(readMarchQueue(), now);
+    }
+
+    public static Optional<LocalDateTime> nextFreeSlotAt(List<MarchSlotState> slots, LocalDateTime now) {
+        if (now == null) {
+            return Optional.empty();
+        }
+        if (slots != null && slots.stream().anyMatch(MarchSlotState::isIdle)) {
+            return Optional.of(now);
+        }
+        Duration soonest = null;
+        if (slots != null) {
+            for (MarchSlotState slot : slots) {
+                if (slot.countdown() == null) {
+                    continue;
+                }
+                if (soonest == null || slot.countdown().compareTo(soonest) < 0) {
+                    soonest = slot.countdown();
+                }
+            }
+        }
+        if (soonest == null) {
+            return Optional.empty();
+        }
+        return Optional.of(now.plus(soonest).plusMinutes(5));
     }
 
     // Reads every March Queue row from a single screenshot. Text is deliberately avoided: the status

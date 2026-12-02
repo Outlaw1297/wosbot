@@ -72,6 +72,8 @@ public class InitializeRoutine extends DelayedTask {
 
 	// ========== Home Screen Detection Constants ==========
 	private static final int MAX_HOME_SCREEN_ATTEMPTS = 10;
+	private static final int MAX_STARTUP_BOOT_WAITS = 96;
+	private static final int STARTUP_BOOT_LOG_INTERVAL = 12;
 	private static final int RESOURCE_DOWNLOAD_TIMEOUT_MINUTES = 10;
 	private static final int RESOURCE_DOWNLOAD_POLL_DELAY_MS = 5000;
 	private static final int MAX_RESOURCE_DOWNLOAD_ATTEMPTS =
@@ -115,6 +117,7 @@ public class InitializeRoutine extends DelayedTask {
 	boolean isStarted = false;
 	private int unknownBlockerBackAttempts = 0;
 	private int welcomeBackDismissals = 0;
+	private int startupBootWaits = 0;
 	private int gettingPopularDismissals = 0;
 	private int closeableOverlayDismissals = 0;
 	private int trekExitHintDismissals = 0;
@@ -268,7 +271,8 @@ public class InitializeRoutine extends DelayedTask {
 			lastVerifiedStartupState = "game launch requested and settle delay completed";
 		} else {
 			lastVerifiedStartupState = "game foreground package verified";
-			logInfo("Whiteout Survival is already running.");
+			logInfo("Whiteout Survival is already running. Waiting 2 seconds for the screen to settle.");
+			sleepTask(2000);
 		}
 	}
 
@@ -283,7 +287,9 @@ public class InitializeRoutine extends DelayedTask {
 				new StartupCaptureRetry.CaptureContext(
 						EMULATOR_NUMBER, serial, inspection, lastVerifiedStartupState),
 				() -> emuManager.captureScreen(EMULATOR_NUMBER),
-				this::logWarning,
+				// A partial screencap during boot is retried. Pausing on the first
+				// attempt stops Initialize before the fresh frame is taken.
+				this::logRetryableWarning,
 				this::sleepTask);
 		lastStartupFrame = frame;
 		return frame;
@@ -347,15 +353,7 @@ public class InitializeRoutine extends DelayedTask {
 				deferResourceDownloadTimeout();
 			}
 
-			if (dismissWelcomeBackIfPresent()) {
-				logInfo("Verified Welcome back dialog dismissed. Waiting for home/world postcondition.");
-				sleepTask(2000);
-				attempts++;
-				continue;
-			}
-
-			if (dismissGettingPopularIfPresent()) {
-				logInfo("Verified Getting Popular dialog dismissed. Waiting for home/world postcondition.");
+			if (dismissVerifiedStartupDialog()) {
 				sleepTask(2000);
 				attempts++;
 				continue;
@@ -368,22 +366,34 @@ public class InitializeRoutine extends DelayedTask {
 				break;
 			}
 
-			if (dismissCloseableStartupOverlayIfPresent()) {
-				logInfo("Verified closeable startup overlay dismissed. Waiting for home/world postcondition.");
+			if (dismissVerifiedStartupDialog()) {
 				sleepTask(2000);
 				attempts++;
 				continue;
 			}
 
-			if (dismissTrekExitHintIfPresent()) {
-				logInfo("Verified Trek exit hint dismissed. Waiting for a fresh home/world postcondition.");
+			// A content-update splash is still booting. Waiting there is not a failure,
+			// and a warning would pause the queue before the download finishes.
+			if (startupStillBooting(lastStartupFrame) && startupBootWaits < MAX_STARTUP_BOOT_WAITS) {
+				startupBootWaits++;
+				if (startupBootWaits == 1 || startupBootWaits % STARTUP_BOOT_LOG_INTERVAL == 0) {
+					logInfo("Game is still booting. Waiting 5 seconds for the startup screen to finish.");
+				}
+				sleepTask(5000);
+				continue;
+			}
+
+			// The splash can become Welcome back during the checks above. Look once
+			// more before recording a retry, using a fresh frame.
+			if (dismissVerifiedStartupDialog()) {
 				sleepTask(2000);
 				attempts++;
 				continue;
 			}
 
-			// Passive checks and later recoveries do not retain a screenshot.
-			logWarning("Home screen not found on an unsupported startup screen. "
+			// This retry is expected while startup settles. Pausing here removes
+			// Initialize before the next pass can dismiss a dialog that just appeared.
+			logRetryableWarning("Home screen not found on an unsupported startup screen. "
 					+ "Waiting 5 seconds for a passive state change before retrying...");
 			sleepTask(5000);
 			attempts++;
@@ -513,6 +523,26 @@ public class InitializeRoutine extends DelayedTask {
 						title.isFound(), title.getMatchScore(),
 						updateButton.isFound(), updateButton.getMatchScore()),
 				updateButton);
+	}
+
+	private boolean dismissVerifiedStartupDialog() {
+		if (dismissWelcomeBackIfPresent()) {
+			logInfo("Verified Welcome back dialog dismissed. Waiting for home/world postcondition.");
+			return true;
+		}
+		if (dismissGettingPopularIfPresent()) {
+			logInfo("Verified Getting Popular dialog dismissed. Waiting for home/world postcondition.");
+			return true;
+		}
+		if (dismissCloseableStartupOverlayIfPresent()) {
+			logInfo("Verified closeable startup overlay dismissed. Waiting for home/world postcondition.");
+			return true;
+		}
+		if (dismissTrekExitHintIfPresent()) {
+			logInfo("Verified Trek exit hint dismissed. Waiting for a fresh home/world postcondition.");
+			return true;
+		}
+		return false;
 	}
 
 	private boolean dismissWelcomeBackIfPresent() {
@@ -763,6 +793,18 @@ public class InitializeRoutine extends DelayedTask {
 	 * 
 	 * @return true if home or world screen is found, false otherwise
 	 */
+	private boolean startupStillBooting(RawImageData frame) {
+		if (frame == null) {
+			return false;
+		}
+		try {
+			return StartupBootSplash.stillLoading(ImageConverter.toBufferedImage(frame));
+		} catch (Throwable failure) {
+			logInfo("Startup boot check failed: " + failure.getClass().getSimpleName());
+			return false;
+		}
+	}
+
 	private boolean searchForHomeScreen() {
 		RawImageData frame = captureStartupFrame("home/world pattern inspection");
 		ImageSearchResultData home = emuManager.locatePattern(
@@ -1014,8 +1056,11 @@ public class InitializeRoutine extends DelayedTask {
 		for (int attempt = 1; attempt <= StartupRecoveryPolicy.CHARACTER_VERIFY_ATTEMPTS; attempt++) {
 			dismissTransientStartupDialogs();
 			if (!searchForHomeScreen()) {
-				logWarning("Home screen not visible before character verify attempt "
-						+ attempt + "/" + StartupRecoveryPolicy.CHARACTER_VERIFY_ATTEMPTS);
+				// Welcome back can cover home after it was already found. The wait
+				// below dismisses that dialog. A warning here would pause before Confirm.
+				logRetryableWarning("Home screen not visible before character verify attempt "
+						+ attempt + "/" + StartupRecoveryPolicy.CHARACTER_VERIFY_ATTEMPTS
+						+ ". Checking startup dialogs before retrying.");
 				if (!waitForHomeScreen()) {
 					return false;
 				}

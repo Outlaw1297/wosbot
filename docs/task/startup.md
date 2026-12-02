@@ -33,7 +33,17 @@ Initialization distinguishes startup blockers before attempting recovery:
   `ACTION REQUIRED` incident, sends no Store input, stops the blocked game
   process, releases the emulator slot, and retries after one hour. Merely seeing
   the original in-game update dialog is not enough to create an incident.
-- An unknown blocker first receives ten passive checks. If Whiteout Survival
+- A startup screencap that times out after a partial frame is retried up to
+  three times, 500 ms apart. Those retry lines do not pause the queue. Only
+  exhausting the retries becomes a bounded task-failure reschedule.
+- Character verification can lose the home anchors when Welcome back appears
+  after they were already seen. That miss is retried, and the wait dismisses a
+  verified Welcome back dialog. It does not pause on the first miss.
+- An unknown blocker first receives ten passive checks. Each of those checks is
+  a retry, so it is logged without pausing the queue. The same pass looks again
+  for Welcome back, Getting Popular, a closeable overlay, and the Trek exit hint
+  before that retry, because the content-update splash can change into one of
+  those screens while the earlier checks are running. If Whiteout Survival
   still owns the Android foreground window, Frostguard sends Android Back once
   and then reuses only verified startup handlers while requiring a fresh
   home/world postcondition. This covers stacked game-owned event and promotional

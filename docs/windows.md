@@ -156,10 +156,13 @@ all mutable databases, configuration, logs, watcher state, and custom tasks
 remain in the selected workspace below `%USERPROFILE%\.frostguard`. The
 installation directory is treated as read-only application content.
 
-The installer offers a checked desktop-shortcut option and a checked launch
+The Windows package trusts the Windows certificate store, so HTTPS scanning by local antivirus software is accepted. The installer offers a checked desktop-shortcut option and a checked launch
 option on its final page. Only the desktop application is exposed in the Start
 menu and on the desktop; the channel-specific Telegram watcher is an internal
-background launcher. Close the desktop application before update or uninstall.
+background launcher. Each channel keeps its own Windows Startup shortcut, bot
+configuration, port, and process. Opening Nightly Dev closes Stable and Nightly
+Telegram watcher processes so only the Nightly Dev watcher remains. The Telegram
+page can stop that channel's watcher when its desktop closes. Close the desktop application before update or uninstall.
 Maintenance is blocked while it is running rather than leaving locked files and
 a partially removed installation.
 

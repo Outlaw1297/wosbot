@@ -66,6 +66,7 @@
          <children>
             <!-- DEBUG checkbox stays bottom-left -->
             <CheckBox fx:id="checkboxDebug" mnemonicParsing="false" text="DEBUG" />
+            <CheckBox fx:id="checkboxPauseOnWarning" mnemonicParsing="false" text="Pause on warnings" />
 
             <Region HBox.hgrow="ALWAYS" />
 

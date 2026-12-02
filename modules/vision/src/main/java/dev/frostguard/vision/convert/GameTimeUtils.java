@@ -86,6 +86,24 @@ private static final ZoneId UTC = ZoneId.of("UTC");
     }
 
     /**
+     * Formats a non-negative duration with a day count when it is at least
+     * one day, for example {@code "4 days 04:46:55"}. Shorter durations stay
+     * {@code HH:mm:ss}. {@link Duration#toHours()} is the total hour count,
+     * so it must not be printed as the clock hour.
+     */
+    public static String formatDuration(Duration duration) {
+        long days = duration.toDays();
+        String clock = String.format("%02d:%02d:%02d",
+                duration.toHoursPart(),
+                duration.toMinutesPart(),
+                duration.toSecondsPart());
+        if (days <= 0) {
+            return clock;
+        }
+        return days + (days == 1 ? " day " : " days ") + clock;
+    }
+
+    /**
      * Describes how long ago {@code timestamp} occurred in a compact,
      * human-friendly form (e.g. {@code "12m ago"}, {@code "3h ago"}).
      * Returns {@code "Never"} for a {@code null} input.
@@ -174,6 +192,12 @@ private static final DateTimeFormatter FULL_TIME =
 
     private static final Pattern DAY_QUALIFIER =
             Pattern.compile("^(\\d+)d(.+)$", Pattern.CASE_INSENSITIVE);
+    // Wilderness rows print "1d 03:25:57". OCR often reads the day letter as an
+    // extra digit ("1403:49:49") or drops it ("103:49:49"), and a leading 1 as I.
+    private static final Pattern MISREAD_DAY_LETTER =
+            Pattern.compile("^1\\d(\\d{2}:\\d{2}:\\d{2})$");
+    private static final Pattern DROPPED_DAY_LETTER =
+            Pattern.compile("^1(\\d{2}:\\d{2}:\\d{2})$");
 
 
 
@@ -395,7 +419,34 @@ private static final DateTimeFormatter STRICT_HMS =
     }
 
     private static String normalizeDurationText(String input) {
-        return input.trim().toLowerCase().replaceAll("\\s+", "");
+        String normalised = input.trim().toLowerCase().replaceAll("\\s+", "");
+        normalised = normalised.replaceFirst("^[il]d", "1d");
+        if (normalised.indexOf('d') >= 0) {
+            return normalised;
+        }
+        String recovered = recoverMisreadDay(normalised);
+        return recovered == null ? normalised : recovered;
+    }
+
+    private static String recoverMisreadDay(String normalised) {
+        Matcher misread = MISREAD_DAY_LETTER.matcher(normalised);
+        if (misread.matches() && isClock(misread.group(1))) {
+            return "1d" + misread.group(1);
+        }
+        Matcher dropped = DROPPED_DAY_LETTER.matcher(normalised);
+        if (dropped.matches() && isClock(dropped.group(1))) {
+            return "1d" + dropped.group(1);
+        }
+        return null;
+    }
+
+    private static boolean isClock(String hms) {
+        try {
+            LocalTime.parse(hms, FULL_TIME);
+            return true;
+        } catch (RuntimeException ex) {
+            return false;
+        }
     }
 
     // ------------------------------------------------------------------

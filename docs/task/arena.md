@@ -19,8 +19,38 @@ uses layout-specific power geometry. The compact geometry remains based on live
 log evidence only. The server-row geometry has saved-frame OCR coverage using an
 anonymized 720x1280 real frame.
 
+Daily challenges remaining is the line `Daily challenges: N` at (214, 940)-(438, 991)
+on a 720x1280 challenge list. A clipped digit from that line is not a remaining
+count. The battles-done count is the `N/5` line under the bottom-left Daily
+Challenges chest, measured at (55, 1060)-(185, 1105). The routine reads that
+line before deciding. It taps the chest icon at about (100, 968)-(150, 1024)
+only when the read is 5/5. A lower read, or an unreadable line, leaves the chest
+alone. Battles counted during the run are not a substitute for that read. The
+tap counts as a claim only after the Rewards panel appears. The panel is
+dismissed on an empty stretch of the map. A tap that opens a different screen
+backs out and leaves the chest for the next run.
+
+After the list check, the routine returns to the city and looks for the chest
+bubble left above the Arena building. A missing bubble is ordinary: the chest
+is there only after the day's attempts are spent and nobody has collected it.
+The same Rewards panel confirms that claim.
+
+The first opponents after the Monday 00:00 UTC arena reset are guards. Their names
+contain "guard", including Elite Guard and Veteran Guard, and the compact row has
+no server. Alliance and server avoidance do not apply to those guards until one
+battle in that week has been completed. After that battle, a missing or matching
+server is avoided again. A bracketed player name is not treated as a guard.
+
 Power color is the hard safety signal: green opponents may be eligible and red
 or unreadable opponents are skipped. Numeric power OCR only ranks otherwise
 eligible opponents from weakest to strongest. A missing or malformed numeric
 read therefore falls behind valid values instead of overriding the color
 decision.
+
+The Challenge List has a Daily Challenges chest with a 0/5 to 5/5 count below
+it. Only a finished count draws its leading digit green, so that color is the
+readiness signal; the chest art pulses and is not matched. The routine claims it
+from the list when its attempts end and still checks the city chest afterward.
+
+Power below one million is printed in full (`660,265`) instead of with a unit
+suffix, and both forms rank together.

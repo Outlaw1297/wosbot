@@ -195,11 +195,20 @@ class TaskQueueFailureIncidentTest {
         }
 
         @Override
+        protected void quitReleasedEmulator(DelayedTask task) {
+        }
+
+        @Override
         protected void handleIdleTransitions() {
         }
 
         @Override
         protected void sleepSchedulerTick(long millis) {
+        }
+
+        @Override
+        protected boolean closesUnownedEmulators() {
+            return false;
         }
     }
 }

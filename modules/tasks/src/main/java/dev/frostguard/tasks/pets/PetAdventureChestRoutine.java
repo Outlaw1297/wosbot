@@ -55,23 +55,9 @@ public class PetAdventureChestRoutine extends DelayedTask {
 	// GAME MECHANICS CONSTANTS
 	// ========================================================================
 
-	private static final int STAMINA_PER_CHEST = 10;
 	private static final int MIN_STAMINA_REQUIRED = 10;
 	private static final int TARGET_STAMINA_FOR_REFRESH = 40;
 	private static final int MAX_CHEST_START_ITERATIONS = 12;
-
-	private static final SearchConfig CHEST_CANDIDATES = SearchConfig.builder()
-			.withMaxAttempts(3)
-			.withThreshold(90)
-			.withDelay(200L)
-			.withMaxResults(3)
-			.build();
-
-	private static final SearchConfig ADVENTURE_TIMERS = SearchConfig.builder()
-			.withMaxAttempts(1)
-			.withThreshold((int) PetAdventureDecisions.TIMER_THRESHOLD)
-			.withMaxResults(5)
-			.build();
 
 	// ========================================================================
 	// NAVIGATION CONSTANTS
@@ -89,18 +75,6 @@ public class PetAdventureChestRoutine extends DelayedTask {
 
 	private static final int NAVIGATION_RETRY_MINUTES = 15;
 	private static final int CHEST_COMPLETION_HOURS = 2;
-
-	// ========================================================================
-	// CHEST PRIORITY ORDER
-	// ========================================================================
-
-	/**
-	 * Chest priority order: Red (highest quality) â†’ Purple â†’ Blue (lowest).
-	 */
-	private static final List<TemplatesEnum> CHEST_PRIORITY = List.of(
-			TemplatesEnum.PETS_CHEST_RED,
-			TemplatesEnum.PETS_CHEST_PURPLE,
-			TemplatesEnum.PETS_CHEST_BLUE);
 
 	// ========================================================================
 	// CONSTRUCTOR
@@ -315,18 +289,11 @@ public class PetAdventureChestRoutine extends DelayedTask {
 				return;
 			}
 
-			// Try each chest type in priority order
-			for (TemplatesEnum chestTemplate : CHEST_PRIORITY) {
-				ChestStartResult result = attemptToStartChest(chestTemplate);
-
-				if (result == ChestStartResult.STARTED) {
-					foundAnyChest = true;
-					break;
-				} else if (result == ChestStartResult.NO_ATTEMPTS) {
-					return; // Task already rescheduled
-				} else if (result == ChestStartResult.UNKNOWN) {
-					return;
-				}
+			ChestStartResult result = startNextIdleChest();
+			if (result == ChestStartResult.STARTED) {
+				foundAnyChest = true;
+			} else if (result == ChestStartResult.NO_ATTEMPTS || result == ChestStartResult.UNKNOWN) {
+				return;
 			}
 
 		} while (foundAnyChest);
@@ -356,109 +323,85 @@ public class PetAdventureChestRoutine extends DelayedTask {
 	 * @param chestTemplate The chest template to search for
 	 * @return STARTED, NOT_FOUND, NO_ATTEMPTS, or UNKNOWN
 	 */
-	private ChestStartResult attemptToStartChest(TemplatesEnum chestTemplate) {
-		logDebug("Searching for " + chestTemplate);
-
-		List<ImageSearchResultData> chests = templateSearchHelper.locateAllPatterns(
-				chestTemplate,
-				CHEST_CANDIDATES);
-		List<ImageSearchResultData> timers = templateSearchHelper.locateAllPatterns(
-				TemplatesEnum.PETS_CHEST_ADVENTURE_TIMER,
-				ADVENTURE_TIMERS);
-
-		if (chests == null || chests.isEmpty()) {
-			return ChestStartResult.NOT_FOUND;
-		}
-
-		for (ImageSearchResultData chestResult : chests) {
-			if (!chestResult.isFound()) {
-				continue;
-			}
-			if (PetAdventureDecisions.occupiedByTimer(chestResult.getPoint(), timers)) {
-				logInfo("Skipping " + chestTemplate + " already in adventure at "
-						+ chestResult.getPoint());
-				continue;
-			}
-			return startIdleChest(chestTemplate, chestResult);
-		}
-
-		return ChestStartResult.NOT_FOUND;
+	private ChestStartResult startNextIdleChest() {
+		logDebug("Searching for an idle Pet Adventure chest");
+		return applyLaunchResult(PetAdventureLaunch.startFirstIdle(launchHost()));
 	}
 
-	private ChestStartResult startIdleChest(TemplatesEnum chestTemplate, ImageSearchResultData chestResult) {
-		logInfo("Found " + chestTemplate + ". Attempting to start adventure");
-
-		tapInside(chestResult.getPoint(), chestResult.getPoint());
-		sleepTask(500);
-
-		ImageSearchResultData selectButton = templateSearchHelper.locatePattern(
-				TemplatesEnum.PETS_CHEST_SELECT,
-				SearchConfigConstants.DEFAULT_SINGLE);
-
-		if (!selectButton.isFound()) {
-			scheduleUnknownChestRetry("Select control was missing for " + chestTemplate, "select-control");
-			pressBack();
-			return ChestStartResult.UNKNOWN;
-		}
-
-		tapInside(selectButton);
-		sleepTask(500);
-
-		ImageSearchResultData startButton = templateSearchHelper.locatePattern(
-				TemplatesEnum.PETS_CHEST_START,
-				SearchConfigConstants.DEFAULT_SINGLE);
-
-		if (startButton.isFound()) {
-			tapInside(startButton);
-			sleepTask(1000);
-			ImageSearchResultData startStillVisible = templateSearchHelper.locatePattern(
-					TemplatesEnum.PETS_CHEST_START,
-					SearchConfigConstants.DEFAULT_SINGLE);
-			if (startStillVisible.isFound()) {
-				scheduleUnknownChestRetry("Start control remained visible after the tap", "start-unconfirmed");
-				pressBack();
-				return ChestStartResult.UNKNOWN;
-			}
-
-			ImageSearchResultData inAdventure = templateSearchHelper.locatePattern(
-					TemplatesEnum.PETS_CHEST_IN_ADVENTURE,
-					SearchConfigConstants.DEFAULT_SINGLE);
-			if (PetAdventureDecisions.inAdventureOverlay(inAdventure)) {
-				staminaHelper.subtractStamina(STAMINA_PER_CHEST, false);
-				logInfo("Started " + chestTemplate + " adventure (consumed "
-						+ STAMINA_PER_CHEST + " stamina)");
+	private ChestStartResult applyLaunchResult(PetAdventureLaunch.Result result) {
+		switch (result.outcome()) {
+			case STARTED -> {
 				pressBack();
 				sleepTask(500);
 				return ChestStartResult.STARTED;
 			}
-
-			markObserveOnly();
-			LocalDateTime nextCheck = unverifiedStartRecheck(LocalDateTime.now());
-			String snapshot = TaskDiagnosticSnapshots.capture(
-					emuManager, EMULATOR_NUMBER, "petadventurechest", "start-outcome");
-			logWarning("Start tap was sent but the adventure state was not confirmed; "
-					+ "the next visit only re-reads. Next check at "
-					+ nextCheck.format(DATETIME_FORMATTER) + "; " + snapshot + ".");
-			reschedule(nextCheck);
-			pressBack();
-			sleepTask(500);
-			return ChestStartResult.UNKNOWN;
+			case NO_ATTEMPTS -> {
+				logInfo("No more adventure attempts available. Rescheduling for next game reset");
+				rescheduleToGameReset();
+				return ChestStartResult.NO_ATTEMPTS;
+			}
+			case UNKNOWN -> {
+				if (result.unverified()) {
+					markObserveOnly();
+					LocalDateTime nextCheck = unverifiedStartRecheck(LocalDateTime.now());
+					String snapshot = TaskDiagnosticSnapshots.capture(
+							emuManager, EMULATOR_NUMBER, "petadventurechest", result.snapshotType());
+					logWarning(result.reason() + "; the next visit only re-reads. Next check at "
+							+ nextCheck.format(DATETIME_FORMATTER) + "; " + snapshot + ".");
+					reschedule(nextCheck);
+				} else {
+					scheduleUnknownChestRetry(result.reason(), result.snapshotType());
+				}
+				pressBack();
+				sleepTask(500);
+				return ChestStartResult.UNKNOWN;
+			}
+			case NOT_FOUND -> {
+				return ChestStartResult.NOT_FOUND;
+			}
+			default -> {
+				return ChestStartResult.NOT_FOUND;
+			}
 		}
+	}
 
-		ImageSearchResultData noAttemptsMessage = templateSearchHelper.locatePattern(
-				TemplatesEnum.PETS_CHEST_ATTEMPT,
-				SearchConfigConstants.DEFAULT_SINGLE);
+	private PetAdventureLaunch.Host launchHost() {
+		return new PetAdventureLaunch.Host() {
+			@Override
+			public List<ImageSearchResultData> locateAll(TemplatesEnum template, SearchConfig config) {
+				return templateSearchHelper.locateAllPatterns(template, config);
+			}
 
-		if (noAttemptsMessage.isFound()) {
-			logInfo("No more adventure attempts available. Rescheduling for next game reset");
-			rescheduleToGameReset();
-			return ChestStartResult.NO_ATTEMPTS;
-		}
+			@Override
+			public ImageSearchResultData locate(TemplatesEnum template) {
+				return templateSearchHelper.locatePattern(template, SearchConfigConstants.DEFAULT_SINGLE);
+			}
 
-		logWarning("Could not determine chest start status for " + chestTemplate);
-		scheduleUnknownChestRetry("neither Start nor No Attempts was detected", "start-status");
-		pressBack();
-		return ChestStartResult.UNKNOWN;
+			@Override
+			public void tap(ImageSearchResultData hit) {
+				tapInside(hit);
+			}
+
+			@Override
+			public void tapPoint(PointData point) {
+				tapInside(point, point);
+			}
+
+			@Override
+			public void sleep(long millis) {
+				sleepTask(millis);
+			}
+
+			@Override
+			public void subtractStamina(int amount) {
+				staminaHelper.subtractStamina(amount, false);
+			}
+
+			@Override
+			public void info(String message) {
+				logInfo(message);
+			}
+		};
 	}
 
 	// ========================================================================

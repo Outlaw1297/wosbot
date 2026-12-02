@@ -6,6 +6,7 @@ import dev.frostguard.engine.service.AnalyticsService;
 import dev.frostguard.engine.service.CustomTaskService;
 import dev.frostguard.engine.service.ScheduleService;
 import dev.frostguard.engine.service.TelegramBotService;
+import dev.frostguard.engine.service.TelegramWatcherLauncher;
 import dev.frostguard.vision.logging.ProfileContextLogger;
 import javafx.application.Platform;
 import org.slf4j.Logger;
@@ -25,6 +26,7 @@ public final class ApplicationLifecycle {
                     () -> GiftCodeAutomationService.getInstance().shutdown()),
             runtimeStep("Telegram command server",
                     () -> TelegramBotService.getInstance().stop()),
+            runtimeStep("Telegram watcher", TelegramWatcherLauncher::stopWatcherOnShutdown),
             runtimeStep("custom task loader", () -> CustomTaskService.getInstance().shutdown()),
             runtimeStep("analytics", () -> AnalyticsService.getInstance().trackAppShutdown()),
             new RuntimeShutdownCoordinator.Step("persistence", DataStore::closeIfInitialized),

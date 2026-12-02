@@ -1,6 +1,6 @@
 package dev.frostguard.tasks.events;
 
-import java.util.Collections;
+import java.util.ArrayList;
 import java.util.List;
 import dev.frostguard.api.domain.AreaData;
 import org.junit.jupiter.api.Test;
@@ -36,10 +36,19 @@ class FishingMotionTrackerTest {
     }
 
     @Test
-    void refusesOverloadedForegroundRatherThanSilentlyDroppingHazards() {
+    void crowdedSceneKeepsTheObjectsNearestTheHookAndContinuesTheCast() {
         var tracker = new FishingMotionTracker();
-        assertThrows(IllegalStateException.class, () -> tracker.update(
-                Collections.nCopies(257, AreaData.of(100, 300, 140, 320)), 1000, 0));
+        var objects = new ArrayList<AreaData>();
+        objects.add(AreaData.of(340, 180, 380, 220));
+        for (int index = 0; index < 300; index++) {
+            objects.add(AreaData.of(20 + (index % 20) * 30, 900, 40 + (index % 20) * 30, 940));
+        }
+
+        var tracked = tracker.update(objects, 1000, 0, 360, 200);
+
+        assertTrue(tracker.saturated());
+        assertTrue(tracked.size() <= 256);
+        assertTrue(tracked.stream().anyMatch(fish -> fish.y() < 300));
     }
 
     @Test

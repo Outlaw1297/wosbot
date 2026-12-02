@@ -5,6 +5,7 @@ import dev.frostguard.api.domain.PointData;
 import dev.frostguard.tasks.city.ConstructionBlockerRegistry.Consumer;
 
 import java.time.Duration;
+import java.time.LocalDateTime;
 import java.util.EnumSet;
 import java.util.Locale;
 import java.util.Set;
@@ -26,6 +27,8 @@ final class TrainingCampBusyRead {
 
     /** Hours may pass 23. Minutes and seconds stay within a clock face. */
     private static final Pattern FULL_CLOCK = Pattern.compile("(\\d{2}):([0-5]\\d):([0-5]\\d)");
+
+    static final int UNREAD_COUNTDOWN_RETRY_MINUTES = 5;
 
     record Decision(Set<Consumer> camps, Duration remaining) {
     }
@@ -64,6 +67,31 @@ final class TrainingCampBusyRead {
         if (!match.matches()) {
             return null;
         }
+        return clock(match);
+    }
+
+    /** A countdown may sit beside a badge or other words. The first full clock is used. */
+    static Duration clockIn(String text) {
+        if (text == null) {
+            return null;
+        }
+        Matcher match = FULL_CLOCK.matcher(text);
+        if (!match.find()) {
+            return null;
+        }
+        return clock(match);
+    }
+
+    /**
+     * A busy building cannot be upgraded until its countdown ends. An unreadable
+     * countdown waits a short interval instead of tapping Finish or Speedup.
+     */
+    static LocalDateTime retryAt(LocalDateTime now, String clockText) {
+        Duration remaining = clockIn(clockText);
+        return remaining == null ? now.plusMinutes(UNREAD_COUNTDOWN_RETRY_MINUTES) : now.plus(remaining);
+    }
+
+    private static Duration clock(Matcher match) {
         return Duration.ofHours(Long.parseLong(match.group(1)))
                 .plusMinutes(Long.parseLong(match.group(2)))
                 .plusSeconds(Long.parseLong(match.group(3)));

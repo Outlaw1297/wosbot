@@ -14,6 +14,10 @@ import dev.frostguard.api.domain.ImageSearchResultData;
 import dev.frostguard.api.domain.PointData;
 import dev.frostguard.api.domain.AccountDescriptor;
 import dev.frostguard.api.domain.OcrSettingsData;
+import dev.frostguard.api.domain.RawImageData;
+import dev.frostguard.api.runtime.WorkspacePaths;
+import dev.frostguard.engine.diagnostics.DebugBreakSettings;
+import dev.frostguard.engine.diagnostics.DiagnosticSnapshotStore;
 import dev.frostguard.engine.input.TapInteractionService;
 import dev.frostguard.engine.input.TapJitterPolicy;
 import dev.frostguard.engine.service.LoggingService;
@@ -28,6 +32,7 @@ import dev.frostguard.engine.schedule.preempt.PreemptionToken;
 import dev.frostguard.engine.schedule.inject.InjectionRule;
 
 import java.time.Duration;
+import java.time.Instant;
 import java.time.LocalDateTime;
 import java.time.ZoneId;
 import java.time.format.DateTimeFormatter;
@@ -66,6 +71,7 @@ public abstract class DelayedTask implements Runnable, Delayed, StaminaWaitSched
     protected LoggingService loggingService = LoggingService.obtain();
     private ProfileContextLogger logger;
     protected int currentOcrFailures = 0;
+    private volatile boolean debugBreakHeld;
 
     // ── OCR providers ───────────────────────────────────────────────
     protected BotOcrEngine provider;
@@ -433,6 +439,11 @@ public abstract class DelayedTask implements Runnable, Delayed, StaminaWaitSched
     public void attachToken(PreemptionToken token) { this.preemptionToken = token; }
 
     protected void checkPreemption() {
+        if (debugBreakHeld) {
+            throw StopExecutionException.withReason(
+                    StopExecutionException.Reason.USER_CANCELLED,
+                    "Debug break is holding this task");
+        }
         if (Thread.currentThread().isInterrupted()) {
             throw new StopExecutionException("Task interrupted by user request");
         }
@@ -452,21 +463,100 @@ public abstract class DelayedTask implements Runnable, Delayed, StaminaWaitSched
     }
 
     public void logWarning(String message) {
-        logger.warn(profile.getName() + " - " + message);
-        loggingService.emit(TpMessageSeverityEnum.WARNING, taskName, profile.getName(), message);
+        reportWarning(message, true);
+    }
+
+    /**
+     * A warning the routine will retry on its own. The queue stays running so a
+     * screen that is still settling can be recognized on the next check.
+     */
+    public void logRetryableWarning(String message) {
+        reportWarning(message, false);
+    }
+
+    private void reportWarning(String message, boolean pauseQueue) {
+        String line = pinpoint(message);
+        logger.warn(profile.getName() + " - " + line);
+        loggingService.emit(TpMessageSeverityEnum.WARNING, taskName, profile.getName(), line);
         incrementOcrFailureIfRelevant(message);
+        if (pauseQueue) {
+            holdAfterFailure("warning", line);
+        }
     }
 
     public void logError(String message) {
-        logger.error(profile.getName() + " - " + message);
-        loggingService.emit(TpMessageSeverityEnum.ERROR, taskName, profile.getName(), message);
+        String line = pinpoint(message);
+        logger.error(profile.getName() + " - " + line);
+        loggingService.emit(TpMessageSeverityEnum.ERROR, taskName, profile.getName(), line);
         incrementOcrFailureIfRelevant(message);
+        holdAfterFailure("error", line);
     }
 
     public void logError(String message, Throwable t) {
-        logger.error(profile.getName() + " - " + message, t);
-        loggingService.emit(TpMessageSeverityEnum.ERROR, taskName, profile.getName(), message);
+        String line = pinpoint(message);
+        logger.error(profile.getName() + " - " + line, t);
+        loggingService.emit(TpMessageSeverityEnum.ERROR, taskName, profile.getName(), line);
         incrementOcrFailureIfRelevant(message);
+        holdAfterFailure("error", line);
+    }
+
+    private String pinpoint(String message) {
+        String name = taskName == null || taskName.isBlank() ? "unknown" : taskName;
+        return "task=" + name + " | " + (message == null ? "" : message);
+    }
+
+    /**
+     * Stops further taps after the first warning or error and pauses the queue.
+     * The emulator stays on that screen until the operator resumes. A later
+     * preemption check repeats the stop when a routine catches the first one.
+     */
+    private void holdAfterFailure(String level, String line) {
+        if (debugBreakHeld || !DebugBreakSettings.enabled()) {
+            return;
+        }
+        debugBreakHeld = true;
+        String snapshot = captureDebugBreakFrame(level);
+        logInfo("DEBUG BREAK: queue paused after " + level + ". Screen left on the failure. "
+                + line + " " + snapshot);
+        pauseQueueForDebugBreak();
+        throw StopExecutionException.withReason(
+                StopExecutionException.Reason.USER_CANCELLED,
+                "Debug break after " + level);
+    }
+
+    private String captureDebugBreakFrame(String level) {
+        try {
+            if (emuManager == null || EMULATOR_NUMBER == null) {
+                return "snapshot=unavailable; reason=no-emulator";
+            }
+            RawImageData frame = emuManager.captureScreen(EMULATOR_NUMBER);
+            if (frame == null) {
+                return "snapshot=unavailable; reason=no-frame";
+            }
+            return new DiagnosticSnapshotStore(WorkspacePaths.current().root())
+                    .write(frame, "debugbreak", level, Instant.now())
+                    .map(path -> "snapshot=" + path)
+                    .orElse("snapshot=unavailable; reason=write-failed");
+        } catch (RuntimeException failure) {
+            return "snapshot=unavailable; reason=" + failure.getClass().getSimpleName();
+        }
+    }
+
+    private void pauseQueueForDebugBreak() {
+        try {
+            if (profile == null || profile.getId() == null || scheduleService == null) {
+                logInfo("DEBUG BREAK: queue was not paused because the profile queue is unknown.");
+                return;
+            }
+            TaskQueue queue = scheduleService.getCoordinator().getQueue(profile.getId());
+            if (queue == null) {
+                logInfo("DEBUG BREAK: queue was not paused because no queue is registered.");
+                return;
+            }
+            queue.pause();
+        } catch (RuntimeException failure) {
+            logInfo("DEBUG BREAK: queue pause failed: " + failure.getClass().getSimpleName());
+        }
     }
 
     public void logDebug(String message) {

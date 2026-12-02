@@ -26,15 +26,26 @@ Lighthouse Intel icon after the bounded icon scan is treated as unavailable,
 because the completed Intel row may have been hidden; it is not a reason to tap
 an assumed coordinate.
 
-The modern Intel map exposes dual bottom controls: blue `Execute All` on the
-left (grey when no runnable map missions remain; cost is Intel stamina, not
-gems) and green `Claim All` on the right. Claim completed markers with the
-detected `Claim All` action and verify that the control disappears. Individual
-completed-marker taps are retained only as a bounded fallback for a missing or
-ineffective `Claim All` state. When `Execute All` is blue, dispatch remaining
-map missions with that single action before falling back to per-marker beast,
-survivor, and journey handling. Grey `Execute All` means runnable map missions
-appear exhausted for that visit.
+The modern Intel map exposes dual bottom controls. `Execute All` on the left
+shows the stamina it will spend. Its fill is blue while missions can be
+dispatched and grey when none remain. The stamina number changes, so the
+button is recognized by that fill rather than by a text template. `Claim All`
+on the right is green while completed missions can be collected. Grey
+`Claim All (0)` stays on the screen and is not a claim. One visit repeats blue
+`Execute All`, a five-second settle, and green `Claim All` until `Execute All`
+stays grey and `Claim All` has nothing left. Execute All spends a variable
+amount, so a visit that dispatches returns to City and rereads the stamina HUD
+before the next task uses the stored count. The Agnes bubble belongs to the
+separate Expert Agnes task and is not claimed here. An unreadable button color
+retries shortly and does not record the Intel cycle as finished. A partial
+blue sample, or a sample that shows neither a full blue fill nor a full grey
+fill, is unreadable. The visit rereads that sample and does not tap it, and it
+does not treat the missing fill as a grey Execute All. The cooldown is recorded
+only after a full grey Execute All fill shows that the missions are gone.
+Auto-join disable leaves Intel through Back, so the button color is read only
+after Intel is open again. Markers still on that map mean the visit is not
+finished: a blue Execute All is tapped, and a missing or non-blue Execute All
+is processed one marker at a time for accounts that do not have the button.
 
 Hero's Journey is complete only after the exploration victory template is
 visible. Live logs show the victory state settling several seconds after Fight,

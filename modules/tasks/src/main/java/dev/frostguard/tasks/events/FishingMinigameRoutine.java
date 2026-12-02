@@ -28,6 +28,7 @@ public class FishingMinigameRoutine extends DelayedTask {
     private long sequence;
     private FishingSteeringFeedback steering;
     private boolean contactCalibrated;
+    private boolean trackingSaturated;
     private boolean restartRequested, restartEnabled, darkCornerEnabled;
     private int restartsUsed, maxRestarts, catchTarget;
     private boolean useLantern, useStabilizer, requireSpecialItems, activeLantern;
@@ -111,10 +112,17 @@ public class FishingMinigameRoutine extends DelayedTask {
                     }
                     if (!resumed) {
                         // The common event title also appears on the remembered Club/leaderboard tabs.
+                        dismissNewGuideRewards();
                         if (!find(TemplatesEnum.FISHING_ICE_BUTTON, CommonGameAreas.FISHING_ICE_CAST_BUTTON).isFound()) {
                             checkPreemption();
                             requireRecentObservation();
+                            swipe(new PointData(620, 140), new PointData(80, 140), 700);
                             tapInside(CommonGameAreas.FISHING_TOURNAMENT_TAB);
+                            if (fishingEventFinished()) {
+                                logInfo("Fishing event is over. Next check at daily reset. No premium spending authorized.");
+                                reschedule(GameTimeUtils.dailyResetTime());
+                                return;
+                            }
                             if (!waitFor(TemplatesEnum.FISHING_ICE_BUTTON, CommonGameAreas.FISHING_ICE_CAST_BUTTON, 5000).isFound()) {
                                 deferUnplayable("Fishing overview controls unverified; no bait selected"); return;
                             }
@@ -129,7 +137,7 @@ public class FishingMinigameRoutine extends DelayedTask {
                         if (!prepareLoadout()) { defer(5, "Configured item loadout unavailable or unverified; no bait selected"); return; }
                         if (!startFreeCast()) { defer(5, "Safe Normal Cast controls unverified"); return; }
                     }
-                    boolean sufficientDescent = playAndExit(depth);
+                    boolean sufficientDescent = playAndExit(depth, !resumed);
                     if (restartRequested) { retryOwnedStage = true; continue; }
                     logInfo("Fishing haul exited; cast=" + (cast + 1) + " sufficientDescent=" + sufficientDescent
                             + " maximumLineConfirmed=" + depth.lineExhausted());
@@ -342,8 +350,11 @@ public class FishingMinigameRoutine extends DelayedTask {
         }
     }
 
-    private boolean playAndExit(FishingDepthMonitor depth) throws java.io.IOException, InterruptedException {
-        long deadline = System.nanoTime() + 90_000_000_000L, previousTime = 0, nextResultCheck = 0;
+    private boolean playAndExit(FishingDepthMonitor depth, boolean openingCast) throws java.io.IOException, InterruptedException {
+        long openedAt = System.nanoTime();
+        long deadline = openingCast ? Long.MAX_VALUE : openedAt + 90_000_000_000L;
+        boolean tracking = !openingCast;
+        long previousTime = 0, nextResultCheck = 0;
         int previousHookY = 0;
         double hookVy = 0, latency = 150;
         int responseFailures = 0;
@@ -357,11 +368,36 @@ public class FishingMinigameRoutine extends DelayedTask {
             while (System.nanoTime() < deadline) {
                 freshFrame();
                 if (depth.failure() != null) throw new IllegalStateException("Fishing HUD OCR failed: " + depth.failure());
+                if (!tracking) {
+                    long elapsedMs = (System.nanoTime() - openedAt) / 1_000_000L;
+                    boolean pause = find(TemplatesEnum.FISHING_PAUSE, AreaData.of(645, 0, 720, 85)).isFound();
+                    boolean hook = elapsedMs >= FishingMinigameGate.OPENING_HOLD_MS && pause
+                            && FishingVision.hook(observation.image()) != null;
+                    var action = FishingMinigameGate.afterCast(elapsedMs, pause, hook);
+                    if (action == FishingMinigameGate.Action.PLAY || elapsedMs >= FishingMinigameGate.OPENING_BUDGET_MS) {
+                        tracking = true;
+                        deadline = System.nanoTime() + 90_000_000_000L;
+                        logInfo(action == FishingMinigameGate.Action.PLAY
+                                ? "Fishing minigame ready " + elapsedMs + "ms after the cast."
+                                : "Fishing minigame HUD still unsettled " + elapsedMs
+                                        + "ms after the cast; watching the paid stage.");
+                    } else {
+                        if (!pause && System.nanoTime() >= nextResultCheck) {
+                            nextResultCheck = System.nanoTime() + 500_000_000L;
+                            if (dismissNewGuideRewards()) continue;
+                            if (exitVerifiedHaul()) return depth.sufficientDescent()
+                                    || depth.haul() != null && depth.haul().full();
+                        }
+                        sleepTask(100);
+                        continue;
+                    }
+                }
                 if (!find(TemplatesEnum.FISHING_PAUSE, AreaData.of(645, 0, 720, 85)).isFound()) {
                     realtimeInput.endSteering();
                     contactCalibrated = false;
                     if (System.nanoTime() >= nextResultCheck) {
                         nextResultCheck = System.nanoTime() + 500_000_000L;
+                        if (dismissNewGuideRewards()) continue;
                         if (exitVerifiedHaul()) return depth.sufficientDescent()
                                 || depth.haul() != null && depth.haul().full();
                     }
@@ -390,7 +426,11 @@ public class FishingMinigameRoutine extends DelayedTask {
                 if (previousTime > 0 && now > previousTime) hookVy = 0.5 * hookVy + 0.5 * (y - previousHookY) / (now - previousTime);
                 previousTime = now;
                 previousHookY = y;
-                var fish = tracker.update(FishingVision.obstacles(observation.image(), x, y), now, hookVy);
+                var fish = tracker.update(FishingVision.obstacles(observation.image(), x, y), now, hookVy, x, y);
+                if (tracker.saturated() && !trackingSaturated) {
+                    trackingSaturated = true;
+                    logInfo("Fishing scene is crowded. Tracking the objects nearest the hook and continuing this cast.");
+                }
                 if (freshDepth) phase.observe(reading.depth(), reading.sequence(), tracker.relativeVerticalVelocity());
                 phase.observeHook(y, observation.sequence());
                 if (phase.phase() == FishingPhaseTracker.Phase.ASCENDING) {
@@ -452,7 +492,9 @@ public class FishingMinigameRoutine extends DelayedTask {
                             : "Fishing input response window expired; re-establishing contact from a fresh hook");
                 }
                 if (responseFailures >= 3) continue;
-                if (!realtimeInput.isSteering() && y <= 250 && reading != null && reading.depth().current() > 0
+                // The hook's steady descent band is decided by the phase tracker. Follow that hook
+                // for the whole descent; the old top-250 gate left a lower hook with no finger.
+                if (!realtimeInput.isSteering() && reading != null && reading.depth().current() > 0
                         && phase.canPrimeContact(freshDepth)) {
                     checkPreemption();
                     requireRecentObservation();
@@ -511,9 +553,78 @@ public class FishingMinigameRoutine extends DelayedTask {
             checkPreemption();
             requireRecentObservation();
             tapInside(CommonGameAreas.FISHING_HAUL_EXIT_BUTTON);
-            return waitFor(TemplatesEnum.FISHING_ICE_BUTTON, AreaData.of(370, 1140, 675, 1240), 8000).isFound()
-                    && find(TemplatesEnum.FISHING_TITLE, AreaData.of(85, 0, 500, 80)).isFound();
+            long overviewDeadline = System.nanoTime() + 8_000_000_000L;
+            int guideCards = 0;
+            while (System.nanoTime() < overviewDeadline) {
+                freshFrame();
+                if (find(TemplatesEnum.FISHING_ICE_BUTTON, AreaData.of(370, 1140, 675, 1240)).isFound()
+                        && find(TemplatesEnum.FISHING_TITLE, AreaData.of(85, 0, 500, 80)).isFound()) return true;
+                if (guideCards < FishingGuideReward.MAX_CARDS && dismissOneNewGuideReward()) {
+                    guideCards++;
+                    overviewDeadline = System.nanoTime() + 8_000_000_000L;
+                } else sleepTask(200);
+            }
+            return false;
         } catch (dev.frostguard.vision.ocr.OcrException error) { return false; }
+    }
+
+    private boolean dismissNewGuideRewards() {
+        int dismissed = 0;
+        while (dismissed < FishingGuideReward.MAX_CARDS && dismissOneNewGuideReward()) dismissed++;
+        return dismissed > 0;
+    }
+
+    private boolean dismissOneNewGuideReward() {
+        try {
+            if (!guideRewardVisible()) return false;
+            freshFrame();
+            checkPreemption();
+            requireRecentObservation();
+            tapInside(CommonGameAreas.FISHING_GUIDE_CONTINUE_TAP);
+            logInfo("Dismissed a new Guide reward.");
+            sleepTask(700);
+            return true;
+        } catch (dev.frostguard.vision.ocr.OcrException error) {
+            return false;
+        }
+    }
+
+    static boolean fishingEventIsOver(String text) {
+        if (text == null || text.isBlank()) {
+            return false;
+        }
+        String lower = text.toLowerCase();
+        return lower.contains("congrat")
+                || lower.contains("sent via mail")
+                || lower.contains("reward has been");
+    }
+
+    private boolean fishingEventFinished() {
+        try {
+            freshFrame();
+            String page = OcrEngine.recognizeText(
+                    observation.image(),
+                    new PointData(40, 780),
+                    new PointData(680, 1180),
+                    OcrSettingsData.assembler()
+                            .textLayout(OcrSettingsData.TextLayout.SPARSE)
+                            .build());
+            boolean over = fishingEventIsOver(page);
+            logInfo("Fishing event page OCR '" + page + "' over=" + over);
+            return over;
+        } catch (Exception ex) {
+            return false;
+        }
+    }
+
+    private boolean guideRewardVisible() throws dev.frostguard.vision.ocr.OcrException {
+        var heading = CommonGameAreas.FISHING_GUIDE_HEADING;
+        var hint = CommonGameAreas.FISHING_GUIDE_CONTINUE;
+        String title = OcrEngine.recognizeText(observation.image(), heading.topLeft(), heading.bottomRight(),
+                CommonOCRSettings.STARTUP_EXIT_HINT_SETTINGS);
+        String line = OcrEngine.recognizeText(observation.image(), hint.topLeft(), hint.bottomRight(),
+                CommonOCRSettings.STARTUP_EXIT_HINT_SETTINGS);
+        return FishingGuideReward.present(title, line);
     }
 
     static boolean haulControlsStillVisible(dev.frostguard.api.domain.RawImageData before,

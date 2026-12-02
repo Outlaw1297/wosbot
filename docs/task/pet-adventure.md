@@ -17,3 +17,8 @@ If Start disappears and `In Adventure` is missing (for example the stamina
 Obtain more sheet), the visit is unverified: the next run only claims and
 re-reads, and does not tap Start. Daily attempts exhausted uses the game
 reset.
+
+The alliance treasure visit opens this same map. When stored stamina is
+zero or at least 10, it starts idle chests before it opens Ally Treasure.
+A start that cannot be confirmed does not change the alliance reset; the
+visit still checks the ally claim.

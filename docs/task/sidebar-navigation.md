@@ -15,8 +15,11 @@ Opening the collapsed panel retains one fixed handle area because no stable visi
 exists in the supplied open-panel frames. The tap region is restricted to the interior of the
 thin arrow at `x=6..16, y=546..554`. This stays clear of the absolute display edge, where
 MuMu can discard a tap. An expanded World Marching panel can still cover Quick Access and
-that handle, so navigation collapses the panel via the Marching header caret before the
-trigger tap. A trigger tap is allowed only while a Home or World anchor is present.
+that handle, so every left-side button checks the Marching header caret first.
+Search, missions, and the sidebar handle all fail while that list is expanded.
+An expanded list can sit above the original header box. The older caret
+template misses that bar, so the left strip is also searched for the current caret and
+only a detected caret is tapped. A side button is not used while that caret is still visible. A trigger tap is allowed only while a Home or World anchor is present.
 After the initial 400 ms settle, the navigator polls fresh frames for up to
 roughly two seconds because live logs show that a successful tap can temporarily classify as
 closed or unknown. If no section appears and a fresh Home or World anchor still proves the root
@@ -39,9 +42,16 @@ show the requested section before any row match or swipe. A scan that loses the 
 or is interrupted is reported as an unavailable sidebar, never as a missing destination.
 
 Opening the collapsed sidebar or changing its section resets the game's list to the top. A
-destination scan therefore checks that initial viewport and then moves only toward the bottom in
-short overlapping 120-pixel gestures. It waits two seconds for the list to settle and scans the
-icon column after every gesture. An unchanged settled icon column establishes the bottom boundary.
+reused section keeps its current position. A destination scan checks that viewport and then
+moves toward the bottom in short overlapping 120-pixel gestures. It waits two seconds for the
+list to settle and scans the icon column after every gesture. An unchanged settled icon column
+establishes that boundary. If the destination is still absent, the scan walks back toward the
+top. `Hide after mission completion` can move a remaining row above the starting viewport.
+Life Essence is one of those rows: its skull icon still identifies Tree of Life when the footer
+checkbox is on. If that icon is still absent and the checkbox is checked, the scan clears it,
+looks through the list, and checks it again before a row is used. The box is left on. A row
+that is visible only while the box is clear stays absent. The checkbox is recognized only after
+the list has stopped at the bottom, where that footer rests.
 The scan is bounded, and a destination action must close the sidebar to confirm the transition.
 Lighthouse Intel is the exception: after its Daily row is validated, navigation closes the sidebar
 and uses the shared Wilderness Intel shortcut opener, which confirms the Intel screen rather than
@@ -54,6 +64,19 @@ City destination icons use the same row-relative Go association. Research Center
 through its detected Center Research icon. After the Go transition, the building's detected
 Research button is preferred; the detected tutorial hand supplies a relative target only while
 the onboarding overlay occludes that button.
+
+Expert Training is the Learn Skills row under the Expert header. Its book icon
+starts below the first City viewport and only identifies the row. The arrow on
+that row opens the building. A missed arrow template still taps that action slot.
+The book icon itself does not. A 77-pixel flick does not move that list.
+
+Infantry Camp, Lancer Camp, and Marksman Camp are City rows identified by their existing
+left icons. On the live City frame those rows show a green check in the action slot rather
+than the blue Go arrow. The left icon does not move the camera, and Back leaves the menu.
+When Go and Claim are both absent, navigation taps that derived action slot and still
+requires the sidebar to close before treating the barracks as open. Romulus troops then
+searches for the claim bubble on the barracks and does not press Back. A row that stays
+open is an unknown navigation retry, not a completed claim.
 
 Trek Supplies is a conditional Daily destination: it is absent after the timed reward has
 already been claimed and on accounts without Dawn Academy. The claim routine treats absence as

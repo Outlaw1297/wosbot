@@ -360,6 +360,11 @@ class TaskQueueProfileCooldownTest {
         @Override
         protected void sleepSchedulerTick(long millis) {
         }
+
+        @Override
+        protected boolean closesUnownedEmulators() {
+            return false;
+        }
     }
 
     private static final class RecordingTaskQueue extends TaskQueue {
@@ -395,6 +400,10 @@ class TaskQueueProfileCooldownTest {
         }
 
         @Override
+        protected void quitReleasedEmulator(DelayedTask task) {
+        }
+
+        @Override
         protected void handleIdleTransitions() {
             idleTransitionCount++;
         }
@@ -405,6 +414,11 @@ class TaskQueueProfileCooldownTest {
 
         @Override
         protected void sleepPausedTick() {
+        }
+
+        @Override
+        protected boolean closesUnownedEmulators() {
+            return false;
         }
     }
 }

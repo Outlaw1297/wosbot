@@ -9,7 +9,7 @@ import dev.frostguard.api.domain.PointData;
 import dev.frostguard.api.domain.AccountDescriptor;
 import dev.frostguard.engine.schedule.DelayedTask;
 import dev.frostguard.engine.schedule.LaunchPoint;
-import dev.frostguard.engine.nav.SearchConfigConstants;
+import dev.frostguard.engine.nav.SidebarDestination;
 import dev.frostguard.engine.helper.TemplateSearchHelper;
 
 import java.time.LocalDateTime;
@@ -33,9 +33,9 @@ import java.time.LocalDateTime;
  * <ol>
  * <li>Home screen</li>
  * <li>Left menu (City section)</li>
- * <li>Research Center shortcut</li>
- * <li>Tap Infirmary to move camera</li>
- * <li>Romulus icon becomes visible above Enlistment Office</li>
+ * <li>Blue button on the Tech Research row, which flies the camera to the Research Center</li>
+ * <li>Tap the Infirmary a little up and to the right of that building</li>
+ * <li>Romulus bubble appears up and to the left of the Infirmary</li>
  * <li>Tap claim button</li>
  * </ol>
  * 
@@ -83,13 +83,20 @@ public class ExpertsRomulusTagRoutine extends DelayedTask {
     // ========================================================================
 
     /**
-     * Tap area for the Infirmary building.
-     * Tapping this area moves the game camera to the Infirmary,
-     * which makes the nearby Enlistment Office (and Romulus icon) visible.
+     * Infirmary after the camera has centered the Research Center.
+     * It sits a little up and to the right of that building. Tapping it
+     * flies the camera there, and the Romulus bubble then appears up and
+     * to the left of the Infirmary.
      */
     private static final AreaData INFIRMARY_TAP_AREA = new AreaData(
             new PointData(488, 410),
             new PointData(550, 450));
+
+    /**
+     * Extra settle after the sidebar camera flight and after the Infirmary tap.
+     * The bubble is not on screen until the second flight finishes.
+     */
+    private static final long CAMERA_MOVE_SETTLE_MS = 1_500L;
 
     /**
      * Retry delay in minutes when navigation fails (Research Center not found).
@@ -187,11 +194,10 @@ public class ExpertsRomulusTagRoutine extends DelayedTask {
      * <p>
      * <b>Navigation Steps:</b>
      * <ol>
-     * <li>Open left menu (City section)</li>
-     * <li>Search for Research Center shortcut</li>
-     * <li>Tap Research Center to open city view</li>
-     * <li>Tap Infirmary to move camera</li>
-     * <li>Romulus icon becomes visible above nearby Enlistment Office</li>
+     * <li>Open the City sidebar and tap the blue button on the Tech Research row</li>
+     * <li>Wait until the camera is on the Research Center</li>
+     * <li>Tap the Infirmary, a little up and to the right</li>
+     * <li>Wait until the Romulus bubble appears up and to the left of the Infirmary</li>
      * </ol>
      * 
      * <p>
@@ -205,30 +211,23 @@ public class ExpertsRomulusTagRoutine extends DelayedTask {
     private boolean navigateToRomulusIcon() {
         logDebug("Navigating camera to Romulus icon via Infirmary");
 
-        // Open left menu on city section
-        marchHelper.openLeftMenuCitySection(true);
-
-        // Search for Research Center shortcut
-        ImageSearchResultData researchCenter = templateSearchHelper.locatePattern(
-                TemplatesEnum.GAME_HOME_SHORTCUTS_RESEARCH_CENTER,
-                SearchConfigConstants.DEFAULT_SINGLE);
-
-        if (!researchCenter.isFound()) {
+        // The left row icon does not move the camera. The blue button on the
+        // Tech Research row does, and it is the first action under that label.
+        if (!navigationHelper.navigateToSidebarDestination(SidebarDestination.RESEARCH_CENTER)) {
             logWarning("Research Center shortcut not found in left menu");
             rescheduleForNavigationRetry();
             marchHelper.closeLeftMenu();
             return false;
         }
 
-        logDebug("Opening Research Center view");
-        tapInside(researchCenter);
-        sleepTask(500); // Wait for city view to load
+        logDebug("Research Center view is open. Waiting for the camera to settle");
+        sleepTask(CAMERA_MOVE_SETTLE_MS);
 
         logDebug("Tapping Infirmary to move camera");
         tapInside(
                 INFIRMARY_TAP_AREA.topLeft(),
                 INFIRMARY_TAP_AREA.bottomRight());
-        sleepTask(500); // Wait for camera movement to complete
+        sleepTask(CAMERA_MOVE_SETTLE_MS);
 
         return true;
     }

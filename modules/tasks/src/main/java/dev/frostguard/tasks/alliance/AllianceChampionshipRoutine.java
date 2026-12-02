@@ -9,16 +9,21 @@ import dev.frostguard.api.domain.FormationSlots;
 import dev.frostguard.api.domain.ImageSearchResultData;
 import dev.frostguard.api.domain.PointData;
 import dev.frostguard.engine.helper.AllianceChampionshipHelper;
+import dev.frostguard.engine.nav.CommonGameAreas;
+import dev.frostguard.engine.nav.CommonOCRSettings;
 import dev.frostguard.engine.helper.NavigationHelper.EventMenu;
 import dev.frostguard.engine.helper.NavigationHelper.EventMenuOpenResult;
 import dev.frostguard.tasks.diagnostics.TaskDiagnosticSnapshots;
 import dev.frostguard.tasks.events.EventMenuRetryState;
 import dev.frostguard.tasks.events.EventPeriodVisit;
+import dev.frostguard.tasks.lifecycle.TrekExitHintClassifier;
+import dev.frostguard.vision.ocr.OcrException;
 import dev.frostguard.vision.convert.GameTimeUtils;
 import dev.frostguard.engine.helper.TemplateSearchHelper.SearchConfig;
 import dev.frostguard.engine.helper.TimeWindowHelper;
 import dev.frostguard.engine.schedule.DelayedTask;
 import dev.frostguard.engine.schedule.LaunchPoint;
+import java.io.IOException;
 import java.time.Instant;
 import java.time.LocalDateTime;
 import java.time.ZoneId;
@@ -106,6 +111,7 @@ public AllianceChampionshipRoutine(AccountDescriptor profile, TpDailyTaskEnum tp
             return;
         }
         menuRetry.found();
+        dismissChampionshipIntroIfPresent();
 
         DeploymentStatusShape status = inspectDeploymentStatus();
 
@@ -374,6 +380,37 @@ private EventMenuOpenResult openChampionshipEvent() {
 
         sleepTask(2000);
         return opened;
+    }
+
+    /**
+     * The first visit can cover Register and Troops with a welcome overlay
+     * whose only action is the lower "Tap anywhere to exit" line.
+     */
+    private void dismissChampionshipIntroIfPresent() {
+        String ocrText;
+        try {
+            ocrText = emuManager.readText(
+                    EMULATOR_NUMBER,
+                    CommonGameAreas.ALLIANCE_CHAMPIONSHIP_INTRO_EXIT_OCR_AREA.topLeft(),
+                    CommonGameAreas.ALLIANCE_CHAMPIONSHIP_INTRO_EXIT_OCR_AREA.bottomRight(),
+                    CommonOCRSettings.STARTUP_EXIT_HINT_SETTINGS,
+                    false);
+        } catch (IOException | OcrException exception) {
+            logDebug(routineLogAllianceChampionshipLine(
+                    "Championship intro exit-hint OCR unavailable: " + exception.getMessage()));
+            return;
+        }
+
+        TrekExitHintClassifier.Evidence evidence = TrekExitHintClassifier.inspect(ocrText);
+        if (!evidence.detected()) {
+            return;
+        }
+
+        logInfo(routineLogAllianceChampionshipLine(
+                "Championship intro verified. Dismissing it before looking for Register or Troops"
+                        + "; normalizedEvidence='" + evidence.normalizedText() + "'."));
+        tapInside(CommonGameAreas.ALLIANCE_CHAMPIONSHIP_INTRO_EXIT_TAP_AREA);
+        sleepTask(1500);
     }
 
 protected void respondToMenu(EventMenuOpenResult opened) {

@@ -568,7 +568,11 @@ private EventMenuOpenResult reachAllianceMobilization() {
         EventMenuOpenResult opened = navigationHelper.openEventMenu(EventMenu.ALLIANCE_MOBILIZATION);
 
         if (opened != EventMenuOpenResult.REACHED) {
-            logWarning(routineLogAllianceMobilizationLine("Could not navigate to Alliance Mobilization event"));
+            // A missing monthly tab is an inactive event. The caller skips until
+            // the next UTC day, so that result must not pause the queue.
+            if (opened != EventMenuOpenResult.TAB_ABSENT) {
+                logWarning(routineLogAllianceMobilizationLine("Could not navigate to Alliance Mobilization event"));
+            }
             return opened;
         }
 
@@ -655,7 +659,7 @@ protected void respondToMenu(EventMenuOpenResult opened) {
         // Monthly event: a missing tab is not a soft retry loop. Skip until next 00:00 UTC
         // so this profile yields the global emulator slot to the rest of the fleet.
         LocalDateTime nextCheck = GameTimeUtils.dailyResetTime();
-        logWarning(routineLogAllianceMobilizationLine(
+        logInfo(routineLogAllianceMobilizationLine(
                 "Alliance Mobilization tab was not in view. Skipping until next UTC day at "
                         + nextCheck.format(DATETIME_FORMATTER) + "; event was not completed; "
                         + diagnosticSnapshot("event-navigation") + "."));

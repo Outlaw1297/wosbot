@@ -39,8 +39,10 @@ public class CharacterSwitchHelper {
     static final int ROSTER_OPEN_SETTLE_MS = 2500;
     // In-game character IDs are long numeric strings; short digit runs are furnace/power bleed.
     static final int MIN_CHARACTER_ID_DIGITS = 6;
+    // Brackets stay allowed so an alliance tag such as [TAG] is not rewritten
+    // into nearby letters. Matching still ignores that tag.
     static final String NAME_OCR_ALLOWED_CHARS =
-            "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789 _-";
+            "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789 _-[]!";
 
     private final EmulatorController emu;
     private final String dev;
@@ -203,7 +205,14 @@ public class CharacterSwitchHelper {
                     new PointData(CommonGameAreas.CHARACTER_NAME_ABOVE_FURNACE_X_END,
                             fp.getY() - CommonGameAreas.CHARACTER_NAME_ABOVE_FURNACE_BOTTOM_OFFSET_Y),
                     2, 200, nameOcrCfg(), t -> t != null && !t.trim().isEmpty(), String::trim);
-            if (name != null && namesMatch(name, targetName)) { log.info("Found: '" + name + "'"); return h; }
+            if (name == null || name.isBlank()) {
+                continue;
+            }
+            if (namesMatch(name, targetName)) {
+                log.info("Found: '" + name + "'");
+                return h;
+            }
+            log.info("Roster name not a match: got='" + name + "' want='" + targetName + "'");
         }
         return null;
     }
@@ -401,7 +410,7 @@ public class CharacterSwitchHelper {
     private boolean matchesConfigured(LiveCharacter live, String wantName, String wantId) {
         boolean needId = !blank(wantId);
         boolean needName = !blank(wantName);
-        boolean idMatched = needId && !blank(live.id()) && wantId.equals(live.id());
+        boolean idMatched = needId && idsMatch(live.id(), wantId);
         boolean nameMatched = needName && !blank(live.name()) && namesMatch(live.name(), wantName);
         if (needId && blank(live.id())) {
             log.warn("ID configured but OCR failed");
@@ -409,10 +418,35 @@ public class CharacterSwitchHelper {
         if (needName && blank(live.name())) {
             log.warn("Name configured but OCR failed");
         }
+        boolean matched = identityMatches(live, wantName, wantId);
+        if (matched && idMatched && needName && !nameMatched) {
+            log.info("Character ID matched the profile. Accepting this account despite the name OCR.");
+        }
+        return matched;
+    }
+
+    static boolean identityMatches(LiveCharacter live, String wantName, String wantId) {
+        boolean needId = !blank(wantId);
+        boolean needName = !blank(wantName);
         if (!needId && !needName) {
             return true;
         }
+        boolean idMatched = needId && idsMatch(live.id(), wantId);
+        boolean nameMatched = needName && !blank(live.name()) && namesMatch(live.name(), wantName);
         return idMatched || nameMatched;
+    }
+
+    // The ID row's copy icon is often read as one extra trailing digit.
+    static boolean idsMatch(String ocrId, String expectedId) {
+        String live = digitsOnly(ocrId);
+        String want = digitsOnly(expectedId);
+        if (blank(live) || blank(want) || want.length() < MIN_CHARACTER_ID_DIGITS) {
+            return false;
+        }
+        if (live.equals(want)) {
+            return true;
+        }
+        return live.startsWith(want) && live.length() - want.length() == 1;
     }
 
     static boolean looksLikeIdLeak(String ocrText) {
@@ -431,17 +465,41 @@ public class CharacterSwitchHelper {
         taps.tapInside(hit, 1, 500); return true;
     }
 
-    // OCR often drops underscores and spacing; compare alphanumerics only.
+    // OCR often drops underscores and spacing. A Chief Profile lowercase r is
+    // commonly read as !. The roster tag is often glued to the name and one
+    // letter of the name is dropped ("jiREXILi Mike", "iREXIL Mike").
     static boolean namesMatch(String ocrText, String expected) {
         if (blank(ocrText) || blank(expected)) return false;
-        String a = normalizeName(ocrText);
-        String b = normalizeName(expected);
-        if (b.isEmpty()) return false;
-        return a.toLowerCase(Locale.ROOT).contains(b.toLowerCase(Locale.ROOT));
+        String live = normalizeName(ocrText).toLowerCase(Locale.ROOT);
+        String want = normalizeName(expected).toLowerCase(Locale.ROOT);
+        if (want.isEmpty() || live.isEmpty()) return false;
+        if (live.contains(want)) return true;
+        return tailMatchesWithOneDroppedLetter(live, want);
+    }
+
+    /**
+     * The alliance tag stays in front of the name. Accept the name when the
+     * end of the OCR text is the expected name with exactly one letter missing.
+     */
+    static boolean tailMatchesWithOneDroppedLetter(String live, String want) {
+        if (want.length() < 6 || live.length() < want.length() - 1) {
+            return false;
+        }
+        String tail = live.substring(live.length() - (want.length() - 1));
+        int read = 0;
+        int skipped = 0;
+        for (int i = 0; i < want.length(); i++) {
+            if (read < tail.length() && want.charAt(i) == tail.charAt(read)) {
+                read++;
+            } else {
+                skipped++;
+            }
+        }
+        return read == tail.length() && skipped == 1;
     }
 
     static String normalizeName(String value) {
-        return value.replaceAll("[^A-Za-z0-9]", "");
+        return value.replace('!', 'r').replaceAll("[^A-Za-z0-9]", "");
     }
 
     private String ocrRead(AreaData area, OcrSettingsData cfg) {

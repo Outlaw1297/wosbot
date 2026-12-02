@@ -45,8 +45,6 @@ private static final int BUILDING_TAP_DELAY_MS = 100;
 
 private static final int RETRY_DELAY_MINUTES_MS = 5;
 
-private static final int ADDITIONAL_SHARDS_DELAY_HOURS_MS = 2;
-
 private static final OcrSettingsData SHARDS_OCR_SETTINGS_VALUE = OcrSettingsData.assembler()
             .textLayout(OcrSettingsData.TextLayout.SINGLE_LINE)
 
@@ -117,13 +115,12 @@ private void managePostRedemptionCheck(int initialShards) {
         }
 
         if (finalShards > 0) {
-            logInfo(routineLogWarAcademyLine(String.format("Additional shards detected: %d. Planning next run in %d hours.",
-                    finalShards, ADDITIONAL_SHARDS_DELAY_HOURS_MS)));
-            reschedule(LocalDateTime.now().plusHours(ADDITIONAL_SHARDS_DELAY_HOURS_MS));
+            logInfo(routineLogWarAcademyLine(String.format(
+                    "Redeemed shards. %d remain and will wait until the next UTC day.", finalShards)));
         } else {
-            logInfo(routineLogWarAcademyLine("Zero additional shards detected. Planning next run for game reset."));
-            reschedule(GameTimeUtils.dailyResetTime());
+            logInfo(routineLogWarAcademyLine("Redeemed the available shards. Planning the next run for the next UTC day."));
         }
+        reschedule(nextVisitAfterSuccessfulRedeem());
     }
 
 private String routineLogWarAcademyLine(String note) {
@@ -199,7 +196,10 @@ private boolean reachWarAcademy() {
 
 
         logDebug(routineLogWarAcademyLine("Swiping to reveal Research Centers"));
-        swipe(LEFT_MENU_SWIPE_START_VALUE, LEFT_MENU_SWIPE_END_VALUE);
+        // War Academy is below the first City viewport. A short swipe leaves only one Research Center.
+        swipe(new PointData(240, 760), new PointData(240, 280), 800);
+        sleepTask(400);
+        swipe(new PointData(240, 760), new PointData(240, 280), 800);
         sleepTask(500);
 
 
@@ -255,6 +255,10 @@ private boolean reachWarAcademy() {
 
         logInfo(routineLogWarAcademyLine("Successfully navigated to War Academy."));
         return true;
+    }
+
+static LocalDateTime nextVisitAfterSuccessfulRedeem() {
+        return GameTimeUtils.dailyResetTime();
     }
 
 static boolean redemptionMadeProgress(int initialShards, int finalShards) {

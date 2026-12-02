@@ -1,13 +1,16 @@
 package dev.frostguard.tasks.heroes;
 
+import dev.frostguard.vision.color.PixelStats;
 import dev.frostguard.vision.convert.GameTimeUtils;
+import dev.frostguard.vision.convert.ImageConverter;
 import dev.frostguard.vision.ocr.ResilientOcrExecutor;
-import dev.frostguard.vision.convert.GameTimeUtils;
-import dev.frostguard.vision.convert.GameTimeUtils;
 import dev.frostguard.api.configs.TemplatesEnum;
 import dev.frostguard.api.configs.TpDailyTaskEnum;
+import dev.frostguard.api.domain.AreaData;
 import dev.frostguard.api.domain.ImageSearchResultData;
 import dev.frostguard.api.domain.PointData;
+
+import java.awt.image.BufferedImage;
 import dev.frostguard.api.domain.AccountDescriptor;
 import dev.frostguard.api.domain.OcrSettingsData;
 import dev.frostguard.engine.schedule.DelayedTask;
@@ -33,6 +36,7 @@ import java.time.LocalDateTime;
  * <ol>
  * <li>Navigate to hero recruitment interface</li>
  * <li>Check and claim advanced recruitment if available</li>
+ * <li>Dismiss the rewards screen once, then read the timer</li>
  * <li>Extract next advanced recruitment time (capped at game reset)</li>
  * <li>Check and claim epic recruitment if available</li>
  * <li>Extract next epic recruitment time</li>
@@ -80,8 +84,12 @@ public class HeroRecruitmentRoutine extends DelayedTask {
     private static final PointData EPIC_SEARCH_MAX = new PointData(340, 1255);
     private static final PointData EPIC_CLAIM_MIN = new PointData(70, 1180);
     private static final PointData EPIC_CLAIM_MAX = new PointData(315, 1230);
-    private static final PointData EPIC_OCR_TOP_LEFT = new PointData(53, 1130);
-    private static final PointData EPIC_OCR_BOTTOM_RIGHT = new PointData(330, 1160);
+    // Measured 13 Nov 2026: (50, 1128)-(323, 1165) read "Next free: 1d 23:26:09".
+    private static final PointData EPIC_OCR_TOP_LEFT = new PointData(50, 1120);
+    private static final PointData EPIC_OCR_BOTTOM_RIGHT = new PointData(340, 1170);
+    private static final AreaData POINTS_CHEST = AreaData.of(578, 390, 712, 530);
+    private static final AreaData POINTS_CHEST_BADGE = AreaData.of(630, 385, 705, 455);
+    private static final PointData POINTS_CHEST_TAP = new PointData(645, 455);
 
     // ===============================
     // FIELDS
@@ -89,6 +97,9 @@ public class HeroRecruitmentRoutine extends DelayedTask {
 
     /** Helper for flexible OCR-based time recognition */
     private final ResilientOcrExecutor<Duration> timeHelper;
+
+    /** Set when a rewards overlay is still covering the recruitment timers. */
+    private boolean rewardOverlayStillOpen;
 
     // ===============================
     // CONSTRUCTOR
@@ -130,6 +141,7 @@ public class HeroRecruitmentRoutine extends DelayedTask {
     protected void execute() {
 
         navigateToHeroRecruitment();
+        claimPointsChestIfActive();
 
         LocalDateTime advancedTime = processAdvancedRecruitment();
         LocalDateTime epicTime = processEpicRecruitment();
@@ -200,6 +212,9 @@ public class HeroRecruitmentRoutine extends DelayedTask {
      * @return Next epic recruitment time, or retry time if extraction fails
      */
     private LocalDateTime processEpicRecruitment() {
+        if (rewardOverlayStillOpen) {
+            return LocalDateTime.now().plusMinutes(1);
+        }
         logInfo("Processing epic recruitment");
 
         RecruitmentResult result = processRecruitmentType(
@@ -244,7 +259,9 @@ public class HeroRecruitmentRoutine extends DelayedTask {
             PointData ocrTopLeft,
             PointData ocrBottomRight) {
 
-        checkAndClaimRecruitment(type, searchMin, searchMax, claimMin, claimMax);
+        if (!checkAndClaimRecruitment(type, searchMin, searchMax, claimMin, claimMax)) {
+            return new RecruitmentResult(LocalDateTime.now().plusMinutes(1), false);
+        }
         LocalDateTime nextTime = extractNextRecruitmentTime(type, ocrTopLeft, ocrBottomRight);
 
         if (nextTime != null) {
@@ -263,9 +280,9 @@ public class HeroRecruitmentRoutine extends DelayedTask {
      * @param searchMax Bottom-right corner of search region
      * @param claimMin  Top-left corner of claim tap region
      * @param claimMax  Bottom-right corner of claim tap region
-     * @return true if reward was claimed, false if not available
+     * @return false when the rewards overlay is still covering Next free
      */
-    private void checkAndClaimRecruitment(
+    private boolean checkAndClaimRecruitment(
             String type,
             PointData searchMin,
             PointData searchMax,
@@ -281,12 +298,77 @@ public class HeroRecruitmentRoutine extends DelayedTask {
                         .withCoordinates(searchMin, searchMax)
                         .build());
 
-        if (claimResult.isFound()) {
-            logInfo(type + " recruitment reward available. Claiming now.");
-            tapInside(claimMin, claimMax);
-            sleepTask(1000); // Wait for claim animation
-        } else {
+        if (!claimResult.isFound()) {
             logInfo(type + " recruitment reward not available yet.");
+            return true;
+        }
+        logInfo(type + " recruitment reward available. Claiming now.");
+        tapInside(claimMin, claimMax);
+        dismissClaimedReward();
+        if (rewardOverlayVisible()) {
+            rewardOverlayStillOpen = true;
+            logInfo(type + " recruitment reward screen stayed open. Retrying in 1 minute.");
+            return false;
+        }
+        return true;
+    }
+
+    /**
+     * The chest animation, then the rewards overlay, cover Next free. The exit
+     * tap is the "Tap anywhere to exit" line under Recruit once. The timer is
+     * read only after that overlay is gone.
+     */
+    private void dismissClaimedReward() {
+        sleepTask(800);
+        logInfo("Dismissing the recruitment reward screen.");
+        tapRewardExit();
+        sleepTask(700);
+    }
+
+    private void claimPointsChestIfActive() {
+        try {
+            BufferedImage image = ImageConverter.toBufferedImage(emuManager.captureScreen(EMULATOR_NUMBER));
+            int red = PixelStats.count(image, POINTS_CHEST_BADGE, rgb -> {
+                int redChannel = (rgb >> 16) & 0xff;
+                int green = (rgb >> 8) & 0xff;
+                int blue = rgb & 0xff;
+                return redChannel > 180 && redChannel > green + 60 && redChannel > blue + 60;
+            });
+            if (red < 30) {
+                logInfo("Points chest has no ready badge.");
+                return;
+            }
+            logInfo("Points chest is ready. Claiming it.");
+            tapNear(POINTS_CHEST_TAP);
+            sleepTask(800);
+            tapRewardExit();
+            sleepTask(700);
+        } catch (RuntimeException ex) {
+            logInfo("Points chest could not be read.");
+        }
+    }
+
+    private boolean waitForRewardOverlay() {
+        for (int attempt = 0; attempt < 12; attempt++) {
+            sleepTask(500);
+            if (rewardOverlayVisible()) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private void tapRewardExit() {
+        tapInside(HeroRecruitmentReward.DISMISS.topLeft(), HeroRecruitmentReward.DISMISS.bottomRight());
+        sleepTask(700);
+    }
+
+    private boolean rewardOverlayVisible() {
+        try {
+            return HeroRecruitmentReward.overlayVisible(
+                    ImageConverter.toBufferedImage(emuManager.captureScreen(EMULATOR_NUMBER)));
+        } catch (RuntimeException ex) {
+            return false;
         }
     }
 

@@ -6,6 +6,18 @@ import dev.frostguard.api.configs.TemplatesEnum;
 public enum SidebarDestination {
     RESEARCH_CENTER(SidebarSection.CITY, TemplatesEnum.GAME_HOME_SHORTCUTS_RESEARCH_CENTER,
             SidebarRowAction.GO),
+    // Troop rows identify the barracks. Their right-side control is a green check,
+    // not the blue Go arrow, so navigation falls back to that row's action slot.
+    INFANTRY_CAMP(SidebarSection.CITY, TemplatesEnum.GAME_HOME_SHORTCUTS_INFANTRY,
+            SidebarRowAction.GO),
+    LANCER_CAMP(SidebarSection.CITY, TemplatesEnum.GAME_HOME_SHORTCUTS_LANCER,
+            SidebarRowAction.GO),
+    MARKSMAN_CAMP(SidebarSection.CITY, TemplatesEnum.GAME_HOME_SHORTCUTS_MARKSMAN,
+            SidebarRowAction.GO),
+    // The book icon only identifies the Learn Skills row under the Expert header.
+    // The arrow on that row opens the building. The icon itself does not.
+    EXPERT_TRAINING(SidebarSection.CITY, TemplatesEnum.LEFT_MENU_EXPERT_TRAINING_BUTTON,
+            SidebarRowAction.GO),
     ARENA(SidebarSection.DAILY, TemplatesEnum.SIDEBAR_DAILY_ARENA, SidebarRowAction.GO),
     PET_ADVENTURE(SidebarSection.DAILY, TemplatesEnum.SIDEBAR_DAILY_PET_ADVENTURE,
             SidebarRowAction.GO),
@@ -17,6 +29,9 @@ public enum SidebarDestination {
             SidebarRowAction.GO),
     LIGHTHOUSE_INTEL(SidebarSection.DAILY, TemplatesEnum.SIDEBAR_DAILY_LIGHTHOUSE_INTEL,
             OpeningPolicy.WILDERNESS_INTEL, SidebarRowAction.GO),
+    // A finished Daily row shows a check instead of Go. The trek routine taps this icon.
+    TUNDRA_TREK(SidebarSection.DAILY, TemplatesEnum.LEFT_MENU_TUNDRA_TREK_BUTTON,
+            SidebarRowAction.GO),
     TUNDRA_TREK_SUPPLIES(SidebarSection.DAILY, TemplatesEnum.TUNDRA_TREK_SUPPLIES,
             SidebarRowAction.CLAIM, SidebarRowAction.GO);
 

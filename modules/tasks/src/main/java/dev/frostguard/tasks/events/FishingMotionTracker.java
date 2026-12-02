@@ -15,12 +15,21 @@ final class FishingMotionTracker {
 
     private final List<Track> tracks = new ArrayList<>();
     private Double relativeVerticalVelocity;
+    private boolean saturated;
 
     List<FishingAvoidancePlanner.Fish> update(List<AreaData> areas, long now, double hookVy) {
-        if (areas.size() > MAX_TRACKS) throw new IllegalStateException("Fishing foreground detection overloaded");
+        return update(areas, now, hookVy, 0, 0);
+    }
+
+    List<FishingAvoidancePlanner.Fish> update(List<AreaData> areas, long now, double hookVy, int hookX, int hookY) {
+        List<AreaData> considered = areas;
+        if (areas.size() > MAX_TRACKS) {
+            saturated = true;
+            considered = nearest(areas, hookX, hookY);
+        }
         tracks.removeIf(track -> now - track.observed > 450);
         List<Track> matched = new ArrayList<>();
-        for (AreaData area : areas) {
+        for (AreaData area : considered) {
             double x = (area.topLeft().getX() + area.bottomRight().getX()) / 2.0;
             double y = (area.topLeft().getY() + area.bottomRight().getY()) / 2.0;
             double width = area.bottomRight().getX() - area.topLeft().getX();
@@ -38,7 +47,12 @@ final class FishingMotionTracker {
                 }
             }
             if (best == null) {
-                if (tracks.size() >= MAX_TRACKS) throw new IllegalStateException("Fishing object tracking overloaded");
+                if (tracks.size() >= MAX_TRACKS) {
+                    saturated = true;
+                    Track farthest = farthest(hookX, hookY);
+                    if (distance(x, y, hookX, hookY) >= distance(farthest.x, farthest.y, hookX, hookY)) continue;
+                    tracks.remove(farthest);
+                }
                 best = new Track();
                 tracks.add(best);
             } else {
@@ -71,6 +85,37 @@ final class FishingMotionTracker {
     }
 
     Double relativeVerticalVelocity() { return relativeVerticalVelocity; }
+    boolean saturated() { return saturated; }
+
+    private List<AreaData> nearest(List<AreaData> areas, int hookX, int hookY) {
+        var ordered = new ArrayList<>(areas);
+        ordered.sort((left, right) -> Double.compare(distance(left, hookX, hookY), distance(right, hookX, hookY)));
+        return ordered.subList(0, MAX_TRACKS);
+    }
+
+    private Track farthest(int hookX, int hookY) {
+        Track farthest = tracks.get(0);
+        double farthestDistance = distance(farthest.x, farthest.y, hookX, hookY);
+        for (int index = 1; index < tracks.size(); index++) {
+            Track track = tracks.get(index);
+            double candidate = distance(track.x, track.y, hookX, hookY);
+            if (candidate > farthestDistance) {
+                farthest = track;
+                farthestDistance = candidate;
+            }
+        }
+        return farthest;
+    }
+
+    private static double distance(AreaData area, int hookX, int hookY) {
+        double x = (area.topLeft().getX() + area.bottomRight().getX()) / 2.0;
+        double y = (area.topLeft().getY() + area.bottomRight().getY()) / 2.0;
+        return distance(x, y, hookX, hookY);
+    }
+
+    private static double distance(double x, double y, int hookX, int hookY) {
+        return Math.hypot(x - hookX, y - hookY);
+    }
 
     List<FishingHarvestPlanner.Opportunity> catchOpportunities(long now, double hookVy) {
         return tracks.stream().filter(track -> track.observed == now && track.scans >= 3)

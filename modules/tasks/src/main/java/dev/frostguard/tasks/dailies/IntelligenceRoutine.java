@@ -69,15 +69,17 @@ private static final SearchConfig INTEL_CLAIM_ALL_SEARCH = SearchConfig.builder(
 		.withArea(CommonGameAreas.INTEL_CLAIM_ALL_AREA)
 		.build();
 
-private static final SearchConfig INTEL_EXECUTE_ALL_SEARCH = SearchConfig.builder()
-		.withMaxAttempts(2)
-		.withDelay(500L)
-		.withThreshold(88)
-		.withArea(CommonGameAreas.INTEL_EXECUTE_ALL_AREA)
-		.build();
-
-private static final int INTEL_EXECUTE_BLUE_MIN_PIXELS = 400;
-private static final long INTEL_EXECUTE_ALL_SETTLE_MS = 3_000L;
+private static final int INTEL_EXECUTE_BLUE_MIN_PIXELS = 800;
+/**
+ * A settled Execute All button covers about 19,000 fill pixels. A sample of
+ * one or two thousand is a highlight or a frame that has not settled, and
+ * tapping the center of that sample misses the control.
+ */
+private static final int INTEL_EXECUTE_FULL_BUTTON_PIXELS = 8_000;
+private static final int INTEL_EXECUTE_COLOR_SAMPLES = 3;
+private static final int INTEL_CLAIM_GREEN_MIN_PIXELS = 800;
+private static final long INTEL_EXECUTE_ALL_SETTLE_MS = 5_000L;
+private static final int INTEL_BUTTON_LOOP_LIMIT = 6;
 
 private static final PointData MARCH_RECALL_CONFIRM_TOP_LEFT = new PointData(446, 780);
 
@@ -140,6 +142,8 @@ private boolean shouldRequeueAutoJoinAfterIntel;
 // Changed by pernerch | Date: 2026-07-02 | Why: track beast march dispatch to keep intel rescheduling accurate.
 private boolean beastMarchSent;
 
+private boolean intelDispatchedMissions;
+
 private final List<LocalDateTime> intelBeastReturnTimes = new ArrayList<>();
 
 private TaskStateData autoJoinTask;
@@ -167,6 +171,7 @@ public IntelligenceRoutine(AccountDescriptor profile, TpDailyTaskEnum tpTask) {
 
 		processingTask = true;
 		beastMarchSent = false;
+		intelDispatchedMissions = false;
 		// Changed by pernerch | Date: 2026-07-04 | Why: reset per-run Intel march-capacity override before processing cycle starts.
 		intelMarchCapacityOverride = null;
 		shouldRequeueGatherAfterIntel = false;
@@ -248,82 +253,37 @@ public IntelligenceRoutine(AccountDescriptor profile, TpDailyTaskEnum tpTask) {
 
 		initializeIntelMarchCountersFlow(initiallyIdleMarches);
 
+		int individualMarkers = 0;
 		while (processingTask) {
-			boolean anyIntelProcessed = false;
-			boolean nonBeastIntelProcessed = false;
-
 			releaseElapsedIntelMarchesFlow();
 			marchQueueLimitReached = !marchesAvailable.available() || intelMarchesRemaining <= 0;
 
-
-			redeemCompletedMissions();
-
-			ExecuteAllState executeAll = readExecuteAllState();
-			if (executeAll == ExecuteAllState.ACTIVE) {
-				if (tapExecuteAll()) {
-					anyIntelProcessed = true;
-					continue;
-				}
-			} else if (executeAll == ExecuteAllState.EXHAUSTED) {
-				logDebug(routineLogIntelligenceLine(
-						"Intel Execute All is grey; runnable map missions appear exhausted."));
-			}
-
-
-			if (!hasEnoughStaminaFlow()) {
-				processingTask = false;
+			IntelPass pass = drainExecuteAndClaim();
+			if (pass == IntelPass.STOP) {
 				return;
-
 			}
-
-
-			if ((beastsEnabled || fireBeastsEnabled) && shouldProcessBeastsFlow()) {
-				if (handleBeastIntel()) {
-					anyIntelProcessed = true;
-				}
-				if (!processingTask) {
+			if (pass == IntelPass.CONTINUE) {
+				individualMarkers++;
+				if (individualMarkers > 12) {
+					logInfo(routineLogIntelligenceLine(
+							"Individual Intel processing reached its bound. Retrying Intel in 1 minute."));
+					reschedule(LocalDateTime.now().plusMinutes(1));
+					processingTask = false;
 					return;
 				}
+				continue;
 			}
 
-
-			if (survivorCampsEnabled) {
-				waitForSurvivorBatchCooldownFlow();
-				intelScreenHelper.ensureOnIntelScreen();
-				logDebug(routineLogIntelligenceLine("Scanning for survivor camps using grayscale matching."));
-				for (TemplatesEnum template : survivorTemplates()) {
-					if (seekAndProcessGrayscale(template, this::handleSurvivor)) {
-						anyIntelProcessed = true;
-						nonBeastIntelProcessed = true;
-						break;
-					}
-				}
-				if (!processingTask) {
-					return;
-				}
-			}
-
-
-			if (explorationsEnabled) {
-				intelScreenHelper.ensureOnIntelScreen();
-				logDebug(routineLogIntelligenceLine("Scanning for explorations using grayscale matching."));
-				for (TemplatesEnum template : journeyTemplates()) {
-					if (seekAndProcessGrayscale(template, this::handleJourney)) {
-						anyIntelProcessed = true;
-						nonBeastIntelProcessed = true;
-						break;
-					}
-				}
-				if (!processingTask) {
-					return;
-				}
-			}
-
-
-			manageRescheduling(anyIntelProcessed, nonBeastIntelProcessed, marchesAvailable);
+			logInfo(routineLogIntelligenceLine(
+					"Execute All stayed grey and Claim All has nothing left. Intel is finished for this visit."));
+			tryRescheduleFromCooldownFlow();
+			processingTask = false;
 		}
 		} finally {
 			finalizePostIntelTaskFlow();
+			if (intelDispatchedMissions) {
+				refreshStaminaAfterIntel();
+			}
 		}
 
 	}
@@ -517,7 +477,7 @@ private MarchesAvailable resolveMarchesAvailable(List<MarchSlotState> slots) {
 		return new MarchesAvailable(false, retryAt);
 	}
 
-private enum ExecuteAllState {
+enum ExecuteAllState {
 		ABSENT,
 		ACTIVE,
 		EXHAUSTED,
@@ -527,11 +487,47 @@ private enum ExecuteAllState {
 private int redeemCompletedMissions() {
 		intelScreenHelper.ensureOnIntelScreen();
 		logInfo(routineLogIntelligenceLine("Scanning for completed missions to claim."));
-		ImageSearchResultData claimAll = locateClaimAllButton();
-		if (claimAll.isFound()) {
-			return redeemAllCompletedMissions(claimAll);
+		if (!claimAllIsActive()) {
+			logDebug(routineLogIntelligenceLine(
+					"Claim All is grey, so there is nothing to collect."));
+			return 0;
 		}
-		return redeemCompletedMissionsIndividually();
+		ImageSearchResultData claimAll = locateClaimAllButton();
+		if (!claimAll.isFound()) {
+			AreaData fill = CommonGameAreas.INTEL_CLAIM_BUTTON_FILL;
+			claimAll = new ImageSearchResultData(true, new PointData(
+					(fill.topLeft().getX() + fill.bottomRight().getX()) / 2,
+					(fill.topLeft().getY() + fill.bottomRight().getY()) / 2),
+					1.0);
+			logInfo(routineLogIntelligenceLine(
+					"Claim All is green. Tapping the button center because its label was not matched."));
+		}
+		return redeemAllCompletedMissions(claimAll);
+	}
+
+private boolean claimAllIsActive() {
+		return readClaimAll() == ClaimRead.ACTIVE;
+	}
+
+private enum ClaimRead {
+		ACTIVE,
+		INACTIVE,
+		UNKNOWN
+	}
+
+private ClaimRead readClaimAll() {
+		BufferedImage frame = captureIntelFrame("claim-all color");
+		if (frame == null) {
+			return ClaimRead.UNKNOWN;
+		}
+		int green = countPixels(frame, CommonGameAreas.INTEL_CLAIM_BUTTON_FILL, GameColors::isIntelClaimGreen);
+		int grey = countPixels(frame, CommonGameAreas.INTEL_CLAIM_BUTTON_FILL, GameColors::isIntelExecuteGrey);
+		logDebug(routineLogIntelligenceLine(
+				"Intel Claim All colors green=" + green + " grey=" + grey));
+		if (green >= INTEL_CLAIM_GREEN_MIN_PIXELS && green > grey) {
+			return ClaimRead.ACTIVE;
+		}
+		return ClaimRead.INACTIVE;
 	}
 
 private ImageSearchResultData locateClaimAllButton() {
@@ -544,41 +540,193 @@ private ImageSearchResultData locateClaimAllButton() {
 				TemplatesEnum.INTEL_CLAIM_ALL_DUAL, INTEL_CLAIM_ALL_SEARCH);
 	}
 
-private ExecuteAllState readExecuteAllState() {
-		ImageSearchResultData executeAll = templateSearchHelper.locatePattern(
-				TemplatesEnum.INTEL_EXECUTE_ALL, INTEL_EXECUTE_ALL_SEARCH);
-		if (!executeAll.isFound()) {
-			return ExecuteAllState.ABSENT;
+private record ExecuteAllRead(ExecuteAllState state, PointData tap) {
+	}
+
+private IntelPass drainExecuteAndClaim() {
+		intelScreenHelper.ensureOnIntelScreen();
+		for (int pass = 1; pass <= INTEL_BUTTON_LOOP_LIMIT; pass++) {
+			ExecuteAllRead executeAll = readExecuteAll();
+			boolean markersVisible = executeAll.state() != ExecuteAllState.ACTIVE
+					&& hasVisibleIntelMissionFlow();
+			IntelDispatch dispatch = chooseIntelDispatch(executeAll.state(), markersVisible);
+			if (dispatch == IntelDispatch.REREAD) {
+				logInfo(routineLogIntelligenceLine(
+						"Execute All color could not be read. Retrying Intel in 1 minute."));
+				reschedule(LocalDateTime.now().plusMinutes(1));
+				processingTask = false;
+				return IntelPass.STOP;
+			}
+			if (dispatch == IntelDispatch.MANUAL) {
+				logInfo(routineLogIntelligenceLine(
+						"Intel markers are on the map and Execute All is not blue. Processing them individually."));
+				processOneManualMarker();
+				if (!processingTask) {
+					return IntelPass.STOP;
+				}
+				return IntelPass.CONTINUE;
+			}
+
+			boolean acted = false;
+			if (dispatch == IntelDispatch.EXECUTE_ALL) {
+				logInfo(routineLogIntelligenceLine(
+						"Intel Execute All is blue. Dispatching remaining map missions with one action."));
+				intelDispatchedMissions = true;
+				tapInside(new ImageSearchResultData(true, executeAll.tap(), 1.0));
+				sleepTask(INTEL_EXECUTE_ALL_SETTLE_MS);
+				acted = true;
+			} else {
+				logInfo(routineLogIntelligenceLine("Intel Execute All is grey."));
+			}
+
+			ClaimRead claimAll = readClaimAll();
+			if (claimAll == ClaimRead.UNKNOWN) {
+				logInfo(routineLogIntelligenceLine(
+						"Claim All color could not be read. Retrying Intel in 1 minute."));
+				reschedule(LocalDateTime.now().plusMinutes(1));
+				processingTask = false;
+				return IntelPass.STOP;
+			}
+			if (claimAll == ClaimRead.INACTIVE) {
+				logDebug(routineLogIntelligenceLine(
+						"Claim All is grey, so there is nothing to collect."));
+			} else if (redeemCompletedMissions() > 0) {
+				acted = true;
+			}
+
+			if (!acted) {
+				return IntelPass.FINISHED;
+			}
 		}
-		BufferedImage frame = captureIntelFrame("execute-all color");
-		if (frame == null) {
-			return ExecuteAllState.UNKNOWN;
+
+		logWarning(routineLogIntelligenceLine(
+				"Intel Execute All and Claim All were still active after " + INTEL_BUTTON_LOOP_LIMIT + " passes."));
+		processingTask = false;
+		return IntelPass.STOP;
+	}
+
+/**
+ * A blue Execute All is one tap. Markers still on the map mean Intel is
+ * available even when that button is missing or not blue, which is how younger
+ * accounts are processed one bubble at a time. A grey button with no markers
+ * is the end of the visit. Anything else is reread.
+ */
+static IntelDispatch chooseIntelDispatch(ExecuteAllState color, boolean markersVisible) {
+		if (color == ExecuteAllState.ACTIVE) {
+			return IntelDispatch.EXECUTE_ALL;
 		}
-		AreaData area = CommonGameAreas.INTEL_EXECUTE_ALL_AREA;
-		int blue = countPixels(frame, area, GameColors::isIntelExecuteBlue);
-		int grey = countPixels(frame, area, GameColors::isIntelExecuteGrey);
-		logDebug(routineLogIntelligenceLine(
-				"Intel Execute All colors blue=" + blue + " grey=" + grey));
-		if (blue >= INTEL_EXECUTE_BLUE_MIN_PIXELS && blue > grey) {
+		if (markersVisible) {
+			return IntelDispatch.MANUAL;
+		}
+		if (color == ExecuteAllState.EXHAUSTED) {
+			return IntelDispatch.FINISHED;
+		}
+		return IntelDispatch.REREAD;
+	}
+
+private boolean processOneManualMarker() {
+		if (shouldProcessBeastsFlow() && handleBeastIntel()) {
+			return true;
+		}
+		if (survivorCampsEnabled) {
+			for (TemplatesEnum template : survivorTemplates()) {
+				if (seekAndProcessGrayscale(template, this::handleSurvivor)) {
+					return true;
+				}
+			}
+		}
+		if (explorationsEnabled) {
+			for (TemplatesEnum template : journeyTemplates()) {
+				if (seekAndProcessGrayscale(template, this::handleJourney)) {
+					return true;
+				}
+			}
+		}
+		logInfo(routineLogIntelligenceLine(
+				"Intel markers stayed unprocessed. Retrying Intel in 1 minute."));
+		reschedule(LocalDateTime.now().plusMinutes(1));
+		processingTask = false;
+		return false;
+	}
+
+private enum IntelPass {
+		CONTINUE, FINISHED, STOP
+	}
+
+enum IntelDispatch {
+		EXECUTE_ALL, MANUAL, FINISHED, REREAD
+	}
+
+private ExecuteAllRead readExecuteAll() {
+		ExecuteAllRead latest = new ExecuteAllRead(ExecuteAllState.UNKNOWN, null);
+		for (int sample = 1; sample <= INTEL_EXECUTE_COLOR_SAMPLES; sample++) {
+			latest = sampleExecuteAll();
+			if (latest.state() != ExecuteAllState.UNKNOWN) {
+				return latest;
+			}
+			if (sample < INTEL_EXECUTE_COLOR_SAMPLES) {
+				logDebug(routineLogIntelligenceLine(
+						"Execute All fill was incomplete. Rechecking before deciding."));
+				sleepTask(700);
+			}
+		}
+		return latest;
+	}
+
+/**
+ * A full blue fill is tappable. A full grey fill with no blue means the
+ * missions are gone. Anything thinner stays unread so a settling frame cannot
+ * finish the visit or become a tap target.
+ */
+static ExecuteAllState classifyExecuteAllFill(int bluePixels, int greyPixels) {
+		if (bluePixels >= INTEL_EXECUTE_FULL_BUTTON_PIXELS) {
 			return ExecuteAllState.ACTIVE;
 		}
-		if (grey > blue) {
+		if (greyPixels >= INTEL_EXECUTE_FULL_BUTTON_PIXELS
+				&& bluePixels < INTEL_EXECUTE_BLUE_MIN_PIXELS) {
 			return ExecuteAllState.EXHAUSTED;
 		}
 		return ExecuteAllState.UNKNOWN;
 	}
 
-private boolean tapExecuteAll() {
-		ImageSearchResultData executeAll = templateSearchHelper.locatePattern(
-				TemplatesEnum.INTEL_EXECUTE_ALL, INTEL_EXECUTE_ALL_SEARCH);
-		if (!executeAll.isFound()) {
-			return false;
+private ExecuteAllRead sampleExecuteAll() {
+		BufferedImage frame = captureIntelFrame("execute-all color");
+		if (frame == null) {
+			return new ExecuteAllRead(ExecuteAllState.UNKNOWN, null);
 		}
+		AreaData area = CommonGameAreas.INTEL_EXECUTE_ALL_AREA;
+		int x1 = Math.max(0, area.topLeft().getX());
+		int y1 = Math.max(0, area.topLeft().getY());
+		int x2 = Math.min(frame.getWidth() - 1, area.bottomRight().getX());
+		int y2 = Math.min(frame.getHeight() - 1, area.bottomRight().getY());
+		int blue = 0;
+		int grey = 0;
+		int minX = x2;
+		int minY = y2;
+		int maxX = x1;
+		int maxY = y1;
+		for (int y = y1; y <= y2; y++) {
+			for (int x = x1; x <= x2; x++) {
+				int rgb = frame.getRGB(x, y);
+				if (GameColors.isIntelExecuteBlue(rgb)) {
+					blue++;
+					minX = Math.min(minX, x);
+					minY = Math.min(minY, y);
+					maxX = Math.max(maxX, x);
+					maxY = Math.max(maxY, y);
+				} else if (GameColors.isIntelExecuteGrey(rgb)) {
+					grey++;
+				}
+			}
+		}
+		ExecuteAllState state = classifyExecuteAllFill(blue, grey);
 		logInfo(routineLogIntelligenceLine(
-				"Intel Execute All is active. Dispatching remaining map missions with one action."));
-		tapInside(executeAll);
-		sleepTask(INTEL_EXECUTE_ALL_SETTLE_MS);
-		return true;
+				"Intel Execute All colors blue=" + blue + " grey=" + grey));
+		if (state != ExecuteAllState.ACTIVE) {
+			return new ExecuteAllRead(state, null);
+		}
+		return new ExecuteAllRead(ExecuteAllState.ACTIVE,
+				new PointData((minX + maxX) / 2, (minY + maxY) / 2));
 	}
 
 private BufferedImage captureIntelFrame(String context) {
@@ -617,14 +765,13 @@ private int redeemAllCompletedMissions(ImageSearchResultData claimAll) {
 		tapInside(new PointData(700, 1270), new PointData(710, 1280), 6, 250);
 		sleepTask(1_000);
 
-		ImageSearchResultData remaining = locateClaimAllButton();
-		if (!remaining.isFound()) {
-			logInfo(routineLogIntelligenceLine("Intel Claim All completed and the button disappeared."));
+		if (!claimAllIsActive()) {
+			logInfo(routineLogIntelligenceLine("Intel Claim All is no longer active."));
 			return Math.max(1, completed.size());
 		}
 
 		logWarning(routineLogIntelligenceLine(
-				"Intel Claim All remained visible after the tap. Falling back to individual completed markers."));
+				"Intel Claim All stayed green after the tap. Falling back to individual completed markers."));
 		return redeemCompletedMissionsIndividually();
 	}
 
@@ -693,6 +840,18 @@ private void requeueAutoJoinTaskFlow() {
 
 		queue.runNow(TpDailyTaskEnum.ALLIANCE_AUTOJOIN, true);
 		logInfo(routineLogIntelligenceLine("Re-queued Alliance Autojoin task after Intel completion."));
+	}
+
+private void refreshStaminaAfterIntel() {
+		logInfo(routineLogIntelligenceLine(
+				"Reading stamina after Intel. Execute All spends a variable amount, so the stored count is reread from the HUD."));
+		try {
+			navigationHelper.ensureCorrectScreenLocation(LaunchPoint.HOME);
+			staminaHelper.updateStaminaFromHud();
+		} catch (RuntimeException ex) {
+			logInfo(routineLogIntelligenceLine(
+					"Stamina could not be reread after Intel: " + ex.getMessage()));
+		}
 	}
 
 private void finalizePostIntelTaskFlow() {

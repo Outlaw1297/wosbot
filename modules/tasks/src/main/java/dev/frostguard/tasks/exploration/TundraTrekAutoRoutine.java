@@ -4,8 +4,11 @@ import dev.frostguard.vision.convert.GameTimeUtils;
 import dev.frostguard.api.configs.TpDailyTaskEnum;
 import dev.frostguard.api.configs.TemplatesEnum;
 import dev.frostguard.api.domain.ImageSearchResultData;
+import dev.frostguard.api.domain.OcrSettingsData;
 import dev.frostguard.api.domain.PointData;
 import dev.frostguard.api.domain.AccountDescriptor;
+import dev.frostguard.engine.error.StopExecutionException;
+import dev.frostguard.engine.nav.SidebarDestination;
 import dev.frostguard.engine.schedule.DelayedTask;
 import dev.frostguard.engine.schedule.LaunchPoint;
 import dev.frostguard.engine.nav.SearchConfigConstants;
@@ -30,11 +33,54 @@ public class TundraTrekAutoRoutine extends DelayedTask {
         }
     }
 
+    private enum TrekStart {
+        IDLE,
+        AUTO,
+        NONE
+    }
+
     // ===================== CONSTANTS =====================
-    // Navigation points
-    private static final PointData SCROLL_START_POINT = new PointData(400, 800);
-    private static final PointData SCROLL_END_POINT = new PointData(400, 100);
-    private static final PointData UPPER_SCREEN_CLICK = new PointData(360, 200);
+    /**
+     * Idle label on the open trek screen. Measured on a 720x1280 frame at
+     * (584,1155)-(677,1200), which read "Idle".
+     */
+    private static final PointData IDLE_LABEL_TOP_LEFT = new PointData(584, 1155);
+    private static final PointData IDLE_LABEL_BOTTOM_RIGHT = new PointData(677, 1200);
+    private static final PointData IDLE_LABEL = new PointData(630, 1177);
+
+    /**
+     * Auto label directly under Idle. Measured at (583,1216)-(675,1259),
+     * which read "Auto".
+     */
+    private static final PointData AUTO_LABEL_TOP_LEFT = new PointData(583, 1216);
+    private static final PointData AUTO_LABEL_BOTTOM_RIGHT = new PointData(675, 1259);
+    private static final PointData AUTO_LABEL = new PointData(629, 1237);
+
+    /**
+     * Blue confirm button shared by the Idle Trek and Auto Trek dialogs.
+     * Idle measured (195,816)-(513,927); Auto measured (200,795)-(510,906).
+     * Both read the selected trek count, such as "110".
+     */
+    private static final PointData CONFIRM_COUNT_TOP_LEFT = new PointData(190, 790);
+    private static final PointData CONFIRM_COUNT_BOTTOM_RIGHT = new PointData(530, 940);
+    /**
+     * Digits on the blue Idle button. The wider confirm box also contains the
+     * backpack icon, which read as "oe" and hid the 20 on 10 November 2026.
+     * The digits themselves are (367, 864)-(405, 886).
+     */
+    private static final PointData CONFIRM_DIGITS_TOP_LEFT = new PointData(364, 858);
+    private static final PointData CONFIRM_DIGITS_BOTTOM_RIGHT = new PointData(412, 894);
+    /** Red "Idle Trek" banner. The dialog is open when this title is visible. */
+    private static final PointData IDLE_DIALOG_TITLE_TOP_LEFT = new PointData(230, 345);
+    private static final PointData IDLE_DIALOG_TITLE_BOTTOM_RIGHT = new PointData(500, 405);
+    private static final PointData IDLE_CONFIRM = new PointData(354, 871);
+    private static final PointData AUTO_CONFIRM = new PointData(355, 850);
+
+    /**
+     * Unchecked "Auto-manage options and mini-games" box on the Auto dialog.
+     * Measured at (106,745)-(176,811).
+     */
+    private static final PointData AUTO_MANAGE_CHECKBOX = new PointData(141, 778);
 
     // OCR region for trek counter (e.g., "14/100")
     private static final PointData TREK_COUNTER_TOP_LEFT = new PointData(516, 22);
@@ -59,29 +105,32 @@ public class TundraTrekAutoRoutine extends DelayedTask {
     protected void execute() {
 
         try {
-            // Navigate to tundra menu
             if (!navigateToTundraMenu()) {
-                rescheduleWithDelay(Duration.ofHours(1), "Failed to navigate to Tundra menu");
+                holdForRetry(Duration.ofMinutes(10),
+                        "Tundra Trek row button did not open the trek");
                 return;
             }
 
-            // Pre-check: exit immediately if counter already at 0
             if (checkIfAlreadyComplete()) {
                 return;
             }
 
-            // Start automation sequence
-            if (!startAutomationSequence()) {
-                rescheduleWithDelay(Duration.ofHours(1), "Failed to start automation sequence");
+            TrekStart start = startTrekMode();
+            if (start == TrekStart.IDLE) {
+                return;
+            }
+            if (start == TrekStart.AUTO) {
+                handleAutomationCompletion();
                 return;
             }
 
-            // Wait for completion
-            handleAutomationCompletion();
-
+            holdForRetry(Duration.ofMinutes(10),
+                    "Idle and Auto were both unavailable on the trek screen");
+        } catch (StopExecutionException ex) {
+            throw ex;
         } catch (Exception e) {
             logError("Unexpected error during TundraTrekAuto task: " + e.getMessage(), e);
-            rescheduleWithDelay(Duration.ofHours(1), "Unexpected error");
+            holdForRetry(Duration.ofHours(1), "Unexpected error");
         }
     }
 
@@ -89,30 +138,12 @@ public class TundraTrekAutoRoutine extends DelayedTask {
      * Navigate to the Tundra Trek menu
      */
     private boolean navigateToTundraMenu() {
-        logInfo("Navigating to Tundra menu");
-
-        // Open side menu
-        marchHelper.openLeftMenuCitySection(true);
-
-        // Scroll to bring Tundra menu into view
-        swipe(SCROLL_START_POINT, SCROLL_END_POINT);
-        sleepTask(1300);
-
-        // Search for Tundra Trek icon with retries
-        ImageSearchResultData tundraIcon = templateSearchHelper.locatePattern(
-                TemplatesEnum.LEFT_MENU_TUNDRA_TREK_BUTTON,
-                SearchConfigConstants.SINGLE_WITH_RETRIES);
-
-        if (!tundraIcon.isFound()) {
-            logWarning("Tundra Trek icon not found. Verify template exists: templates/leftmenu/tundraTrek.png");
+        logInfo("Opening Tundra Trek from the Daily row button");
+        // The left row icon does not open the trek. The blue arrow on that row does.
+        if (!navigationHelper.navigateToSidebarDestination(SidebarDestination.TUNDRA_TREK)) {
             return false;
         }
-
-        // Tap icon and verify navigation
-        tapInside(tundraIcon);
-        sleepTask(1500);
-
-        logInfo("Successfully entered Tundra Trek event");
+        logInfo("Daily Tundra Trek button opened the trek screen");
         return true;
     }
 
@@ -140,219 +171,186 @@ public class TundraTrekAutoRoutine extends DelayedTask {
     }
 
     /**
-     * Start the automation sequence (Auto button + Bag button)
-     * 
-     * UI Behavior Notes:
-     * - Auto button may be visible but grayed out (not clickable)
-     * - Clicking a grayed Auto button doesn't open the checkbox UI
-     * - Blue button unlocks/activates the Auto button
-     * - Skip button can advance through UI states
-     * - Upper screen clicks can refresh/reveal hidden buttons
-     * - Checkbox visibility confirms Auto button successfully opened
+     * Idle is the preferred mode. It leaves the trek screen and keeps running,
+     * with the remaining count shown on the city. Auto is the fallback and
+     * stays on the trek screen, so only that mode waits on the top counter.
      */
-    private boolean startAutomationSequence() {
-        logInfo("Starting automation sequence");
-
-        // Try to activate Auto button
-        if (!activateAutoButton()) {
-            logWarning("Failed to activate Auto button");
-            return false;
+    private TrekStart startTrekMode() {
+        dismissCompletedIdleSummary();
+        logInfo("Choosing Idle when it is available, otherwise Auto");
+        if (labelReads(IDLE_LABEL_TOP_LEFT, IDLE_LABEL_BOTTOM_RIGHT, "idle")) {
+            if (startIdleTrek()) {
+                return TrekStart.IDLE;
+            }
+            if (idleDialogVisible()) {
+                logInfo("Idle dialog is still open. Leaving Auto alone and retrying in 10 minutes.");
+                reschedule(LocalDateTime.now().plusMinutes(10));
+                return TrekStart.IDLE;
+            }
+            logInfo("Idle did not start. Trying Auto.");
+        } else {
+            logInfo("Idle label was not on the trek screen. Trying Auto.");
         }
-
-        // Try to click Bag button (optional - not critical for automation)
-        if (!clickBagButton()) {
-            logInfo("Bag button sequence skipped (proceeding without it)");
+        if (labelReads(AUTO_LABEL_TOP_LEFT, AUTO_LABEL_BOTTOM_RIGHT, "auto")
+                && startAutoTrek()) {
+            return TrekStart.AUTO;
         }
-
-        logInfo("Automation sequence started successfully");
-        return true;
+        return TrekStart.NONE;
     }
 
-    /**
-     * Attempt to activate the Auto button through various methods.
-     * 
-     * Auto button is verified by checking if checkbox becomes visible after
-     * clicking.
-     * If checkbox doesn't appear, the Auto button is likely grayed out and needs
-     * to be unlocked via Blue button or Skip button.
-     */
-    private boolean activateAutoButton() {
-        // Attempt 1: Try direct Auto button click
-        if (tryDirectAutoButton()) {
-            return true;
+    private void dismissCompletedIdleSummary() {
+        String banner = readRegion(new PointData(150, 740), new PointData(570, 980)).toLowerCase();
+        if (!banner.contains("completed") && !banner.contains("end idle") && !banner.contains("trek ended")) {
+            return;
         }
-
-        // Attempt 2: Upper screen click to reveal buttons, then try Auto
-        logInfo("Auto button not visible. Trying upper screen click to reveal buttons");
-        tapNear(UPPER_SCREEN_CLICK);
-        sleepTask(3500 / 2);
-
-        if (tryDirectAutoButton()) {
-            return true;
-        }
-
-        // Attempt 3: Try Blue button to unlock Auto
-        if (tryBlueButtonSequence()) {
-            return true;
-        }
-
-        // Attempt 4: Try Skip button as last resort
-        if (trySkipButtonSequence()) {
-            return true;
-        }
-
-        logWarning("All button activation methods failed. Cannot start automation.");
-        pressBack();
-        sleepTask(500);
-        return false;
-    }
-
-    /**
-     * Try to click Auto button directly and verify it opened via checkbox
-     */
-    private boolean tryDirectAutoButton() {
-        ImageSearchResultData autoBtn = templateSearchHelper.locatePattern(
-                TemplatesEnum.TUNDRA_TREK_AUTO_BUTTON,
-                SearchConfigConstants.SINGLE_WITH_2_RETRIES);
-
-        if (!autoBtn.isFound()) {
-            return false;
-        }
-
-        logInfo("Auto button found - clicking it");
-        tapInside(autoBtn);
-        sleepTask(500);
-
-        // Verify Auto opened by checking for checkbox
-        if (isCheckboxVisible()) {
-            logInfo("Auto button successfully opened (checkbox visible)");
-            return true;
-        }
-
-        logDebug("Auto button clicked but checkbox not visible - Auto may be disabled/grayed out");
-        return false;
-    }
-
-    /**
-     * Try Blue button sequence: Click Blue â†’ Upper screen click â†’ Try Auto
-     */
-    private boolean tryBlueButtonSequence() {
-        ImageSearchResultData blueBtn = templateSearchHelper.locatePattern(
-                TemplatesEnum.TUNDRA_TREK_BLUE_BUTTON,
-                SearchConfigConstants.SINGLE_WITH_2_RETRIES);
-
-        if (!blueBtn.isFound()) {
-            logDebug("Blue button not found");
-            return false;
-        }
-
-        logInfo("Blue button found - clicking to potentially unlock Auto");
-        tapInside(blueBtn);
-        sleepTask(3500);
-
-        // After Blue button, try upper screen click
-        logInfo("After Blue button: performing upper screen click");
-        tapNear(UPPER_SCREEN_CLICK);
+        logInfo("Idle Trek already finished (" + banner + "). Ending it and dismissing rewards.");
+        tapNear(new PointData(360, 900));
+        sleepTask(1500);
+        tapNear(new PointData(360, 1000));
         sleepTask(1000);
-
-        // Now try Auto button
-        if (tryDirectAutoButton()) {
-            logInfo("Auto button activated successfully after Blue button sequence");
-            return true;
-        }
-
-        logDebug("Blue button sequence did not result in active Auto button");
-        return false;
     }
 
-    /**
-     * Try Skip button sequence: Double-tap Skip â†’ Try Auto
-     */
-    private boolean trySkipButtonSequence() {
-        ImageSearchResultData skipBtn = templateSearchHelper.locatePattern(
-                TemplatesEnum.TUNDRA_TREK_SKIP_BUTTON,
-                SearchConfigConstants.SINGLE_WITH_2_RETRIES);
-
-        if (!skipBtn.isFound()) {
-            logDebug("Skip button not found");
+    private boolean startIdleTrek() {
+        logInfo("Selecting Idle");
+        tapNear(IDLE_LABEL);
+        sleepTask(1_000);
+        boolean dialogOpen = idleDialogVisible();
+        Integer selected = readConfirmCount();
+        if (!dialogOpen && selected == null) {
+            logInfo("Idle did not open a confirm dialog.");
             return false;
         }
-
-        logInfo("Skip button found - using as Auto alternative");
-
-        // Double-tap skip for UI rebuild
-        tapInside(skipBtn);
-        sleepTask(500);
-        tapInside(skipBtn);
-        sleepTask(3500);
-
-        // After skip, try Auto button
-        if (tryDirectAutoButton()) {
-            logInfo("Auto button activated successfully after Skip button");
-            return true;
+        if (selected == null) {
+            selected = readTrekCounterOnce();
+            logInfo("Idle dialog is open. The button count was not read. Using the trek counter "
+                    + (selected == null ? "unread" : selected) + ".");
         }
-
-        // Skip worked but Auto still not active - may still be valid state
-        logInfo("Skip button clicked but Auto not verified. Proceeding anyway.");
+        logInfo("Idle Trek dialog is open for " + (selected == null ? "an unread number of" : selected)
+                + " treks. Pressing the blue button.");
+        tapNear(IDLE_CONFIRM);
+        sleepTask(2_000);
+        if (!onCityOrWorld()) {
+            logInfo("Idle confirm did not leave the trek screen.");
+            return false;
+        }
+        LocalDateTime next = nextCheckAfterSuccessfulTrek(LocalDateTime.now());
+        logInfo("Idle Trek started. Treks continue on the city without this profile watching. Next check at "
+                + next.format(DATETIME_FORMATTER));
+        reschedule(next);
         return true;
     }
 
-    /**
-     * Check if checkbox is visible (either active or inactive)
-     * This confirms the Auto button menu actually opened
-     */
-    private boolean isCheckboxVisible() {
-        // Check for active checkbox
-        ImageSearchResultData activeCheck = templateSearchHelper.locatePattern(
-                TemplatesEnum.TUNDRA_TREK_CHECK_ACTIVE,
-                SearchConfigConstants.HIGH_SENSITIVITY);
-
-        if (activeCheck.isFound()) {
-            logDebug("Active checkbox found");
-            return true;
-        }
-
-        // Check for inactive checkbox
-        ImageSearchResultData inactiveCheck = templateSearchHelper.locatePattern(
-                TemplatesEnum.TUNDRA_TREK_CHECK_INACTIVE,
-                SearchConfigConstants.HIGH_SENSITIVITY);
-
-        if (inactiveCheck.isFound()) {
-            logDebug("Inactive checkbox found");
-            return true;
-        }
-
-        logDebug("No checkbox found (neither active nor inactive)");
-        return false;
+    static LocalDateTime nextCheckAfterSuccessfulTrek(LocalDateTime now) {
+        return now.plusHours(4);
     }
 
-    /**
-     * Attempt to click the Bag button
-     */
-    private boolean clickBagButton() {
-        ImageSearchResultData bagBtn = templateSearchHelper.locatePattern(
-                TemplatesEnum.TUNDRA_TREK_BAG_BUTTON,
-                SearchConfigConstants.HIGH_SENSITIVITY);
-
-        if (!bagBtn.isFound()) {
-            logDebug("Bag button not found (optional button)");
+    private boolean startAutoTrek() {
+        logInfo("Selecting Auto");
+        tapNear(AUTO_LABEL);
+        sleepTask(1_000);
+        Integer selected = readConfirmCount();
+        if (selected == null) {
+            logInfo("Auto did not open a confirm dialog.");
             return false;
         }
-
-        // Ensure checkbox is active before clicking bag
-        if (!ensureCheckboxActive()) {
-            logWarning("Could not activate checkbox. Skipping bag button.");
+        logInfo("Auto Trek dialog is open for " + selected + " treks. Checking Auto-manage, then the blue button.");
+        enableAutoManageCheckbox();
+        tapNear(AUTO_CONFIRM);
+        sleepTask(1_500);
+        if (onCityOrWorld()) {
+            logInfo("Auto confirm left the trek screen, so Auto did not stay running there.");
             return false;
         }
-
-        logInfo("Clicking Bag button");
-        tapInside(bagBtn);
-        sleepTask(500);
+        logInfo("Auto Trek stayed on the trek screen.");
         return true;
     }
 
+    private boolean labelReads(PointData topLeft, PointData bottomRight, String expected) {
+        String text = readRegion(topLeft, bottomRight).toLowerCase();
+        boolean matched = text.contains(expected);
+        logInfo("Trek control OCR '" + text + "' expected " + expected + " matched=" + matched);
+        return matched;
+    }
+
+    private boolean idleDialogVisible() {
+        String title = readRegion(IDLE_DIALOG_TITLE_TOP_LEFT, IDLE_DIALOG_TITLE_BOTTOM_RIGHT).toLowerCase();
+        boolean open = title.contains("idle");
+        logInfo("Idle dialog title OCR '" + title + "' open=" + open);
+        return open;
+    }
+
+    private Integer readConfirmCount() {
+        String digits = readDigits(CONFIRM_DIGITS_TOP_LEFT, CONFIRM_DIGITS_BOTTOM_RIGHT);
+        String wide = readRegion(CONFIRM_COUNT_TOP_LEFT, CONFIRM_COUNT_BOTTOM_RIGHT);
+        Integer selected = parseConfirmCount(digits + " " + wide);
+        logInfo("Trek confirm OCR digits='" + digits + "' wide='" + wide + "' count=" + selected);
+        return selected;
+    }
+
+    static Integer parseConfirmCount(String text) {
+        if (text == null || text.isBlank()) {
+            return null;
+        }
+        Matcher matcher = Pattern.compile("(\\d{1,3})").matcher(text);
+        Integer selected = null;
+        while (matcher.find()) {
+            int value = Integer.parseInt(matcher.group(1));
+            if (value > 0 && value <= 200) {
+                selected = value;
+            }
+        }
+        return selected;
+    }
+
+    static OcrSettingsData confirmDigitSettings() {
+        return OcrSettingsData.assembler()
+                .textLayout(OcrSettingsData.TextLayout.SINGLE_LINE)
+                .charWhitelist("0123456789")
+                .build();
+    }
+
+    private String readDigits(PointData topLeft, PointData bottomRight) {
+        try {
+            String raw = emuManager.readText(EMULATOR_NUMBER, topLeft, bottomRight, confirmDigitSettings());
+            return raw == null ? "" : raw.replace('\n', ' ').trim();
+        } catch (RuntimeException ex) {
+            throw ex;
+        } catch (Exception ex) {
+            throw new IllegalStateException(ex);
+        }
+    }
+
+    private String readRegion(PointData topLeft, PointData bottomRight) {
+        try {
+            String raw = emuManager.readText(EMULATOR_NUMBER, topLeft, bottomRight);
+            return raw == null ? "" : raw.replace('\n', ' ').trim();
+        } catch (RuntimeException ex) {
+            throw ex;
+        } catch (Exception ex) {
+            throw new IllegalStateException(ex);
+        }
+    }
+
+    private boolean onCityOrWorld() {
+        if (templateSearchHelper.locatePattern(TemplatesEnum.GAME_HOME_FURNACE,
+                SearchConfigConstants.DEFAULT_SINGLE).isFound()) {
+            return true;
+        }
+        return templateSearchHelper.locatePattern(TemplatesEnum.GAME_HOME_WORLD,
+                SearchConfigConstants.DEFAULT_SINGLE).isFound();
+    }
+
+    private void enableAutoManageCheckbox() {
+        if (ensureCheckboxActive()) {
+            return;
+        }
+        logInfo("Checkbox template was not visible. Tapping the Auto-manage box.");
+        tapNear(AUTO_MANAGE_CHECKBOX);
+        sleepTask(400);
+    }
+
     /**
-     * Ensure the checkbox is in active state
+     * Ensure the Auto-manage checkbox is in the active state.
      */
     private boolean ensureCheckboxActive() {
         // Check if already active
@@ -371,7 +369,7 @@ public class TundraTrekAutoRoutine extends DelayedTask {
                 SearchConfigConstants.SINGLE_WITH_2_RETRIES);
 
         if (!inactiveCheck.isFound()) {
-            logWarning("Checkbox not found (neither active nor inactive)");
+            logInfo("Checkbox template was not on the Auto dialog.");
             return false;
         }
 
@@ -389,7 +387,7 @@ public class TundraTrekAutoRoutine extends DelayedTask {
             return true;
         }
 
-        logWarning("Checkbox activation failed");
+        logInfo("Checkbox template did not show active after the tap.");
         return false;
     }
 
@@ -410,10 +408,10 @@ public class TundraTrekAutoRoutine extends DelayedTask {
 
         // Handle timeout scenarios
         if (!outcome.anyParsed) {
-            logWarning("Timeout: No valid OCR readings for " + NO_PARSE_TIMEOUT.toMinutes() + " minutes");
+            logInfo("Timeout: No valid OCR readings for " + NO_PARSE_TIMEOUT.toMinutes() + " minutes");
             exitWithDoubleBack();
         } else if (outcome.stagnated) {
-            logWarning("Timeout: Counter stagnated for " + STAGNATION_TIMEOUT.toMinutes() + " minute");
+            logInfo("Timeout: Counter stagnated for " + STAGNATION_TIMEOUT.toMinutes() + " minute");
             pressBack();
         } else {
             logInfo("Exiting normally after timeout");
@@ -421,7 +419,7 @@ public class TundraTrekAutoRoutine extends DelayedTask {
         }
 
         sleepTask(500);
-        rescheduleWithDelay(Duration.ofMinutes(10), "Timeout during automation");
+        holdForRetry(Duration.ofMinutes(10), "Timeout during automation");
     }
 
     /**
@@ -462,7 +460,7 @@ public class TundraTrekAutoRoutine extends DelayedTask {
                     // Value hasn't decreased - check for stagnation
                     Duration sinceDecrease = Duration.between(lastDecreaseAt, now);
                     if (sinceDecrease.compareTo(STAGNATION_TIMEOUT) >= 0) {
-                        logWarning("Trek counter stagnated at " + remaining + " for " +
+                        logInfo("Trek counter stagnated at " + remaining + " for " +
                                 sinceDecrease.toSeconds() + "s");
                         return new WaitOutcome(false, anyParsed, true);
                     }
@@ -477,7 +475,7 @@ public class TundraTrekAutoRoutine extends DelayedTask {
 
                 Duration sinceNoParse = Duration.between(noParseStart, now);
                 if (sinceNoParse.compareTo(NO_PARSE_TIMEOUT) >= 0) {
-                    logWarning("No valid OCR for " + sinceNoParse.toMinutes() + " minutes");
+                    logInfo("No valid OCR for " + sinceNoParse.toMinutes() + " minutes");
                     return new WaitOutcome(false, anyParsed, false);
                 }
             }
@@ -687,10 +685,10 @@ public class TundraTrekAutoRoutine extends DelayedTask {
     /**
      * Reschedule task with delay and reason
      */
-    private void rescheduleWithDelay(Duration delay, String reason) {
+    private void holdForRetry(Duration delay, String reason) {
         LocalDateTime nextExecution = LocalDateTime.now().plus(delay);
-        logWarning(reason + ". Rescheduling for " + nextExecution);
         reschedule(nextExecution);
+        logWarning(reason + ". Rescheduling for " + nextExecution);
     }
 
     @Override

@@ -56,21 +56,21 @@ class CharacterSwitchHelperTest {
         var fallback = CommonGameAreas.CHARACTER_NAME_OCR_FALLBACK_AREA;
         var id = CommonGameAreas.CHARACTER_ID_OCR_AREA;
 
-        assertEquals(277, name.topLeft().getX());
-        assertEquals(790, name.topLeft().getY());
-        assertEquals(663, name.bottomRight().getX());
-        assertEquals(860, name.bottomRight().getY());
+        assertEquals(280, name.topLeft().getX());
+        assertEquals(840, name.topLeft().getY());
+        assertEquals(560, name.bottomRight().getX());
+        assertEquals(878, name.bottomRight().getY());
 
-        assertEquals(277, fallback.topLeft().getX());
-        assertEquals(760, fallback.topLeft().getY());
-        assertEquals(663, fallback.bottomRight().getX());
-        assertEquals(830, fallback.bottomRight().getY());
+        assertEquals(280, fallback.topLeft().getX());
+        assertEquals(820, fallback.topLeft().getY());
+        assertEquals(560, fallback.bottomRight().getX());
+        assertEquals(860, fallback.bottomRight().getY());
         assertTrue(fallback.bottomRight().getY() <= name.bottomRight().getY());
 
-        assertEquals(267, id.topLeft().getX());
-        assertEquals(885, id.topLeft().getY());
-        assertEquals(430, id.bottomRight().getX());
-        assertEquals(925, id.bottomRight().getY());
+        assertEquals(250, id.topLeft().getX());
+        assertEquals(888, id.topLeft().getY());
+        assertEquals(510, id.bottomRight().getX());
+        assertEquals(936, id.bottomRight().getY());
 
         assertTrue(name.bottomRight().getY() <= id.topLeft().getY());
     }
@@ -100,6 +100,21 @@ class CharacterSwitchHelperTest {
     }
 
     @Test
+    void characterIdConfirmsTheAccountWhenTheNameIsMisread() {
+        assertTrue(CharacterSwitchHelper.idsMatch("2388289376", "238828937"));
+        assertTrue(CharacterSwitchHelper.idsMatch("ID: 238828937", "238828937"));
+        assertFalse(CharacterSwitchHelper.idsMatch("230865030", "238828937"));
+        assertFalse(CharacterSwitchHelper.idsMatch("238828937", "2388289376"));
+
+        var misreadName = new CharacterSwitchHelper.LiveCharacter("[REX]L!l M!ke", "2388289376");
+        assertTrue(CharacterSwitchHelper.identityMatches(misreadName, "Lil Mike", "238828937"));
+        assertFalse(CharacterSwitchHelper.identityMatches(
+                new CharacterSwitchHelper.LiveCharacter("[REX]Earl Grey", "230865030"),
+                "Lil Mike",
+                "238828937"));
+    }
+
+    @Test
     void usableIdentityRequiresConfiguredFieldEvidence() {
         var withId = new CharacterSwitchHelper.LiveCharacter(null, "181743604");
         var withName = new CharacterSwitchHelper.LiveCharacter("Outlaw_1297", null);
@@ -126,6 +141,16 @@ class CharacterSwitchHelperTest {
         assertTrue(CharacterSwitchHelper.namesMatch("Outlaw 1297", "Outlaw_1297"));
         assertTrue(CharacterSwitchHelper.namesMatch("OUTLAW_1297", "Outlaw_1297"));
         assertTrue(CharacterSwitchHelper.namesMatch("REXOutlaw_1297", "Outlaw_1297"));
+        assertTrue(CharacterSwitchHelper.namesMatch("[TAG]Outlaw_1297", "Outlaw_1297"));
+        assertTrue(CharacterSwitchHelper.namesMatch("[REX]Ea!l G!ey", "Earl Grey"));
+        assertTrue(CharacterSwitchHelper.namesMatch("[REX]Lil Mike", "Lil Mike"));
+        assertTrue(CharacterSwitchHelper.namesMatch("jiREXILi Mike _", "Lil Mike"));
+        assertTrue(CharacterSwitchHelper.namesMatch("iREXIL Mike _", "Lil Mike"));
+        assertTrue(CharacterSwitchHelper.namesMatch("TREX]Lil Mike", "Lil Mike"));
+        assertTrue(CharacterSwitchHelper.namesMatch("IREXIEar Grey", "Earl Grey"));
+        assertFalse(CharacterSwitchHelper.namesMatch("[Boo]Mik3y", "Lil Mike"));
+        assertFalse(CharacterSwitchHelper.namesMatch("[REX]lit M5ke", "Lil Mike"));
+        assertEquals("EarlGrey", CharacterSwitchHelper.normalizeName("Ea!l Grey"));
         assertFalse(CharacterSwitchHelper.namesMatch("OtherPlayer", "Outlaw_1297"));
         assertFalse(CharacterSwitchHelper.namesMatch("", "Outlaw_1297"));
         assertEquals("Outlaw1297", CharacterSwitchHelper.normalizeName("Outlaw_1297"));
@@ -139,6 +164,19 @@ class CharacterSwitchHelperTest {
         assertFalse(CharacterSwitchHelper.looksLikeIdLeak("Outlaw_1297"));
         assertFalse(CharacterSwitchHelper.looksLikeIdLeak("[REX]Outlaw_1297"));
         assertFalse(CharacterSwitchHelper.looksLikeIdLeak(""));
+    }
+
+    @Test
+    void rosterNameBoxStaysOnTheMeasuredNameLine() {
+        int furnaceY = 682;
+        int top = furnaceY - CommonGameAreas.CHARACTER_NAME_ABOVE_FURNACE_TOP_OFFSET_Y;
+        int bottom = furnaceY - CommonGameAreas.CHARACTER_NAME_ABOVE_FURNACE_BOTTOM_OFFSET_Y;
+
+        assertEquals(210, CommonGameAreas.CHARACTER_NAME_ABOVE_FURNACE_X_START);
+        assertEquals(400, CommonGameAreas.CHARACTER_NAME_ABOVE_FURNACE_X_END);
+        assertEquals(626, top);
+        assertEquals(664, bottom);
+        assertTrue(bottom - top <= 40);
     }
 
     @Test

@@ -10,6 +10,7 @@ import dev.frostguard.data.entity.DailyTask;
 import dev.frostguard.data.repository.DailyTaskRepository;
 import dev.frostguard.data.repository.TaskFailureStreakRepository;
 import dev.frostguard.api.configs.ConfigurationKeyEnum;
+import dev.frostguard.engine.nav.CommonOCRSettings;
 import dev.frostguard.api.configs.TemplatesEnum;
 import dev.frostguard.api.configs.TpDailyTaskEnum;
 import dev.frostguard.api.domain.ImageSearchResultData;
@@ -109,6 +110,13 @@ public class HeroMissionEventRoutine extends DelayedTask {
     }
 
     boolean respondToMenu(EventMenuOpenResult opened) {
+        if (opened == EventMenuOpenResult.TAB_ABSENT) {
+            LocalDateTime reset = GameTimeUtils.dailyResetTime();
+            logWarning("Hero's Mission tab was not in view. The event is not available. Next visit at "
+                    + reset.format(DATETIME_FORMATTER) + ".");
+            reschedule(reset);
+            return false;
+        }
         if (opened == EventMenuOpenResult.REACHED) {
             try {
                 visitBudget().succeeded(HeroMissionVisitBudget.FailureKind.NAVIGATION);
@@ -136,6 +144,7 @@ public class HeroMissionEventRoutine extends DelayedTask {
     }
 
     void handleHeroMissionEvent() {
+        if (waitForEventStart()) return;
         HeroMissionProgressBar.State progress = readProgressBar();
 
         if (progress == HeroMissionProgressBar.State.UNKNOWN) {
@@ -234,6 +243,20 @@ public class HeroMissionEventRoutine extends DelayedTask {
                 + reset.format(DATETIME_FORMATTER) + ".", failure);
         reschedule(reset);
         return false;
+    }
+
+    private boolean waitForEventStart() {
+        String heading = readStringValue(HeroMissionPreview.HEADING.topLeft(),
+                HeroMissionPreview.HEADING.bottomRight(), HeroMissionPreview.HEADING_TEXT);
+        if (!HeroMissionPreview.comingSoon(heading)) return false;
+        String timer = readStringValue(HeroMissionPreview.TIMER.topLeft(),
+                HeroMissionPreview.TIMER.bottomRight(), CommonOCRSettings.TRAVEL_TIME_SETTINGS);
+        LocalDateTime next = HeroMissionPreview.nextCheck(LocalDateTime.now(), timer);
+        String clock = timer == null || timer.isBlank() ? "timer unreadable" : timer.trim();
+        logInfo("Hero's Mission is not running yet. " + clock
+                + ". Next check at " + next.format(DATETIME_FORMATTER) + ".");
+        reschedule(next);
+        return true;
     }
 
     void respondToProgressFailure() {

@@ -17,6 +17,40 @@ Saved-frame coverage uses
 The frame preserves the lower Fire Crystal action position without account
 identifiers.
 
+The City building-queue menu shows `Idle` in gray text. A white-letter OCR
+preset reads that label as empty, and a warning at that point pauses the
+queue before the intended reread. Prioritise Furnace recognizes the `Idle`
+status template inside the queue row before OCR, using the same row bounds as
+City Upgrade: queue 1 is `(95, 370)-(358, 407)`. An unreadable row is checked
+again before it is reported as unknown. The 10 November 2026 frame shows
+queue 1 `Idle` and queue 2 `Barricade Upgrading` with `2d 02:33:01`.
+The menu handle closes a menu that is already open. A later visit then reads
+the city instead of the busy timers and reports the queue unknown. When the
+building-queue header is already on screen, that handle is not tapped.
+City Upgrade Furnace and Prioritise Furnace are chosen ahead of every other
+due task except Initialize and Skip Tutorial. An older Beast Hunting, Arena,
+or Bear Trap visit does not run while an upgrade is already due. The furnace
+check needs that turn before other tasks move the city. The furnace is the
+building in the middle of the city and is selected there. Survivor Status has
+no Go shortcut, and that menu is not opened. The opened furnace panel shows
+an orange `Upgrade` button around (595, 704). That entry is tapped from the
+furnace title and button templates. The next screen puts the blue `Upgrade`
+confirmation at the bottom right, measured at (538, 1196) inside
+`(461, 1171)-(581, 1211)`. That label scores 79.8, so the search accepts 75
+inside the right-hand button and does not tap Finish. A grey Upgrade
+button is not tapped. From that dialog the visit presses Back twice, leaving
+the requirements screen and the furnace panel, then continues with the
+left-sidebar building upgrades. A blue Upgrade button is tapped, and that
+started furnace upgrade is the whole visit.
+
+When Prioritise Furnace is selected, the construction queues are read first.
+The furnace is checked only while a queue is idle. If that upgrade is not
+started, including when the furnace is not on screen, the same free queue is
+used for the left-sidebar building upgrades. It does not stop for a missing
+furnace. A furnace upgrade that does start is the visit. When every queue is
+busy, the visit waits for the shortest busy queue and does not open the
+furnace or the other buildings.
+
 The Furnace detail panel is a separate entry screen: the September 2026 frame
 shows an orange `Upgrade` button around (595, 704), while the generic building
 arrow template scores only 54.56% on that frame. Require both its `Furnace`
@@ -24,6 +58,32 @@ title and orange button in their shared regions before tapping the detected
 entry. This is not the final confirmation. The furnace dial and On/Off controls
 must never be fallback tap targets. Unknown layouts are unsupported and stop
 conservatively after two attempts.
+
+Tapping an idle construction queue can leave the city on the recommended
+building instead of opening its panel. The 9 November 2026 frame shows a white
+hammer bubble centered near (358, 573), with the guide hand above it. That
+bubble is tapped once before the attempt is treated as unrecognized. The search
+stays inside the city view, so the right-side event icons and the bottom bar
+are not tap targets.
+
+A selected idle building shows Zzz and the Details, Upgrade, and Train hexes.
+On the 9 November 2026 Infantry Camp frame the guide hand covers the Upgrade
+arrow, so that arrow template scores 70.0 at the bottom bar and is not the
+button. The three blue hexes are still present around y=853. The middle hex is
+tapped at its row height, about (359, 853), including while the hand covers it.
+That tap opens the upgrade panel. The blue Upgrade confirmation stays in the
+right-hand action region. The yellow Finish gem button is outside that region.
+When the hand removes the middle fill, the tap is the midpoint of Details and
+Train. The vehicle icon can widen Train to about 138px; that hex still counts.
+A busy building shows a countdown such as 14:55:25 and, once the building is
+selected while troops are training, four hexes: Details, Finish, Speedup, and
+Train. Finish and Speedup sit lower than the outer pair. That row is not an
+upgrade. None of those hexes is tapped. The same countdown over the building
+with no menu is the active building before that menu opens. On the full
+720x1280 frame those digits sit around (300, 640)-(450, 700). The visit waits
+for the countdown when it can be read, otherwise five minutes. Construction is
+not started. A busy camp is reserved only when the upgrade hex is absent and
+the building shows a full training clock.
 
 Each handled construction queue, including a production blocker left on a
 Speedup panel, returns to confirmed Home before the next queue. Two unresolved

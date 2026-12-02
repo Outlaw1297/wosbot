@@ -51,7 +51,7 @@ public class MysteryShopRoutine extends DelayedTask {
     private static final long FREE_CONFIRM_SETTLE_MS = 300L;
     private static final long PURCHASE_SETTLE_MS = 600L;
     private static final long REFRESH_SETTLE_MS = 1500L;
-    private static final long SWIPE_SETTLE_MS = 500L;
+    private static final long SWIPE_SETTLE_MS = 900L;
     private static final long BACK_GAP_MS = 500L;
 
     /** Badge digits under the hat. The gold star to their left is not part of the number. */
@@ -64,8 +64,10 @@ public class MysteryShopRoutine extends DelayedTask {
      * is kept.
      */
     private static final PointData CONFIRM_POINT = new PointData(360, 830);
-    private static final PointData SWIPE_START = new PointData(350, 1100);
-    private static final PointData SWIPE_END = new PointData(350, 650);
+    /** Drag across the card rows. y=1100 sits on the bottom row and did not move the grid. */
+    static final PointData SWIPE_START = new PointData(360, 900);
+    static final PointData SWIPE_END = new PointData(360, 420);
+    static final int SWIPE_DURATION_MS = 800;
 
     private static final String FREE_CLAIMS = "Mystery Shop Free Claims";
     private static final String PURCHASES = "Mystery Shop Purchases";
@@ -184,7 +186,7 @@ public class MysteryShopRoutine extends DelayedTask {
             boolean targetsRemain = unaffordableTargetRemains(buyChest, buyShard, balance);
             if (!targetsRemain && !revealedLowerGrid) {
                 logInfo("No target on the visible grid. Revealing the lower rows once.");
-                emuManager.swipeScreen(EMULATOR_NUMBER, SWIPE_START, SWIPE_END);
+                emuManager.swipeScreen(EMULATOR_NUMBER, SWIPE_START, SWIPE_END, SWIPE_DURATION_MS);
                 sleepTask(SWIPE_SETTLE_MS);
                 revealedLowerGrid = true;
                 continue;
