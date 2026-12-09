@@ -43,7 +43,7 @@
 
       <!-- Log Table -->
       <TableView fx:id="tableviewLogMessages" VBox.vgrow="ALWAYS"
-                 maxHeight="Infinity" maxWidth="Infinity">
+                 maxHeight="Infinity" maxWidth="Infinity" styleClass="log-console-table">
         <columns>
           <TableColumn fx:id="columnTimeStamp" editable="false" minWidth="80.0"
                        prefWidth="160.0" sortable="false" text="TIMESTAMP" style="-fx-alignment: CENTER;" />

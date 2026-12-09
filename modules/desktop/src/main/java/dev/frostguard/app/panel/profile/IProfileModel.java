@@ -2,6 +2,8 @@ package dev.frostguard.app.panel.profile;
 
 import java.util.Collection;
 import java.util.List;
+import java.util.Map;
+import java.util.Optional;
 
 import dev.frostguard.api.configs.ConfigurationKeyEnum;
 import dev.frostguard.api.domain.AccountDescriptor;
@@ -21,6 +23,10 @@ public interface IProfileModel {
 	boolean deleteProfile(AccountDescriptor profile);
 
 	boolean bulkUpdateProfiles(AccountDescriptor templateProfile);
+
+	boolean applyConfigTemplate(Collection<Long> targetProfileIds,
+			Map<ConfigurationKeyEnum, String> configs,
+			Optional<Boolean> profileEnabled);
 
 	List<String> getTags();
 	default List<ProfileTagData> getTagDefinitions() { return List.of(); }

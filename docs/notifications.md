@@ -36,4 +36,6 @@ incident signature and structured expected/observed state, last action,
 retry/fallback, resource outcome, and a bounded correlated log excerpt. Common
 secret and private-ID assignments are redacted before persistence. `Open logs`
 resolves the current account log by profile suffix and falls back to the
-workspace log directory when no account log exists yet.
+workspace log directory when no account log exists yet. When the incident still
+has a workspace-relative `logs/snapshot/...png` file on disk, `Open screenshot`
+opens that PNG with the same platform file opener.

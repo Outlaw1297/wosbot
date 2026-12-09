@@ -1,6 +1,7 @@
 package dev.frostguard.data.repository;
 
 import java.util.Collections;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -64,26 +65,46 @@ public class ConfigRepository {
 	 */
 	public boolean writeProfileSetting(Long profileId, String keyName, String value) {
 		if (profileId == null || keyName == null || keyName.isBlank()) return false;
+		Map<String, String> single = new LinkedHashMap<>();
+		single.put(keyName, value);
+		return writeProfileSettings(profileId, single);
+	}
+
+	/**
+	 * Upserts many profile-scoped settings in one transaction. Duplicate legacy
+	 * rows for each key are collapsed while values are written.
+	 */
+	public boolean writeProfileSettings(Long profileId, Map<String, String> values) {
+		if (profileId == null || values == null || values.isEmpty()) {
+			return false;
+		}
 		try {
 			return store.withinTransaction(em -> {
 				Profile profile = em.find(Profile.class, profileId);
 				ConfigTemplate template = em.find(ConfigTemplate.class, TpConfigEnum.PROFILE_CONFIG.getId());
-				if (profile == null || template == null) return false;
+				if (profile == null || template == null) {
+					return false;
+				}
+				for (Map.Entry<String, String> entry : values.entrySet()) {
+					String keyName = entry.getKey();
+					if (keyName == null || keyName.isBlank()) {
+						continue;
+					}
+					List<Config> matches = em.createQuery(
+									"SELECT c FROM Config c WHERE c.owner.id = :profileId "
+											+ "AND lower(c.identifier) = :key ORDER BY c.id",
+									Config.class)
+							.setParameter("profileId", profileId)
+							.setParameter("key", keyName.toLowerCase(Locale.ROOT))
+							.getResultList();
 
-				List<Config> matches = em.createQuery(
-						"SELECT c FROM Config c WHERE c.owner.id = :profileId "
-								+ "AND lower(c.identifier) = :key ORDER BY c.id",
-						Config.class)
-						.setParameter("profileId", profileId)
-						.setParameter("key", keyName.toLowerCase(Locale.ROOT))
-						.getResultList();
-
-				String storedValue = value == null ? "" : value;
-				if (matches.isEmpty()) {
-					em.persist(new Config(profile, template, keyName, storedValue));
-				} else {
-					matches.get(0).setContent(storedValue);
-					matches.stream().skip(1).forEach(em::remove);
+					String storedValue = entry.getValue() == null ? "" : entry.getValue();
+					if (matches.isEmpty()) {
+						em.persist(new Config(profile, template, keyName, storedValue));
+					} else {
+						matches.get(0).setContent(storedValue);
+						matches.stream().skip(1).forEach(em::remove);
+					}
 				}
 				return true;
 			});

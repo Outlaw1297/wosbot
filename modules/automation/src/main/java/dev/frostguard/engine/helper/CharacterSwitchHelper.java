@@ -3,6 +3,8 @@ package dev.frostguard.engine.helper;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
 import dev.frostguard.api.configs.TemplatesEnum;
 import dev.frostguard.api.domain.AccountDescriptor;
@@ -40,9 +42,12 @@ public class CharacterSwitchHelper {
     // In-game character IDs are long numeric strings; short digit runs are furnace/power bleed.
     static final int MIN_CHARACTER_ID_DIGITS = 6;
     // Brackets stay allowed so an alliance tag such as [TAG] is not rewritten
-    // into nearby letters. Matching still ignores that tag.
+    // into nearby letters. Matching still ignores that tag for the name stem.
     static final String NAME_OCR_ALLOWED_CHARS =
             "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789 _-[]!";
+    private static final Pattern ALLIANCE_TAG_PATTERN = Pattern.compile("\\[([^\\]]+)\\]");
+    private static final Pattern SERVER_NUMBER_PATTERN =
+            Pattern.compile("(?i)server\\s*#?\\s*(\\d{3,5})");
 
     private final EmulatorController emu;
     private final String dev;
@@ -105,7 +110,8 @@ public class CharacterSwitchHelper {
             emu.pressBack(dev);
             return true;
         }
-        log.warn("Char mismatch; leaving Chief Profile open for switch");
+        log.info("Char mismatch; live='" + live.name() + "' wanted='" + wantName
+                + "'; leaving Chief Profile open for switch");
         return false;
     }
 
@@ -150,7 +156,7 @@ public class CharacterSwitchHelper {
 
         for (int pass = 0; pass < ROSTER_SCAN_PASSES; pass++) {
             log.info("Roster scan " + (pass + 1) + "/" + ROSTER_SCAN_PASSES);
-            ImageSearchResultData hit = findInRoster(target);
+            ImageSearchResultData hit = findInRoster(p);
             if (hit == null) {
                 if (pass + 1 >= ROSTER_SCAN_PASSES) {
                     break;
@@ -183,7 +189,11 @@ public class CharacterSwitchHelper {
 
     // --- Roster scanning (merged active + inactive search) ---
 
-    private ImageSearchResultData findInRoster(String targetName) {
+    private ImageSearchResultData findInRoster(AccountDescriptor profile) {
+        String targetName = profile.getCharacterName();
+        String wantServer = normalizeServer(profile.getCharacterServer());
+        String wantAlliance = normalizeAlliance(profile.getCharacterAllianceCode());
+
         TemplateSearchHelper.SearchConfig cfg = TemplateSearchHelper.SearchConfig.builder()
                 .withArea(CommonGameAreas.PROFILE_SETTINGS_SWITCH_CHARACTER_CHARACTER_LIST_AREA)
                 .withMaxAttempts(3).withThreshold(90).withMaxResults(5).build();
@@ -208,11 +218,48 @@ public class CharacterSwitchHelper {
             if (name == null || name.isBlank()) {
                 continue;
             }
-            if (namesMatch(name, targetName)) {
-                log.info("Found: '" + name + "'");
-                return h;
+            if (!namesMatch(name, targetName)) {
+                log.info("Roster name not a match: got='" + name + "' want='" + targetName + "'");
+                continue;
             }
-            log.info("Roster name not a match: got='" + name + "' want='" + targetName + "'");
+
+            String gotAlliance = parseAllianceTag(name);
+            String gotServer = readServerAbove(fp.getY());
+            RosterIdentityDecision decision = rosterIdentityDecision(
+                    wantServer, gotServer, wantAlliance, gotAlliance);
+            if (decision == RosterIdentityDecision.REJECT) {
+                log.info("Roster name matched '" + name + "' but rejected: server got='"
+                        + gotServer + "' want='" + wantServer + "' alliance got='"
+                        + gotAlliance + "' want='" + wantAlliance + "'");
+                continue;
+            }
+            log.info("Found: '" + name + "' server='" + gotServer + "' alliance='" + gotAlliance + "'");
+            return h;
+        }
+        return null;
+    }
+
+    /**
+     * Walk upward from the furnace badge until a {@code Server #NNNN} header is
+     * readable. Shared-state siblings reuse one header above the first card.
+     */
+    private String readServerAbove(int furnaceY) {
+        for (int offset = CommonGameAreas.CHARACTER_ROSTER_SERVER_SEARCH_MIN_OFFSET_Y;
+                offset <= CommonGameAreas.CHARACTER_ROSTER_SERVER_SEARCH_MAX_OFFSET_Y;
+                offset += CommonGameAreas.CHARACTER_ROSTER_SERVER_SEARCH_STEP_Y) {
+            int bottom = furnaceY - offset;
+            int top = bottom - CommonGameAreas.CHARACTER_ROSTER_SERVER_BAND_HEIGHT;
+            if (top < 0) {
+                break;
+            }
+            String text = ocr.attemptRecognition(
+                    new PointData(CommonGameAreas.CHARACTER_ROSTER_SERVER_X_START, top),
+                    new PointData(CommonGameAreas.CHARACTER_ROSTER_SERVER_X_END, bottom),
+                    1, 100, serverOcrCfg(), t -> t != null && !t.trim().isEmpty(), String::trim);
+            String server = parseServerNumber(text);
+            if (!blank(server)) {
+                return server;
+            }
         }
         return null;
     }
@@ -465,6 +512,10 @@ public class CharacterSwitchHelper {
         taps.tapInside(hit, 1, 500); return true;
     }
 
+    // Roster OCR truncates long names and often glues a short alliance tag.
+    // Near-match requires at least this many comparable characters.
+    static final int MIN_NEAR_NAME_CHARS = 6;
+
     // OCR often drops underscores and spacing. A Chief Profile lowercase r is
     // commonly read as !. The roster tag is often glued to the name and one
     // letter of the name is dropped ("jiREXILi Mike", "iREXIL Mike").
@@ -474,7 +525,8 @@ public class CharacterSwitchHelper {
         String want = normalizeName(expected).toLowerCase(Locale.ROOT);
         if (want.isEmpty() || live.isEmpty()) return false;
         if (live.contains(want)) return true;
-        return tailMatchesWithOneDroppedLetter(live, want);
+        if (tailMatchesWithOneDroppedLetter(live, want)) return true;
+        return rosterNameNearMatch(live, want);
     }
 
     /**
@@ -498,8 +550,148 @@ public class CharacterSwitchHelper {
         return read == tail.length() && skipped == 1;
     }
 
+    /**
+     * Accept truncated or lightly mangled roster OCR after stripping a short
+     * glued alliance tag. Rejects unrelated sibling rows.
+     */
+    static boolean rosterNameNearMatch(String live, String want) {
+        String candidate = bestNameCandidate(live, want);
+        if (candidate.length() < MIN_NEAR_NAME_CHARS) {
+            return false;
+        }
+        if (want.startsWith(candidate) || candidate.startsWith(want)) {
+            return true;
+        }
+        int common = commonPrefixLength(candidate, want);
+        // floor(0.7 * len) so Poopybuttt (common 9 of 13) still matches while
+        // unrelated siblings with a short shared stem do not.
+        int minCommon = Math.max(MIN_NEAR_NAME_CHARS, (int) Math.floor(0.7 * want.length()));
+        if (common >= minCommon) {
+            return true;
+        }
+        return levenshteinAtMost(candidate, want, 1);
+    }
+
+    /**
+     * Prefer a name candidate that shares the longest common prefix with
+     * {@code want}, trying the full OCR string and after dropping a 2–4
+     * character glued tag prefix.
+     */
+    static String bestNameCandidate(String live, String want) {
+        String best = live;
+        int bestScore = commonPrefixLength(live, want);
+        for (int tagLen = 2; tagLen <= 4; tagLen++) {
+            if (live.length() - tagLen < MIN_NEAR_NAME_CHARS) {
+                continue;
+            }
+            String rest = live.substring(tagLen);
+            int score = commonPrefixLength(rest, want);
+            if (score > bestScore
+                    || (score == bestScore && rest.length() < best.length() && score > 0)) {
+                best = rest;
+                bestScore = score;
+            }
+        }
+        return best;
+    }
+
+    static int commonPrefixLength(String a, String b) {
+        int n = Math.min(a.length(), b.length());
+        int i = 0;
+        while (i < n && a.charAt(i) == b.charAt(i)) {
+            i++;
+        }
+        return i;
+    }
+
+    static boolean levenshteinAtMost(String a, String b, int maxDistance) {
+        if (Math.abs(a.length() - b.length()) > maxDistance) {
+            return false;
+        }
+        int distance = levenshtein(a, b);
+        return distance >= 0 && distance <= maxDistance;
+    }
+
+    static int levenshtein(String a, String b) {
+        int m = a.length();
+        int n = b.length();
+        int[] prev = new int[n + 1];
+        int[] cur = new int[n + 1];
+        for (int j = 0; j <= n; j++) {
+            prev[j] = j;
+        }
+        for (int i = 1; i <= m; i++) {
+            cur[0] = i;
+            char ca = a.charAt(i - 1);
+            for (int j = 1; j <= n; j++) {
+                int cost = ca == b.charAt(j - 1) ? 0 : 1;
+                cur[j] = Math.min(Math.min(cur[j - 1] + 1, prev[j] + 1), prev[j - 1] + cost);
+            }
+            int[] swap = prev;
+            prev = cur;
+            cur = swap;
+        }
+        return prev[n];
+    }
+
     static String normalizeName(String value) {
         return value.replace('!', 'r').replaceAll("[^A-Za-z0-9]", "");
+    }
+
+    static String parseAllianceTag(String ocrName) {
+        if (blank(ocrName)) {
+            return null;
+        }
+        Matcher matcher = ALLIANCE_TAG_PATTERN.matcher(ocrName);
+        if (!matcher.find()) {
+            return null;
+        }
+        String tag = matcher.group(1).trim();
+        return tag.isEmpty() ? null : tag;
+    }
+
+    static String parseServerNumber(String ocrText) {
+        if (blank(ocrText)) {
+            return null;
+        }
+        Matcher matcher = SERVER_NUMBER_PATTERN.matcher(ocrText);
+        return matcher.find() ? matcher.group(1) : null;
+    }
+
+    static String normalizeServer(String configured) {
+        return digitsOnly(configured);
+    }
+
+    static String normalizeAlliance(String configured) {
+        if (blank(configured)) {
+            return null;
+        }
+        String trimmed = configured.trim();
+        if (trimmed.startsWith("[") && trimmed.endsWith("]") && trimmed.length() > 2) {
+            trimmed = trimmed.substring(1, trimmed.length() - 1).trim();
+        }
+        return trimmed.isEmpty() ? null : trimmed;
+    }
+
+    /**
+     * Server and alliance disambiguate similar roster names. Missing OCR is not
+     * a rejection. Same-state same-alliance siblings still rely on the name.
+     */
+    static RosterIdentityDecision rosterIdentityDecision(
+            String wantServer, String gotServer, String wantAlliance, String gotAlliance) {
+        if (!blank(wantServer) && !blank(gotServer) && !wantServer.equals(gotServer)) {
+            return RosterIdentityDecision.REJECT;
+        }
+        if (!blank(wantAlliance) && !blank(gotAlliance)
+                && !wantAlliance.equalsIgnoreCase(gotAlliance)) {
+            return RosterIdentityDecision.REJECT;
+        }
+        return RosterIdentityDecision.ACCEPT;
+    }
+
+    enum RosterIdentityDecision {
+        ACCEPT,
+        REJECT
     }
 
     private String ocrRead(AreaData area, OcrSettingsData cfg) {
@@ -531,6 +723,13 @@ public class CharacterSwitchHelper {
         return OcrSettingsData.builder()
                 .textLayout(OcrSettingsData.TextLayout.SINGLE_LINE)
                 .setAllowedChars(NAME_OCR_ALLOWED_CHARS)
+                .setRemoveBackground(true).build();
+    }
+
+    private OcrSettingsData serverOcrCfg() {
+        return OcrSettingsData.builder()
+                .textLayout(OcrSettingsData.TextLayout.SINGLE_LINE)
+                .setAllowedChars("Server#0123456789 ")
                 .setRemoveBackground(true).build();
     }
 

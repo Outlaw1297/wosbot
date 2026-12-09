@@ -139,6 +139,9 @@ public class HeroRecruitmentRoutine extends DelayedTask {
      */
     @Override
     protected void execute() {
+        // A stuck overlay flag from an earlier visit was forcing every later
+        // check back to now+1 minute even after Advanced OCR read 17:00.
+        rewardOverlayStillOpen = false;
 
         navigateToHeroRecruitment();
         claimPointsChestIfActive();
@@ -199,7 +202,8 @@ public class HeroRecruitmentRoutine extends DelayedTask {
                 ADVANCED_OCR_TOP_LEFT,
                 ADVANCED_OCR_BOTTOM_RIGHT);
 
-        return capAtGameReset(result.nextTime());
+        LocalDateTime nextTime = result.nextTime();
+        return nextTime == null ? null : capAtGameReset(nextTime);
     }
 
     /**
@@ -213,7 +217,8 @@ public class HeroRecruitmentRoutine extends DelayedTask {
      */
     private LocalDateTime processEpicRecruitment() {
         if (rewardOverlayStillOpen) {
-            return LocalDateTime.now().plusMinutes(1);
+            logInfo("Skipping epic recruitment while the rewards overlay is still open.");
+            return null;
         }
         logInfo("Processing epic recruitment");
 
@@ -260,16 +265,16 @@ public class HeroRecruitmentRoutine extends DelayedTask {
             PointData ocrBottomRight) {
 
         if (!checkAndClaimRecruitment(type, searchMin, searchMax, claimMin, claimMax)) {
-            return new RecruitmentResult(LocalDateTime.now().plusMinutes(1), false);
+            // Only this chest is blocked. Null lets the other chest's timer win.
+            return new RecruitmentResult(null, false);
         }
         LocalDateTime nextTime = extractNextRecruitmentTime(type, ocrTopLeft, ocrBottomRight);
 
         if (nextTime != null) {
             return new RecruitmentResult(nextTime, true);
-        } else {
-            logWarning(type + " recruitment time extraction failed. Using fallback.");
-            return new RecruitmentResult(getFallbackTime(), false);
         }
+        logWarning(type + " recruitment time extraction failed.");
+        return new RecruitmentResult(null, false);
     }
 
     /**
@@ -307,7 +312,7 @@ public class HeroRecruitmentRoutine extends DelayedTask {
         dismissClaimedReward();
         if (rewardOverlayVisible()) {
             rewardOverlayStillOpen = true;
-            logInfo(type + " recruitment reward screen stayed open. Retrying in 1 minute.");
+            logInfo(type + " recruitment reward screen stayed open. Keeping any timer already read.");
             return false;
         }
         return true;
@@ -321,8 +326,13 @@ public class HeroRecruitmentRoutine extends DelayedTask {
     private void dismissClaimedReward() {
         sleepTask(800);
         logInfo("Dismissing the recruitment reward screen.");
-        tapRewardExit();
-        sleepTask(700);
+        for (int attempt = 1; attempt <= 4; attempt++) {
+            tapRewardExit();
+            if (!rewardOverlayVisible()) {
+                return;
+            }
+            logInfo("Rewards overlay still open after dismiss tap " + attempt + ".");
+        }
     }
 
     private void claimPointsChestIfActive() {
@@ -429,7 +439,7 @@ public class HeroRecruitmentRoutine extends DelayedTask {
      * @return Earliest time between the two
      */
     private LocalDateTime calculateNextExecution(LocalDateTime advancedTime, LocalDateTime epicTime) {
-        return getEarliest(advancedTime, epicTime);
+        return HeroRecruitmentNextRun.choose(advancedTime, epicTime, getFallbackTime());
     }
 
     /**
@@ -463,21 +473,12 @@ public class HeroRecruitmentRoutine extends DelayedTask {
      * @return Earliest datetime, or fallback if both null
      */
     private LocalDateTime getEarliest(LocalDateTime dt1, LocalDateTime dt2) {
-        if (dt1 == null && dt2 == null) {
-            return getFallbackTime();
-        }
-        if (dt1 == null) {
-            return dt2;
-        }
-        if (dt2 == null) {
-            return dt1;
-        }
-        return dt1.isBefore(dt2) ? dt1 : dt2;
+        return HeroRecruitmentNextRun.choose(dt1, dt2, getFallbackTime());
     }
 
     /**
-     * Gets the fallback time for when OCR extraction fails.
-     * 
+     * Gets the fallback time for when both chests miss a timer read.
+     *
      * @return Current time plus {@value #OCR_FAILURE_RETRY_MINUTES} minutes
      */
     private LocalDateTime getFallbackTime() {

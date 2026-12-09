@@ -16,6 +16,7 @@ import javafx.scene.control.Label;
 import javafx.scene.control.Spinner;
 import javafx.scene.control.SpinnerValueFactory;
 import javafx.scene.control.TextFormatter;
+import javafx.scene.input.MouseEvent;
 import javafx.scene.layout.HBox;
 import javafx.scene.layout.Priority;
 import javafx.scene.layout.VBox;
@@ -25,6 +26,15 @@ public final class UtcDateTimeEditor extends VBox {
 
     private static final String INCOMPLETE_MESSAGE = "Select a complete UTC date and time.";
     private static final String INVALID_MESSAGE = "Enter an hour from 0–23 and minute from 0–59.";
+    private static final String SAVE_HINT =
+            "Preview updates as you type. Click Apply to save this UTC start to the profile.";
+
+    public enum PreviewPolicy {
+        /** Bear Trap style: roll a past anchor forward in 48h steps. */
+        ROLLING_48H,
+        /** City Shield Event: show the entered start as-is (cooldown is separate). */
+        ANCHOR_ONLY
+    }
 
     private final DatePicker datePicker = new DatePicker();
     private final Spinner<Integer> hourSpinner = createSpinner(0, 23);
@@ -33,6 +43,7 @@ public final class UtcDateTimeEditor extends VBox {
     private final Button clearButton = new Button("Clear");
     private final Label nextActivationPreview = new Label("Next activation: —");
     private final Label localPreview = new Label("Local time: —");
+    private final Label saveStatus = new Label(SAVE_HINT);
     private final Label validationMessage = new Label();
     private final FieldValidationPresenter datePresenter = new FieldValidationPresenter(datePicker.getEditor());
     private final FieldValidationPresenter hourPresenter = new FieldValidationPresenter(hourSpinner.getEditor());
@@ -44,6 +55,7 @@ public final class UtcDateTimeEditor extends VBox {
     private Consumer<LocalDateTime> commitHandler = ignored -> { };
     private Runnable clearHandler = () -> { };
     private LocalDateTime committedValue;
+    private PreviewPolicy previewPolicy = PreviewPolicy.ROLLING_48H;
 
     public UtcDateTimeEditor() {
         this(ZoneId.systemDefault(), Clock.systemUTC());
@@ -75,7 +87,11 @@ public final class UtcDateTimeEditor extends VBox {
 
             @Override
             public LocalDate fromString(String text) {
-                return UtcDateTimeValue.parseDate(text);
+                try {
+                    return UtcDateTimeValue.parseDate(text);
+                } catch (RuntimeException ignored) {
+                    return null;
+                }
             }
         });
         datePicker.setMaxWidth(Double.MAX_VALUE);
@@ -83,6 +99,9 @@ public final class UtcDateTimeEditor extends VBox {
 
         Label separator = new Label(":");
         applyButton.setMinWidth(58);
+        // Sync the typed date before focus leaves the DatePicker; otherwise JavaFX can
+        // null the value and our listener used to wipe the editor text on Apply click.
+        applyButton.addEventFilter(MouseEvent.MOUSE_PRESSED, event -> syncDatePickerFromEditor());
         applyButton.setOnAction(event -> commitSelection());
         clearButton.setMinWidth(58);
         clearButton.setOnAction(event -> clearSelection());
@@ -94,17 +113,22 @@ public final class UtcDateTimeEditor extends VBox {
         nextActivationPreview.setWrapText(true);
         localPreview.getStyleClass().add("task-card-description");
         localPreview.setWrapText(true);
+        saveStatus.getStyleClass().add("task-card-description");
+        saveStatus.setWrapText(true);
         validationMessage.getStyleClass().add("setting-validation-message");
         validationMessage.setWrapText(true);
         validationMessage.setManaged(false);
         validationMessage.setVisible(false);
 
-        getChildren().setAll(inputRow, nextActivationPreview, localPreview, validationMessage);
+        getChildren().setAll(inputRow, nextActivationPreview, localPreview, saveStatus, validationMessage);
     }
 
     private void configureListeners() {
         datePicker.valueProperty().addListener((obs, oldValue, newValue) -> {
-            datePicker.getEditor().setText(UtcDateTimeValue.formatDate(newValue));
+            // Keep typed draft text when value is cleared by focus-loss commit quirks.
+            if (newValue != null) {
+                datePicker.getEditor().setText(UtcDateTimeValue.formatDate(newValue));
+            }
             refreshState();
         });
         datePicker.getEditor().textProperty().addListener((obs, oldValue, newValue) -> refreshState());
@@ -173,6 +197,11 @@ public final class UtcDateTimeEditor extends VBox {
         clearHandler = Objects.requireNonNull(handler);
     }
 
+    public void setPreviewPolicy(PreviewPolicy policy) {
+        previewPolicy = Objects.requireNonNull(policy);
+        refreshState();
+    }
+
     public BooleanProperty timerEnabledProperty() {
         return timerEnabled;
     }
@@ -185,8 +214,16 @@ public final class UtcDateTimeEditor extends VBox {
         return nextActivationPreview.getText();
     }
 
+    public String getSaveStatusText() {
+        return saveStatus.getText();
+    }
+
     public String getValidationMessage() {
         return validationMessage.getText();
+    }
+
+    public boolean isApplyDisabled() {
+        return applyButton.isDisable();
     }
 
     DatePicker datePicker() {
@@ -202,6 +239,7 @@ public final class UtcDateTimeEditor extends VBox {
     }
 
     void commitSelection() {
+        syncDatePickerFromEditor();
         UtcDateTimeValue.Selection selection = currentSelection();
         if (!selection.isValid()) {
             refreshState();
@@ -209,10 +247,26 @@ public final class UtcDateTimeEditor extends VBox {
         }
 
         committedValue = selection.value();
+        datePicker.setValue(committedValue.toLocalDate());
+        datePicker.getEditor().setText(UtcDateTimeValue.formatDate(committedValue.toLocalDate()));
         setSpinnerValue(hourSpinner, committedValue.getHour());
         setSpinnerValue(minuteSpinner, committedValue.getMinute());
         commitHandler.accept(committedValue);
         refreshState();
+    }
+
+    /** Parse the editor draft into {@link DatePicker#setValue(Object)} when possible. */
+    void syncDatePickerFromEditor() {
+        String dateText = datePicker.getEditor().getText();
+        LocalDate parsed;
+        try {
+            parsed = UtcDateTimeValue.parseDate(dateText);
+        } catch (RuntimeException ignored) {
+            return;
+        }
+        if (parsed != null && !parsed.equals(datePicker.getValue())) {
+            datePicker.setValue(parsed);
+        }
     }
 
     void clearSelection() {
@@ -230,12 +284,15 @@ public final class UtcDateTimeEditor extends VBox {
 
     private void refreshState() {
         UtcDateTimeValue.Selection selection = currentSelection();
+        boolean anchorOnly = previewPolicy == PreviewPolicy.ANCHOR_ONLY;
         if (selection.isValid()) {
-            LocalDateTime nextActivation = UtcDateTimeValue.nextActivation(selection.value(), clock);
-            nextActivationPreview.setText(UtcDateTimeValue.formatUtcPreview(nextActivation));
-            localPreview.setText(UtcDateTimeValue.formatLocalPreview(nextActivation, localZone));
+            LocalDateTime previewInstant = anchorOnly
+                    ? selection.value()
+                    : UtcDateTimeValue.nextActivation(selection.value(), clock);
+            nextActivationPreview.setText(UtcDateTimeValue.formatUtcPreview(previewInstant, anchorOnly));
+            localPreview.setText(UtcDateTimeValue.formatLocalPreview(previewInstant, localZone));
         } else {
-            nextActivationPreview.setText("Next activation: —");
+            nextActivationPreview.setText(anchorOnly ? "Event start: —" : "Next activation: —");
             localPreview.setText("Local time: —");
         }
 
@@ -244,8 +301,28 @@ public final class UtcDateTimeEditor extends VBox {
         validationMessage.setVisible(!error.isEmpty());
         validationMessage.setManaged(!error.isEmpty());
         updateInputErrorState(error);
-        applyButton.setDisable(!selection.isValid() || selection.value().equals(committedValue));
+
+        boolean unsavedDraft = selection.isValid()
+                && (committedValue == null || !selection.value().equals(committedValue));
+        applyButton.setDisable(!unsavedDraft);
         clearButton.setDisable(committedValue == null);
+        saveStatus.setText(saveStatusText(selection, unsavedDraft));
+    }
+
+    private String saveStatusText(UtcDateTimeValue.Selection selection, boolean unsavedDraft) {
+        if (!timerEnabled.get()) {
+            return SAVE_HINT;
+        }
+        if (unsavedDraft) {
+            return "Not saved — click Apply to store this UTC start on the profile.";
+        }
+        if (committedValue != null && selection.isValid() && selection.value().equals(committedValue)) {
+            return "Saved to this profile.";
+        }
+        if (committedValue != null) {
+            return "Saved value kept until you enter a complete UTC date/time and click Apply.";
+        }
+        return SAVE_HINT;
     }
 
     private UtcDateTimeValue.Selection currentSelection() {

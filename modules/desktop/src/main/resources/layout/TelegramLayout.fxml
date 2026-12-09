@@ -191,7 +191,7 @@
                                                         <HBox spacing="0">
                                                             <children>
                                                                 <Label minWidth="100" style="-fx-text-fill: #ffcc80; -fx-font-weight: bold;" text="/status" />
-                                                                <Label styleClass="label-muted" text="Is automation running?" wrapText="true" />
+                                                                <Label styleClass="label-muted" text="Fleet summary: running accounts and next tasks" wrapText="true" />
                                                             </children>
                                                         </HBox>
                                                         <HBox spacing="0">

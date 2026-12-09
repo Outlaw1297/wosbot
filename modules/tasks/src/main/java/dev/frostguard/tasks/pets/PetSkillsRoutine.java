@@ -23,6 +23,7 @@ import dev.frostguard.engine.nav.SearchConfigConstants;
 import dev.frostguard.engine.schedule.DelayedTask;
 import dev.frostguard.engine.schedule.LaunchPoint;
 import dev.frostguard.engine.service.StaminaService;
+import dev.frostguard.tasks.diagnostics.TaskDiagnosticSnapshots;
 import dev.frostguard.vision.color.PixelStats;
 import dev.frostguard.vision.convert.GameTimeUtils;
 import dev.frostguard.vision.convert.RegexNumberParser;
@@ -283,7 +284,10 @@ public class PetSkillsRoutine extends DelayedTask {
      * Reschedules the task to retry in a few minutes.
      */
     private void handleMenuOpenFailure() {
-        logWarning("Pets feature is unavailable on the confirmed Home screen. Retrying after game reset.");
+        String snapshot = TaskDiagnosticSnapshots.capture(
+                emuManager, EMULATOR_NUMBER, "petskills", "pets-button-missing");
+        logWarning("Pets feature is unavailable on the confirmed Home screen. Retrying after game reset"
+                + (snapshot.isBlank() ? "" : "; " + snapshot) + ".");
         reschedule(GameTimeUtils.dailyResetTime());
     }
 

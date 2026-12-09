@@ -5,6 +5,9 @@ import java.time.LocalDateTime;
 /** Next city-upgrade visit from a training countdown and a busy construction slot. */
 final class CityUpgradeSchedule {
 
+    /** Owned items cannot cover Obtain more; wait for gather/missions instead of gem spend. */
+    static final int RESOURCE_SHORTFALL_PARK_HOURS = 6;
+
     private CityUpgradeSchedule() {
     }
 
@@ -15,5 +18,9 @@ final class CityUpgradeSchedule {
 
     static LocalDateTime earliest(LocalDateTime trainingHandoff, LocalDateTime constructionSlot) {
         return constructionSlot.isBefore(trainingHandoff) ? constructionSlot : trainingHandoff;
+    }
+
+    static LocalDateTime resourceShortfallPark(LocalDateTime now) {
+        return now.plusHours(RESOURCE_SHORTFALL_PARK_HOURS);
     }
 }

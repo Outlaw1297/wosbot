@@ -1,6 +1,7 @@
 package dev.frostguard.app.panel.console;
 
 import dev.frostguard.api.runtime.WorkspacePaths;
+import dev.frostguard.app.shared.DiagnosticSnapshotLinks;
 import dev.frostguard.app.shared.LocalFileOpener;
 
 import java.io.IOException;
@@ -35,7 +36,9 @@ import javafx.scene.control.TableCell;
 import javafx.scene.control.TableColumn;
 import javafx.scene.control.TableView;
 import javafx.scene.control.TextField;
+import javafx.scene.control.Hyperlink;
 import javafx.scene.text.Text;
+import javafx.scene.text.TextFlow;
 import javafx.stage.Window;
 
 import org.slf4j.Logger;
@@ -182,21 +185,104 @@ public class ConsoleLogLayoutController implements ProfileDataChangeListener {
 
 	private TableCell<LogMessageAux, String> wrappingMessageCell() {
 		return new TableCell<>() {
-			private final Text text = new Text();
+			private final TextFlow flow = new TextFlow();
 
 			{
-				setGraphic(text);
-				text.wrappingWidthProperty().bind(widthProperty());
-				text.fillProperty().bind(textFillProperty());
-				setPrefHeight(USE_COMPUTED_SIZE);
+				// Text-only rows use setText and stay one line tall. Snapshot rows use
+				// TextFlow; bind width only after the cell has a real width so JavaFX
+				// does not treat width 0 as a wrap and inflate the row height.
+				widthProperty().addListener((obs, oldWidth, newWidth) -> {
+					double width = newWidth == null ? 0 : newWidth.doubleValue();
+					if (getGraphic() == flow && width > 1) {
+						flow.setPrefWidth(width);
+						flow.setMaxWidth(width);
+						requestLayout();
+					}
+				});
 			}
 
 			@Override
 			protected void updateItem(String item, boolean empty) {
 				super.updateItem(item, empty);
-				text.setText(empty ? null : item);
+				flow.getChildren().clear();
+				if (empty || item == null) {
+					setText(null);
+					setGraphic(null);
+					return;
+				}
+				Optional<String> relative = DiagnosticSnapshotLinks.extractRelativePath(item);
+				if (relative.isEmpty()) {
+					setGraphic(null);
+					setText(item);
+					setWrapText(false);
+					return;
+				}
+				String path = relative.get();
+				int start = item.indexOf(path);
+				if (start < 0) {
+					setGraphic(null);
+					setText(item);
+					setWrapText(false);
+					return;
+				}
+				setText(null);
+				if (start > 0) {
+					Text before = new Text(item.substring(0, start));
+					before.fillProperty().bind(textFillProperty());
+					flow.getChildren().add(before);
+				}
+				Hyperlink link = new Hyperlink(path);
+				link.setOnAction(event -> openSnapshotPath(path));
+				flow.getChildren().add(link);
+				int end = start + path.length();
+				if (end < item.length()) {
+					Text after = new Text(item.substring(end));
+					after.fillProperty().bind(textFillProperty());
+					flow.getChildren().add(after);
+				}
+				double width = getWidth();
+				if (width > 1) {
+					flow.setPrefWidth(width);
+					flow.setMaxWidth(width);
+				}
+				setGraphic(flow);
 			}
 		};
+	}
+
+	private void openSnapshotPath(String relativePath) {
+		Optional<Path> target = DiagnosticSnapshotLinks.resolveExisting(
+				WorkspacePaths.current(), relativePath);
+		if (target.isEmpty()) {
+			Alert alert = new Alert(Alert.AlertType.WARNING);
+			alert.setTitle("Screenshot");
+			alert.setHeaderText("Screenshot is missing or no longer available");
+			alert.setContentText(relativePath);
+			if (tableviewLogMessages.getScene() != null) {
+				Window window = tableviewLogMessages.getScene().getWindow();
+				if (window != null) {
+					alert.initOwner(window);
+				}
+			}
+			alert.showAndWait();
+			return;
+		}
+		try {
+			LocalFileOpener.open(target.get());
+		} catch (IOException | RuntimeException failure) {
+			logger.warn("Could not open snapshot {}: {}", target.get(), failure.toString());
+			Alert alert = new Alert(Alert.AlertType.WARNING);
+			alert.setTitle("Screenshot");
+			alert.setHeaderText("Could not open the screenshot");
+			alert.setContentText(target.get() + System.lineSeparator() + failure.getMessage());
+			if (tableviewLogMessages.getScene() != null) {
+				Window window = tableviewLogMessages.getScene().getWindow();
+				if (window != null) {
+					alert.initOwner(window);
+				}
+			}
+			alert.showAndWait();
+		}
 	}
 
 	private TableCell<LogMessageAux, String> levelCell() {

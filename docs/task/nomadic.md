@@ -120,7 +120,7 @@ The identified fragile points are templates, the six fixed price areas for resou
 | Gem symbol is not detected | A gem-priced offer appears eligible. | Accepted risk: the user must report an observed malfunction. | Game behavior after the tap is indeterminate; timeout is the most likely outcome. |
 | Insufficient resources | To be defined. | Do not claim a collection or spend occurred. | Not detected or handled today; behavior remains to be confirmed. |
 | Claim or purchase is unconfirmed | Expected visual feedback is absent. | Record the uncertainty; state and scheduling remain based on the dispatched action. | Confirmation is informative and does not prove the claim. |
-| Cycle takes too long | The execution limit is reached. | End the visit cleanly and schedule a bounded retry. | Define the duration limit and retry budget. |
+| Cycle takes too long | The execution limit is reached. | End the visit cleanly and schedule a bounded retry. | Visit budget is four minutes; overnight VIP + resource loops regularly exceeded two. |
 
 # Observability and statistics: data, metrics, and limitations
 

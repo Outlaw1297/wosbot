@@ -82,7 +82,7 @@ class FurnacePanelEvidenceTest {
 
     @Test
     void requiresPanelIdentityEvenWhenOrangeButtonIsVisible() throws IOException {
-        assertFalse(inspect(masked(0, 650, 245, 110)).actionable());
+        assertFalse(inspect(masked(0, 450, 245, 310)).actionable());
     }
 
     @Test

@@ -5,11 +5,14 @@ import dev.frostguard.api.domain.DailyTaskStatusData;
 import dev.frostguard.api.domain.AccountDescriptor;
 import dev.frostguard.api.domain.TaskStateData;
 import dev.frostguard.app.panel.scheduler.TaskManagerAux;
+import dev.frostguard.engine.listener.CityShieldChangeListener;
 import dev.frostguard.engine.listener.StaminaChangeListener;
+import dev.frostguard.engine.service.CityShieldService;
 import dev.frostguard.engine.service.ProfileService;
 import dev.frostguard.engine.service.ScheduleService;
 import dev.frostguard.engine.service.TaskManagementService;
 import dev.frostguard.engine.service.StaminaService;
+import java.time.Instant;
 import dev.frostguard.app.panel.scheduler.TaskManagerActionController;
 import dev.frostguard.engine.listener.TaskStatusChangeListener;
 import javafx.application.Platform;
@@ -36,7 +39,8 @@ import java.util.stream.Collectors;
  * (two-hour, twenty-four-hour, and week) and live-refreshes
  * via listener callbacks.
  */
-public class TaskGanttOverviewController implements TaskStatusChangeListener, StaminaChangeListener {
+public class TaskGanttOverviewController
+        implements TaskStatusChangeListener, StaminaChangeListener, CityShieldChangeListener {
 
     /* ── FXML bindings ── */
 
@@ -62,6 +66,7 @@ public class TaskGanttOverviewController implements TaskStatusChangeListener, St
     private String activeNameFilter = "";
     private List<AccountDescriptor> cachedProfiles = new ArrayList<>();
     private final Map<Long, Label> staminaLabelRegistry = new HashMap<>();
+    private final Map<Long, Label> shieldLabelRegistry = new HashMap<>();
 
     /* ── Zoom presets ── */
 
@@ -291,6 +296,7 @@ public class TaskGanttOverviewController implements TaskStatusChangeListener, St
 
         TaskManagementService.shared().subscribeStatusChanges(this);
         StaminaService.getServices().addStaminaChangeListener(this);
+        CityShieldService.getServices().addCityShieldChangeListener(this);
 
         if (vboxAccounts != null) {
             vboxAccounts.setSpacing(0);
@@ -352,6 +358,7 @@ public class TaskGanttOverviewController implements TaskStatusChangeListener, St
             periodicRefreshTimer.stop();
         }
         StaminaService.getServices().removeStaminaChangeListener(this);
+        CityShieldService.getServices().removeCityShieldChangeListener(this);
     }
 
     /* ════════════════════════════════════════════════
@@ -396,6 +403,19 @@ public class TaskGanttOverviewController implements TaskStatusChangeListener, St
             Label lbl = staminaLabelRegistry.get(profileId);
             if (lbl != null) {
                 lbl.setText(renderStamina(newStamina));
+            }
+        });
+    }
+
+    @Override
+    public void onShieldStatusChanged(Long accountId, boolean shielded, Instant expiresAt, Duration remaining) {
+        if (accountId == null) {
+            return;
+        }
+        Platform.runLater(() -> {
+            Label lbl = shieldLabelRegistry.get(accountId);
+            if (lbl != null) {
+                lbl.setText(renderShield(shielded, remaining));
             }
         });
     }
@@ -824,6 +844,7 @@ public class TaskGanttOverviewController implements TaskStatusChangeListener, St
     private void reconstructView(List<AccountDescriptor> profiles) {
         vboxAccounts.getChildren().clear();
         staminaLabelRegistry.clear();
+        shieldLabelRegistry.clear();
         cachedProfiles = new ArrayList<>(profiles);
 
         for (AccountDescriptor profile : profiles) {
@@ -983,7 +1004,14 @@ public class TaskGanttOverviewController implements TaskStatusChangeListener, St
         staminaLabel.setAlignment(javafx.geometry.Pos.CENTER_LEFT);
         staminaLabelRegistry.put(profile.getId(), staminaLabel);
 
-        VBox box = new VBox(0, nameLabel, staminaLabel);
+        boolean shielded = CityShieldService.getServices().isShielded(profile.getId());
+        Duration remaining = CityShieldService.getServices().remaining(profile.getId());
+        Label shieldLabel = new Label(renderShield(shielded, remaining));
+        shieldLabel.setStyle("-fx-text-fill: #cccccc; -fx-font-size: 10;");
+        shieldLabel.setAlignment(javafx.geometry.Pos.CENTER_LEFT);
+        shieldLabelRegistry.put(profile.getId(), shieldLabel);
+
+        VBox box = new VBox(0, nameLabel, staminaLabel, shieldLabel);
         box.setAlignment(javafx.geometry.Pos.TOP_LEFT);
         box.setPrefWidth(LABEL_COL_PX);
         box.setMinWidth(LABEL_COL_PX);
@@ -1252,6 +1280,10 @@ public class TaskGanttOverviewController implements TaskStatusChangeListener, St
 
     private String renderStamina(int value) {
         return String.format("Stamina: %d", Math.max(0, value));
+    }
+
+    private String renderShield(boolean shielded, Duration remaining) {
+        return CityShieldService.formatStatus(shielded, remaining);
     }
 
     /* ── Math ── */

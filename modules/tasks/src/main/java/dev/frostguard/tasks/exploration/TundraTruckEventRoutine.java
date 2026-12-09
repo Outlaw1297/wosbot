@@ -43,6 +43,10 @@ public class TundraTruckEventRoutine extends DelayedTask {
 	private static final AreaData REMAINING_TRUCKS_OCR = new AreaData(
 			new PointData(192, 1137),
 			new PointData(552, 1189));
+	/** "Reset in …" sits just above Remaining Departures on My Truck. */
+	private static final AreaData RESET_IN_OCR = new AreaData(
+			new PointData(192, 1085),
+			new PointData(552, 1135));
 	private static final AreaData COUNTDOWN_OCR = new AreaData(
 			new PointData(194, 943),
 			new PointData(345, 976));
@@ -404,15 +408,14 @@ public class TundraTruckEventRoutine extends DelayedTask {
 	 */
 	private boolean checkAvailableTrucks() {
 		try {
-			String text = stringHelper.attemptRecognition(
-					REMAINING_TRUCKS_OCR.topLeft(),
-					REMAINING_TRUCKS_OCR.bottomRight(),
-					1,
-					300L,
-					null,
-					s -> !s.isEmpty(),
-					s -> s);
+			dismissEscortDialogIfOpen();
+			String text = readRemainingDeparturesText();
 			TruckCount truckCount = parseTruckCount(text);
+			if (truckCount == null) {
+				dismissEscortDialogIfOpen();
+				text = readRemainingDeparturesText();
+				truckCount = parseTruckCount(text);
+			}
 			if (truckCount == null) {
 				LocalDateTime retryAt = LocalDateTime.now().plusMinutes(5);
 				String snapshot = TaskDiagnosticSnapshots.capture(
@@ -426,20 +429,16 @@ public class TundraTruckEventRoutine extends DelayedTask {
 			logInfo("Remaining trucks OCR: '" + text.trim() + "'");
 
 			if (remaining == 0) {
-				logInfo("No trucks available to send (0/4)");
+				logInfo("No trucks available to send (" + remaining + "/" + truckCount.total() + ")");
 
-				// Check if any trucks are still in transit
-				Boolean inTransit = hasInTransitTrucks();
-				if (inTransit == null) {
-					LocalDateTime retryAt = LocalDateTime.now().plusMinutes(5);
-					String snapshot = TaskDiagnosticSnapshots.capture(
-							emuManager, EMULATOR_NUMBER, "tundratruck", "return-timer");
-					logWarning("No-truck availability is known but transit state is unreadable; retrying at "
-							+ retryAt.format(DATETIME_FORMATTER) + "; " + snapshot + ".");
-					reschedule(retryAt);
+				// Idle 0/N panels show Reset-in, not return timers. Prefer that before
+				// treating empty/garbage timer OCR as an unknown transit state.
+				if (scheduleFromResetInTimer()) {
 					return false;
 				}
-				if (inTransit) {
+
+				Boolean inTransit = hasInTransitTrucks();
+				if (inTransit != null && inTransit) {
 					logInfo("Trucks are in transit. Scheduling next check for truck return time.");
 					scheduleNextTruckCheck();
 					return false;
@@ -461,6 +460,54 @@ public class TundraTruckEventRoutine extends DelayedTask {
 			reschedule(retryAt);
 			return false;
 		}
+	}
+
+	/**
+	 * Remaining-count OCR runs on My Truck. An open Escort setup covers that
+	 * line with the Escort button; Back returns to the list.
+	 */
+	private void dismissEscortDialogIfOpen() {
+		ImageSearchResultData escort = templateSearchHelper.locatePattern(
+				TemplatesEnum.TUNDRA_TRUCK_ESCORT,
+				SearchConfigConstants.DEFAULT_SINGLE);
+		if (!escort.isFound()) {
+			return;
+		}
+		logInfo("Escort dialog is open during departure count. Closing it with Back.");
+		pressBack();
+		sleepTask(400);
+		clickMyTrucksTab();
+	}
+
+	private String readRemainingDeparturesText() {
+		return stringHelper.attemptRecognition(
+				REMAINING_TRUCKS_OCR.topLeft(),
+				REMAINING_TRUCKS_OCR.bottomRight(),
+				1,
+				300L,
+				null,
+				s -> !s.isEmpty(),
+				s -> s);
+	}
+
+	private boolean scheduleFromResetInTimer() {
+		String text = stringHelper.attemptRecognition(
+				RESET_IN_OCR.topLeft(),
+				RESET_IN_OCR.bottomRight(),
+				1,
+				300L,
+				null,
+				s -> !s.isEmpty(),
+				s -> s);
+		LocalDateTime now = LocalDateTime.now();
+		LocalDateTime resetAt = TundraTruckSchedule.parseResetIn(text, now);
+		if (resetAt == null) {
+			return false;
+		}
+		logInfo("Departures exhausted. Reset in OCR '" + (text == null ? "" : text.trim())
+				+ "'. Next check at " + resetAt.format(DATETIME_FORMATTER) + ".");
+		reschedule(resetAt);
+		return true;
 	}
 
 	static TruckCount parseTruckCount(String text) {
@@ -504,7 +551,8 @@ public class TundraTruckEventRoutine extends DelayedTask {
 		if (leftInTransit || rightInTransit) {
 			return true;
 		}
-		return leftTime.isPresent() && rightTime.isPresent() ? false : null;
+		// Empty or unreadable timer OCR on both slots means idle trucks, not unknown transit.
+		return false;
 	}
 
 	/**
@@ -823,7 +871,9 @@ public class TundraTruckEventRoutine extends DelayedTask {
 
 		} catch (Exception e) {
 			TaskControlSignals.rethrowControlSignal(e);
-			logError("Error extracting " + side + " truck time: " + e.getMessage());
+			// Idle truck slots and dust noise often yield unparseable OCR; that is
+			// absence of a timer, not a hard extraction failure.
+			logDebug("Could not parse " + side + " truck time: " + e.getMessage());
 			return Optional.empty();
 		}
 	}

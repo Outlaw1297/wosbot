@@ -1,6 +1,7 @@
 package dev.frostguard.tasks.pets;
 
 import java.util.List;
+import java.util.Locale;
 
 import dev.frostguard.api.domain.ImageSearchResultData;
 import dev.frostguard.api.domain.PointData;
@@ -50,5 +51,25 @@ final class PetAdventureDecisions {
             }
         }
         return false;
+    }
+
+    /**
+     * Select Pet overlay when every tile is below the adventure power gate.
+     * Live frames read lines such as "300,000 Pet Power required! Current: 60,480".
+     */
+    static boolean insufficientPetPower(String ocrText) {
+        if (ocrText == null || ocrText.isBlank()) {
+            return false;
+        }
+        String normalized = ocrText.toLowerCase(Locale.ROOT)
+                .replaceAll("[^a-z0-9]+", " ")
+                .trim()
+                .replaceAll("\\s+", " ");
+        // Tile overlays often wrap as "Insufficien" / "t Power".
+        String compact = normalized.replace(" ", "");
+        return normalized.contains("pet power required")
+                || normalized.contains("insufficient power")
+                || compact.contains("insufficientpower")
+                || compact.contains("petpowerrequired");
     }
 }

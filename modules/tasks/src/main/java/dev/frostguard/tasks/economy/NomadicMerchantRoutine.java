@@ -21,7 +21,8 @@ import java.time.LocalDateTime;
 
 public class NomadicMerchantRoutine extends DelayedTask {
 
-    private static final long MAX_TASK_EXECUTION_MS = 2 * 60 * 1000L;
+    /** VIP + refresh loops regularly exceeded 2 minutes overnight. */
+    private static final long MAX_TASK_EXECUTION_MS = 4 * 60 * 1000L;
     private static final long RESET_SETTLE_DELAY_MINUTES = 1L;
     private static final int MAX_FAILED_TIMEOUTS = 4;
     /**

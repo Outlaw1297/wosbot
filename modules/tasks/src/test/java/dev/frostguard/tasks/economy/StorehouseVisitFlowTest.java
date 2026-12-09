@@ -1,6 +1,7 @@
 package dev.frostguard.tasks.economy;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 
 import java.time.Duration;
 import java.util.ArrayDeque;
@@ -117,6 +118,24 @@ class StorehouseVisitFlowTest {
         assertEquals(0, actions.staminaSearches);
         assertEquals(0, actions.cooldownReads);
         assertEquals(0, decision.confirmedChestCollections());
+    }
+
+    @Test
+    void defersStaminaCapRejectWithoutHotRetryAndReadsCooldown() {
+        ScriptedActions actions = new ScriptedActions()
+                .chests(absent(), absent())
+                .stamina(found("stamina-1"))
+                .staminaCollections(StorehouseVisitFlow.CollectionState.DEFERRED)
+                .cooldown(StorehouseVisitFlow.CooldownRead.valid(Duration.ofMinutes(37)));
+
+        StorehouseVisitFlow.VisitDecision decision = run(actions);
+
+        assertEquals(StorehouseVisitFlow.VisitState.WAITING_COOLDOWN, decision.state());
+        assertEquals(Duration.ofMinutes(37), decision.delay());
+        assertEquals(0, decision.confirmedStaminaCollections());
+        assertEquals(1, actions.staminaSearches);
+        assertEquals(1, actions.cooldownReads);
+        assertFalse(decision.reason().toLowerCase().contains("retry"));
     }
 
     @Test

@@ -22,6 +22,7 @@ import dev.frostguard.app.panel.profile.IProfileChangeObserver;
 import dev.frostguard.app.panel.profile.IProfileLoadListener;
 import dev.frostguard.app.panel.profile.IProfileObserverInjectable;
 import dev.frostguard.app.panel.profile.ProfileAux;
+import dev.frostguard.app.panel.profile.TaskSettingLabelCatalog;
 import javafx.scene.control.CheckBox;
 import javafx.scene.control.ComboBox;
 import javafx.scene.control.Label;
@@ -131,29 +132,92 @@ public abstract class AbstractProfileController implements IProfileLoadListener,
 
 	public Map<ConfigurationKeyEnum, String> getRegisteredSettings() {
 		Map<ConfigurationKeyEnum, String> settings = new HashMap<>();
+		exportSettingUi().forEach(ui -> settings.put(ui.key(), ui.label()));
+		return settings;
+	}
+
+	/**
+	 * Reads the current editor values for every registered control. Used by bulk
+	 * edit after hosting a live copy of a setup panel.
+	 */
+	public Map<ConfigurationKeyEnum, String> captureRegisteredValues() {
+		Map<ConfigurationKeyEnum, String> values = new HashMap<>();
 		checkBoxMappings.forEach((control, key) -> {
-			if (control != null) {
-				settings.put(key, readable(control.getText(), key));
+			if (control != null && key != null) {
+				values.put(key, Boolean.toString(control.isSelected()));
 			}
 		});
 		radioButtonMappings.forEach((control, key) -> {
-			if (control != null) {
-				settings.put(key, readable(control.getText(), key));
+			if (control != null && key != null) {
+				values.put(key, Boolean.toString(control.isSelected()));
 			}
 		});
 		textFieldMappings.forEach((control, key) -> {
-			if (control != null) {
-				settings.put(key, readable(control.getPromptText(), key));
+			if (control != null && key != null) {
+				String text = control.getText();
+				values.put(key, text == null ? "" : text.trim());
 			}
 		});
 		comboBoxMappings.forEach((control, key) -> {
-			if (control != null) {
-				settings.put(key, readable(control.getPromptText(), key));
+			if (control != null && key != null) {
+				Object value = control.getValue();
+				values.put(key, value == null ? "" : String.valueOf(value));
 			}
 		});
-		checkComboBoxMappings.values().forEach(key -> settings.put(key, formatEnumName(key.name())));
-		priorityListMappings.values().forEach(key -> settings.put(key, formatEnumName(key.name())));
-		return settings;
+		checkComboBoxMappings.forEach((control, key) -> {
+			if (control != null && key != null) {
+				values.put(key, checkedItemsAsConfig(control));
+			}
+		});
+		priorityListMappings.forEach((control, key) -> {
+			if (control != null && key != null) {
+				values.put(key, control.toConfigString());
+			}
+		});
+		return values;
+	}
+
+	/**
+	 * Exports control metadata for bulk-edit and similar UIs that should reuse
+	 * the same labels and editor kinds as the task panels.
+	 */
+	public List<TaskSettingLabelCatalog.SettingUi> exportSettingUi() {
+		List<TaskSettingLabelCatalog.SettingUi> exported = new ArrayList<>();
+		checkBoxMappings.forEach((control, key) -> {
+			if (control != null && key != null) {
+				exported.add(TaskSettingLabelCatalog.fromCheckBox(control, key));
+			}
+		});
+		radioButtonMappings.forEach((control, key) -> {
+			if (control != null && key != null) {
+				exported.add(TaskSettingLabelCatalog.fromRadio(control, key));
+			}
+		});
+		textFieldMappings.forEach((control, key) -> {
+			if (control != null && key != null) {
+				exported.add(TaskSettingLabelCatalog.fromTextField(control, key));
+			}
+		});
+		comboBoxMappings.forEach((control, key) -> {
+			if (control != null && key != null) {
+				exported.add(TaskSettingLabelCatalog.fromComboBox(control, key));
+			}
+		});
+		checkComboBoxMappings.forEach((control, key) -> {
+			if (control != null && key != null) {
+				exported.add(TaskSettingLabelCatalog.fromCheckCombo(control, key));
+			}
+		});
+		priorityListMappings.forEach((control, key) -> {
+			if (key != null) {
+				exported.add(new TaskSettingLabelCatalog.SettingUi(
+						key,
+						TaskSettingLabelCatalog.humanize(key.name()),
+						TaskSettingLabelCatalog.EditorKind.TEXT,
+						List.of()));
+			}
+		});
+		return exported;
 	}
 
 	private String readable(String uiText, ConfigurationKeyEnum key) {

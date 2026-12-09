@@ -2,7 +2,10 @@
 
 R4 accounts can open Alliance Tech on a researchable node instead of the
 alliance-recommended node. The green research arrows do not identify the
-recommended target; only the green thumbs-up template does.
+recommended target; only the green thumbs-up template does. When a full tree
+scan still finds no thumbs-up, park for six hours with a `thumbs-absent`
+snapshot instead of a ten-minute hammer; a nav failure retries in ten minutes
+with `nav-failed`.
 
 The routine visits each category once. It checks that category's remembered
 position first and, if the marker is absent, normalizes the tree to the top with

@@ -56,7 +56,7 @@ final class StartupBlockerSnapshots {
         }
     }
 
-    private static boolean usable(RawImageData frame) {
+    static boolean usable(RawImageData frame) {
         if (frame == null) {
             return false;
         }

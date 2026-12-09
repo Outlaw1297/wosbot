@@ -464,6 +464,11 @@ public class TelegramWatcher {
             HttpResponse<String> resp = httpClient.send(req, HttpResponse.BodyHandlers.ofString());
             if (resp.statusCode() != 200) {
                 logger.warn("App command server replied HTTP {}: {}", resp.statusCode(), resp.body());
+                if (resp.statusCode() == 409) {
+                    sendMessage(chatId, "⚠️ Bot app rejected the command (workspace mismatch). Restart the watcher with /kill then /launch.");
+                } else {
+                    sendMessage(chatId, "⚠️ Bot app returned HTTP " + resp.statusCode() + " for that command.");
+                }
             }
         } catch (ConnectException e) {
             logger.info("Bot app not running — command '{}' not forwarded", text);
@@ -579,7 +584,7 @@ public class TelegramWatcher {
               + "⚙️ *Automation Control* _(requires app running)_\n"
               + "`/startbot`    — Begin the automation routines\n"
               + "`/stopbot`     — Pause the automation routines\n"
-              + "`/status`      — Show whether automation is running\n"
+              + "`/status`      — Fleet summary (running accounts + next tasks)\n"
               + "`/reboot`      — Restart bot + emulators\n\n"
               + "📊 *Monitoring & Info*\n"
               + "`/screenshot`  — Capture & send emulator screen\n"

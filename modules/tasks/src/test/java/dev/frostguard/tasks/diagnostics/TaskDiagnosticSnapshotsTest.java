@@ -82,4 +82,19 @@ class TaskDiagnosticSnapshotsTest {
         assertEquals(2, saved.getWidth());
         assertEquals(2, saved.getHeight());
     }
+
+    @Test
+    void acceptsAnAlreadyHeldFrameWithoutASupplierCapture() {
+        RawImageData frame = RawImageData.capture(new byte[] {
+                (byte) 0xff, 0, 0, (byte) 0xff,
+                0, (byte) 0xff, 0, (byte) 0xff,
+                0, 0, (byte) 0xff, (byte) 0xff,
+                (byte) 0xff, (byte) 0xff, (byte) 0xff, (byte) 0xff
+        }, 2, 2, 32);
+
+        String result = TaskDiagnosticSnapshots.capture(frame, "heal", "heal-control-miss");
+
+        // Store may be disabled outside a workspace; either path proves no supplier throw.
+        assertTrue(result.startsWith("snapshot="), result);
+    }
 }

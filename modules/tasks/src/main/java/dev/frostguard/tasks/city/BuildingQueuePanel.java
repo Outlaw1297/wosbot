@@ -5,15 +5,16 @@ import java.awt.image.BufferedImage;
 
 /**
  * The left building-queue menu. Its header fill is navy, about (34, 54, 94).
- * On the 11 Nov 2026 open frame the box (40, 320)-(180, 350) held 2975 of
- * those pixels. The same box on the city, after the handle tap closed the
- * menu, held 310. Tapping the handle while this fill is present closes the
- * menu, and the queue timers are no longer there to read.
+ * The open building-queue fixture holds about 2716 navy pixels in
+ * (40, 320)-(180, 350). Selected city buildings without that menu still hold
+ * about 1986-2044 navy pixels in the same box, so a threshold of 1000 treated
+ * the city as already open and skipped the handle tap. Tapping the handle
+ * while the menu is truly open closes it.
  */
 final class BuildingQueuePanel {
 
     static final AreaData HEADER = AreaData.of(40, 320, 180, 350);
-    static final int MIN_NAVY_PIXELS = 1000;
+    static final int MIN_NAVY_PIXELS = 2400;
 
     private BuildingQueuePanel() {
     }

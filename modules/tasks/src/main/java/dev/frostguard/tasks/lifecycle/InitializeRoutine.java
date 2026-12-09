@@ -17,6 +17,7 @@ import dev.frostguard.api.domain.RawImageData;
 import dev.frostguard.engine.schedule.DelayedTask;
 import dev.frostguard.engine.schedule.LaunchPoint;
 import dev.frostguard.engine.helper.CharacterSwitchHelper;
+import dev.frostguard.engine.helper.FishingMinigameExit;
 import dev.frostguard.engine.nav.CommonGameAreas;
 import dev.frostguard.engine.nav.CommonOCRSettings;
 import dev.frostguard.vision.convert.ImageConverter;
@@ -101,10 +102,14 @@ public class InitializeRoutine extends DelayedTask {
 			UPDATE_POSTCONDITION_TIMEOUT_MINUTES * 60_000 / UPDATE_POSTCONDITION_POLL_DELAY_MS;
 	private static final int UPDATE_PROGRESS_LOG_INTERVAL = 12;
 	private static final String GOOGLE_PLAY_PACKAGE = "com.android.vending";
-	private static final int MAX_WELCOME_BACK_DISMISSALS = 1;
+	private static final int MAX_WELCOME_BACK_DISMISSALS = 3;
 	private static final int MAX_GETTING_POPULAR_DISMISSALS = 2;
 	private static final int MAX_CLOSEABLE_OVERLAY_DISMISSALS = 3;
 	private static final int MAX_TREK_EXIT_HINT_DISMISSALS = 3;
+	private static final int MAX_FORMATION_CONFIRMATION_DISMISSALS = 3;
+	private static final int MAX_SYSTEM_UI_ANR_DISMISSALS = 2;
+	private static final int MAX_LAUNCHER_RELAUNCHES = 2;
+	private static final int MAX_TREK_HUB_BACKS = 3;
 	private static final int UNKNOWN_BLOCKER_BACK_SETTLE_MS = 2000;
 	private static final int MAX_UNKNOWN_BLOCKER_POSTCONDITION_ATTEMPTS = 3;
 	private static final int STARTUP_PATTERN_THRESHOLD = 90;
@@ -121,6 +126,10 @@ public class InitializeRoutine extends DelayedTask {
 	private int gettingPopularDismissals = 0;
 	private int closeableOverlayDismissals = 0;
 	private int trekExitHintDismissals = 0;
+	private int formationConfirmationDismissals = 0;
+	private int systemUiAnrDismissals = 0;
+	private int launcherRelaunches = 0;
+	private int trekHubBacks = 0;
 	private String lastVerifiedStartupState = "initialization started";
 	private RawImageData lastStartupFrame;
 	private final DiagnosticSnapshotStore startupSnapshots = DiagnosticSnapshotStore.forCurrentWorkspace();
@@ -170,12 +179,24 @@ public class InitializeRoutine extends DelayedTask {
 	@Override
 	protected void execute() {
 		lastStartupFrame = null;
+		unknownBlockerBackAttempts = 0;
+		welcomeBackDismissals = 0;
+		startupBootWaits = 0;
+		gettingPopularDismissals = 0;
+		closeableOverlayDismissals = 0;
+		trekExitHintDismissals = 0;
+		formationConfirmationDismissals = 0;
+		systemUiAnrDismissals = 0;
+		launcherRelaunches = 0;
+		trekHubBacks = 0;
 		setRecurring(false);
 
-		ensureEmulatorRunning();
-		ensureGameInstalled();
-		ensureGameRunning();
-		
+		emuManager.runStaggeredStartup(EMULATOR_NUMBER, () -> {
+			ensureEmulatorRunning();
+			ensureGameInstalled();
+			ensureGameRunning();
+		});
+
 		// Wait for home screen
 		if (!waitForHomeScreen()) {
 			// A blocking startup state already selected and logged its bounded outcome.
@@ -264,11 +285,13 @@ public class InitializeRoutine extends DelayedTask {
 	 * the game and waits for it to start.
 	 */
 	private void ensureGameRunning() {
-		if (!emuManager.isPackageRunning(EMULATOR_NUMBER, EmulatorController.GAME.getPackageName())) {
+		String gamePackage = EmulatorController.GAME.getPackageName();
+		if (!emuManager.isPackageRunning(EMULATOR_NUMBER, gamePackage)) {
 			logInfo("Whiteout Survival is not running. Launching the game...");
-			emuManager.launchApp(EMULATOR_NUMBER, EmulatorController.GAME.getPackageName());
-			sleepTask(10000); // Wait for game to launch
-			lastVerifiedStartupState = "game launch requested and settle delay completed";
+			emuManager.launchApp(EMULATOR_NUMBER, gamePackage);
+			// Short settle before staggered ADB polling (or fixed-delay launch serialization) continues.
+			sleepTask(2000);
+			lastVerifiedStartupState = "game launch requested";
 		} else {
 			lastVerifiedStartupState = "game foreground package verified";
 			logInfo("Whiteout Survival is already running. Waiting 2 seconds for the screen to settle.");
@@ -291,8 +314,16 @@ public class InitializeRoutine extends DelayedTask {
 				// attempt stops Initialize before the fresh frame is taken.
 				this::logRetryableWarning,
 				this::sleepTask);
-		lastStartupFrame = frame;
+		// Keep the last usable frame when ADB returns null so Welcome back and
+		// other dialog checks can still inspect the decision screen.
+		if (usableStartupFrame(frame)) {
+			lastStartupFrame = frame;
+		}
 		return frame;
+	}
+
+	private static boolean usableStartupFrame(RawImageData frame) {
+		return StartupBlockerSnapshots.usable(frame);
 	}
 
 	/**
@@ -391,9 +422,10 @@ public class InitializeRoutine extends DelayedTask {
 				continue;
 			}
 
-			// This retry is expected while startup settles. Pausing here removes
-			// Initialize before the next pass can dismiss a dialog that just appeared.
-			logRetryableWarning("Home screen not found on an unsupported startup screen. "
+			// This retry is expected while startup settles. Keep it at INFO so a
+			// still-booting screen does not look like an actionable failure; the
+			// terminal unknown-blocker path remains an error.
+			logInfo("Home screen not found on an unsupported startup screen. "
 					+ "Waiting 5 seconds for a passive state change before retrying...");
 			sleepTask(5000);
 			attempts++;
@@ -469,6 +501,10 @@ public class InitializeRoutine extends DelayedTask {
 				logInfo("Verified Getting Popular dialog dismissed during the game update flow.");
 				continue;
 			}
+			if (dismissFormationConfirmationIfPresent()) {
+				logInfo("Verified formation Confirmation Exit during the game update flow.");
+				continue;
+			}
 			if (dismissCloseableStartupOverlayIfPresent()) {
 				logInfo("Verified closeable startup overlay dismissed during the game update flow.");
 				continue;
@@ -534,6 +570,22 @@ public class InitializeRoutine extends DelayedTask {
 			logInfo("Verified Getting Popular dialog dismissed. Waiting for home/world postcondition.");
 			return true;
 		}
+		if (dismissFormationConfirmationIfPresent()) {
+			logInfo("Verified formation Confirmation Exit dismissed. Waiting for home/world postcondition.");
+			return true;
+		}
+		if (dismissSystemUiAnrIfPresent()) {
+			logInfo("Verified System UI ANR Close app dismissed. Waiting for home/world postcondition.");
+			return true;
+		}
+		if (recoverAndroidLauncherIfPresent()) {
+			logInfo("Android launcher detected; game relaunch requested. Waiting for home/world postcondition.");
+			return true;
+		}
+		if (dismissTrekHubIfPresent()) {
+			logInfo("Verified trek hub Back dismissed. Waiting for home/world postcondition.");
+			return true;
+		}
 		if (dismissCloseableStartupOverlayIfPresent()) {
 			logInfo("Verified closeable startup overlay dismissed. Waiting for home/world postcondition.");
 			return true;
@@ -551,6 +603,13 @@ public class InitializeRoutine extends DelayedTask {
 		}
 
 		RawImageData capture = captureStartupFrame("Welcome back dialog inspection");
+		// Home/world inspection often already holds the Welcome back frame; ADB
+		// can fail the follow-up capture and skip dismissal while the decision
+		// snapshot still shows Confirm.
+		if (capture == null && usableStartupFrame(lastStartupFrame)) {
+			capture = lastStartupFrame;
+			logInfo("Welcome back inspection reused the last startup frame after a capture miss.");
+		}
 		if (capture == null) {
 			return false;
 		}
@@ -570,9 +629,8 @@ public class InitializeRoutine extends DelayedTask {
 			return false;
 		}
 
-		welcomeBackDismissals++;
 		lastVerifiedStartupState = "Welcome back dialog and Confirm button";
-		logInfo("Welcome back startup dialog and Confirm action verified from one fresh frame"
+		logInfo("Welcome back startup dialog and Confirm action verified"
 				+ "; titlePattern=" + String.format(java.util.Locale.ROOT, "%.1f", title.getMatchScore())
 				+ "%"
 				+ "; confirmPattern=" + String.format(java.util.Locale.ROOT, "%.1f", confirm.getMatchScore())
@@ -581,6 +639,7 @@ public class InitializeRoutine extends DelayedTask {
 			logWarning("Verified Welcome back Confirm area was unavailable for a safe tap; no fallback input sent.");
 			return false;
 		}
+		welcomeBackDismissals++;
 		lastVerifiedStartupState = "Welcome back Confirm action sent";
 		return true;
 	}
@@ -712,6 +771,135 @@ public class InitializeRoutine extends DelayedTask {
 		tapInside(CommonGameAreas.STARTUP_EXIT_HINT_TAP_AREA);
 		lastVerifiedStartupState = "Trek lower-centre exit action sent";
 		logInfo("Tapped the verified lower-centre Trek exit-hint area; outcome pending a fresh home/world frame.");
+		return true;
+	}
+
+	private boolean dismissFormationConfirmationIfPresent() {
+		if (formationConfirmationDismissals >= MAX_FORMATION_CONFIRMATION_DISMISSALS) {
+			return false;
+		}
+		RawImageData capture = captureStartupFrame("formation Confirmation inspection");
+		if (capture == null && usableStartupFrame(lastStartupFrame)) {
+			capture = lastStartupFrame;
+		}
+		if (capture == null) {
+			return false;
+		}
+		FormationConfirmationDialog.Evidence evidence = FormationConfirmationDialog.inspect(capture);
+		if (!evidence.detected()) {
+			return false;
+		}
+		formationConfirmationDismissals++;
+		lastVerifiedStartupState = "formation Confirmation and Exit";
+		logInfo("Formation Confirmation verified; tapping Exit (discard)"
+				+ "; titlePattern="
+				+ String.format(java.util.Locale.ROOT, "%.1f", evidence.title().getMatchScore()) + "%"
+				+ "; exitPattern="
+				+ String.format(java.util.Locale.ROOT, "%.1f", evidence.exit().getMatchScore()) + "%"
+				+ "; dismissal=" + formationConfirmationDismissals + "/"
+				+ MAX_FORMATION_CONFIRMATION_DISMISSALS);
+		if (!tapInside(evidence.exit())) {
+			logWarning("Formation Confirmation Exit unavailable; Save and Exit is never used.");
+			return false;
+		}
+		lastVerifiedStartupState = "formation Confirmation Exit sent";
+		return true;
+	}
+
+	private boolean dismissSystemUiAnrIfPresent() {
+		if (systemUiAnrDismissals >= MAX_SYSTEM_UI_ANR_DISMISSALS) {
+			return false;
+		}
+		RawImageData capture = captureStartupFrame("System UI ANR inspection");
+		if (capture == null && usableStartupFrame(lastStartupFrame)) {
+			capture = lastStartupFrame;
+		}
+		if (capture == null) {
+			return false;
+		}
+		SystemUiAnrDialog.Evidence evidence = SystemUiAnrDialog.inspect(capture);
+		if (!evidence.detected()) {
+			return false;
+		}
+		systemUiAnrDismissals++;
+		lastVerifiedStartupState = "System UI ANR and Close app";
+		logInfo("System UI ANR verified; tapping Close app"
+				+ "; dismissal=" + systemUiAnrDismissals + "/" + MAX_SYSTEM_UI_ANR_DISMISSALS);
+		if (!tapInside(evidence.closeApp())) {
+			logWarning("System UI Close app area unavailable; no Wait fallback.");
+			return false;
+		}
+		sleepTask(2000);
+		if (!isGameForeground()) {
+			logInfo("Relaunching Whiteout Survival after System UI Close app.");
+			emuManager.launchApp(EMULATOR_NUMBER, EmulatorController.GAME.getPackageName());
+			sleepTask(10_000);
+		}
+		lastVerifiedStartupState = "System UI Close app sent";
+		return true;
+	}
+
+	private boolean recoverAndroidLauncherIfPresent() {
+		if (launcherRelaunches >= MAX_LAUNCHER_RELAUNCHES) {
+			return false;
+		}
+		RawImageData capture = captureStartupFrame("Android launcher inspection");
+		if (capture == null && usableStartupFrame(lastStartupFrame)) {
+			capture = lastStartupFrame;
+		}
+		if (capture == null) {
+			return false;
+		}
+		AndroidLauncherScreen.Evidence evidence = AndroidLauncherScreen.inspect(capture);
+		if (!evidence.detected()) {
+			return false;
+		}
+		launcherRelaunches++;
+		lastVerifiedStartupState = "Android launcher Search games";
+		logInfo("Android launcher verified from Search games; relaunching Whiteout Survival"
+				+ "; attempt=" + launcherRelaunches + "/" + MAX_LAUNCHER_RELAUNCHES);
+		emuManager.launchApp(EMULATOR_NUMBER, EmulatorController.GAME.getPackageName());
+		sleepTask(10_000);
+		lastVerifiedStartupState = "game launch requested from Android launcher";
+		return true;
+	}
+
+	private boolean dismissTrekHubIfPresent() {
+		if (trekHubBacks >= MAX_TREK_HUB_BACKS) {
+			return false;
+		}
+		RawImageData capture = captureStartupFrame("trek hub inspection");
+		if (capture == null && usableStartupFrame(lastStartupFrame)) {
+			capture = lastStartupFrame;
+		}
+		if (capture == null) {
+			return false;
+		}
+		String pathOcr = "";
+		try {
+			pathOcr = emuManager.readText(
+					EMULATOR_NUMBER,
+					CommonGameAreas.STARTUP_TREK_HUB_OCR_AREA.topLeft(),
+					CommonGameAreas.STARTUP_TREK_HUB_OCR_AREA.bottomRight(),
+					CommonOCRSettings.STARTUP_EXIT_HINT_SETTINGS,
+					true);
+		} catch (IOException | OcrException | RuntimeException exception) {
+			logDebug("Trek hub OCR unavailable: " + exception.getMessage());
+		}
+		TrekHubScreen.Evidence evidence = TrekHubScreen.inspect(capture, pathOcr);
+		if (!evidence.detected()) {
+			return false;
+		}
+		trekHubBacks++;
+		lastVerifiedStartupState = "trek hub Back arrow";
+		logInfo("Trek hub verified; tapping top-left Back only (no Frontier tutorial tap)"
+				+ "; dismissal=" + trekHubBacks + "/" + MAX_TREK_HUB_BACKS
+				+ "; ocrHint='" + (pathOcr == null ? "" : pathOcr.trim()) + "'");
+		if (!tapInside(evidence.backArrow())) {
+			logWarning("Trek hub Back area unavailable; no Frontier hub tap fallback.");
+			return false;
+		}
+		lastVerifiedStartupState = "trek hub Back sent";
 		return true;
 	}
 
@@ -849,6 +1037,9 @@ public class InitializeRoutine extends DelayedTask {
 			if (dismissGettingPopularIfPresent()) {
 				logInfo("Verified Getting Popular dialog dismissed after the required resource download.");
 			}
+			if (dismissFormationConfirmationIfPresent()) {
+				logInfo("Verified formation Confirmation Exit after the required resource download.");
+			}
 			if (dismissCloseableStartupOverlayIfPresent()) {
 				logInfo("Verified closeable startup overlay dismissed after the required resource download.");
 			}
@@ -929,6 +1120,18 @@ public class InitializeRoutine extends DelayedTask {
 	 * </ol>
 	 */
 	private boolean recoverUnknownStartupBlocker() {
+		// One more dialog pass before Back/cooldown. Reuses lastStartupFrame when
+		// ADB cannot refresh, which is how Welcome back was still visible in the
+		// terminal initialize-blocked snapshots.
+		if (dismissVerifiedStartupDialog()) {
+			sleepTask(2000);
+			if (searchForHomeScreen()) {
+				lastVerifiedStartupState = "home/world screen after reused-frame dialog dismiss";
+				logInfo("Home screen found after terminal startup-dialog recovery.");
+				return true;
+			}
+		}
+
 		boolean gameForeground = isGameForeground();
 		if (StartupRecoveryPolicy.forUnknownBlocker(gameForeground, unknownBlockerBackAttempts)
 				== StartupRecoveryPolicy.UnknownBlockerAction.TRY_GAME_BACK) {
@@ -938,6 +1141,17 @@ public class InitializeRoutine extends DelayedTask {
 					+ " passive checks. Whiteout Survival owns the foreground window; sending bounded Android Back recovery "
 					+ unknownBlockerBackAttempts + "/"
 					+ StartupRecoveryPolicy.MAX_UNKNOWN_BLOCKER_BACK_ATTEMPTS + ".");
+			// Android Back only toggles Pause on an open cast; Exit first when present.
+			if (tryExitOpenFishingMinigame()) {
+				lastVerifiedStartupState = "Fishing Pause then Exit recovery sent";
+				logInfo("Left an open Fishing minigame with Pause then Exit before Android Back.");
+				sleepTask(1000);
+				if (searchForHomeScreen()) {
+					lastVerifiedStartupState = "home/world screen after Fishing minigame exit";
+					logInfo("Home screen found after Fishing Pause then Exit recovery.");
+					return true;
+				}
+			}
 			pressBack();
 			lastVerifiedStartupState = "bounded Android Back sent to foreground game";
 
@@ -956,6 +1170,22 @@ public class InitializeRoutine extends DelayedTask {
 				}
 				if (dismissGettingPopularIfPresent()) {
 					logInfo("Verified Getting Popular dialog dismissed after bounded Android Back recovery.");
+					continue;
+				}
+				if (dismissFormationConfirmationIfPresent()) {
+					logInfo("Verified formation Confirmation Exit after bounded Android Back recovery.");
+					continue;
+				}
+				if (dismissSystemUiAnrIfPresent()) {
+					logInfo("Verified System UI Close app after bounded Android Back recovery.");
+					continue;
+				}
+				if (recoverAndroidLauncherIfPresent()) {
+					logInfo("Android launcher relaunch after bounded Android Back recovery.");
+					continue;
+				}
+				if (dismissTrekHubIfPresent()) {
+					logInfo("Verified trek hub Back after bounded Android Back recovery.");
 					continue;
 				}
 				if (dismissCloseableStartupOverlayIfPresent()) {
@@ -1000,6 +1230,30 @@ public class InitializeRoutine extends DelayedTask {
 						: "No input sent because Whiteout Survival did not own the foreground window",
 				"Stop the game, release the slot, and retry initialization after fifteen minutes"))
 				.withEvidencePath(snapshot.saved() ? snapshot.relativePath() : "");
+	}
+
+	private boolean tryExitOpenFishingMinigame() {
+		return FishingMinigameExit.tryExit(new FishingMinigameExit.Host() {
+			@Override
+			public ImageSearchResultData locate(TemplatesEnum template, AreaData area) {
+				return emuManager.locatePattern(
+						EMULATOR_NUMBER,
+						template,
+						area.topLeft(),
+						area.bottomRight(),
+						90);
+			}
+
+			@Override
+			public void tap(ImageSearchResultData hit) {
+				tapInside(hit);
+			}
+
+			@Override
+			public void waitMillis(long millis) {
+				sleepTask(millis);
+			}
+		});
 	}
 
 	/**
@@ -1122,6 +1376,10 @@ public class InitializeRoutine extends DelayedTask {
 		}
 		if (dismissGettingPopularIfPresent()) {
 			logInfo("Dismissed Getting Popular before character verification.");
+			sleepTask(1000);
+		}
+		if (dismissFormationConfirmationIfPresent()) {
+			logInfo("Dismissed formation Confirmation before character verification.");
 			sleepTask(1000);
 		}
 		if (dismissCloseableStartupOverlayIfPresent()) {

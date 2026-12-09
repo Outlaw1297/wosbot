@@ -111,9 +111,13 @@ class BearTrapTimerDateTimeUxTest {
                     editor.getNextActivationPreviewText());
             assertEquals("Local time: 28-07-2026 20:30 EDT", editor.getLocalPreviewText());
             assertTrue(commits.isEmpty(), "individual control changes must remain a draft");
+            assertFalse(editor.isApplyDisabled(), "Apply must stay enabled for an unsaved draft");
+            assertTrue(editor.getSaveStatusText().contains("Not saved"));
 
             editor.commitSelection();
             assertEquals(List.of(LocalDateTime.of(2026, 7, 27, 0, 30)), commits);
+            assertTrue(editor.isApplyDisabled(), "Apply disables after the draft is saved");
+            assertEquals("Saved to this profile.", editor.getSaveStatusText());
             assertEquals("00", editor.hourSpinner().getEditor().getText());
             assertEquals("30", editor.minuteSpinner().getEditor().getText());
             assertEquals(82, editor.hourSpinner().getMinWidth());
@@ -130,6 +134,23 @@ class BearTrapTimerDateTimeUxTest {
             assertFalse(editor.getValidationMessage().isEmpty());
             editor.commitSelection();
             assertEquals(1, commits.size(), "invalid date text must not reuse the previous date");
+
+            editor.setPreviewPolicy(UtcDateTimeEditor.PreviewPolicy.ANCHOR_ONLY);
+            editor.setDraft(LocalDate.of(2027, 1, 2), "00", "00");
+            assertEquals("Event start: 02-01-2027 00:00 UTC", editor.getNextActivationPreviewText());
+            assertFalse(editor.isApplyDisabled());
+            editor.commitSelection();
+            assertEquals(2, commits.size());
+            assertEquals("Saved to this profile.", editor.getSaveStatusText());
+
+            // Simulate DatePicker focus-loss clearing value while editor text remains.
+            editor.setDateTextDraft("03-02-2027", "12", "00");
+            editor.datePicker().setValue(null);
+            assertEquals("03-02-2027", editor.datePicker().getEditor().getText(),
+                    "null DatePicker value must not wipe typed draft text");
+            editor.commitSelection();
+            assertEquals(LocalDateTime.of(2027, 2, 3, 12, 0), commits.get(commits.size() - 1));
+            assertEquals("Saved to this profile.", editor.getSaveStatusText());
 
             editor.clearSelection();
             assertTrue(cleared.get());

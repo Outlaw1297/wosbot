@@ -11,6 +11,7 @@ import dev.frostguard.engine.schedule.LaunchPoint;
 import dev.frostguard.engine.nav.SidebarDestination;
 import dev.frostguard.engine.nav.SearchConfigConstants;
 import dev.frostguard.engine.helper.TemplateSearchHelper.SearchConfig;
+import dev.frostguard.tasks.diagnostics.TaskDiagnosticSnapshots;
 
 import java.time.LocalDateTime;
 import java.util.List;
@@ -140,11 +141,25 @@ public class PetAllianceTreasuresRoutine extends DelayedTask {
 	 * This method assumes Pet Adventure is open.
 	 */
 	private boolean openAllyTreasureScreen() {
-		ImageSearchResultData allyTreasure = templateSearchHelper.locatePattern(
-				TemplatesEnum.PETS_ALLY_TREASURE,
-				SearchConfigConstants.SINGLE_WITH_RETRIES);
+		ImageSearchResultData allyTreasure = ImageSearchResultData.miss();
+		// Failed Select Pet / power-gate stacks often need more than one Back
+		// before the Ally Treasure crate is visible again.
+		for (int dismiss = 0; dismiss < 4; dismiss++) {
+			allyTreasure = locateAllyTreasureControl();
+			if (allyTreasure.isFound()) {
+				break;
+			}
+			logInfo("Ally Treasure not visible yet; dismissing overlay "
+					+ (dismiss + 1) + "/4 before retrying locate.");
+			pressBack();
+			sleepTask(700);
+		}
 		if (!allyTreasure.isFound()) {
-			logWarning("Ally Treasure control not found on Pet Adventure screen");
+			String snapshot = TaskDiagnosticSnapshots.capture(
+					emuManager, EMULATOR_NUMBER, "petadventurechest", "ally-treasure-missing");
+			logWarning("Ally Treasure control not found on Pet Adventure screen; "
+					+ "alliance claim deferred (not treated as already claimed)"
+					+ (snapshot.isBlank() ? "" : "; " + snapshot));
 			return false;
 		}
 
@@ -152,6 +167,23 @@ public class PetAllianceTreasuresRoutine extends DelayedTask {
 		tapInside(allyTreasure);
 		sleepTask(1000);
 		return true;
+	}
+
+	private ImageSearchResultData locateAllyTreasureControl() {
+		ImageSearchResultData allyTreasure = templateSearchHelper.locatePattern(
+				TemplatesEnum.PETS_ALLY_TREASURE,
+				SearchConfigConstants.SINGLE_WITH_RETRIES);
+		if (allyTreasure.isFound()) {
+			return allyTreasure;
+		}
+		// Overnight misses often sat just under the default 90 threshold.
+		return templateSearchHelper.locatePattern(
+				TemplatesEnum.PETS_ALLY_TREASURE,
+				SearchConfig.builder()
+						.withMaxAttempts(3)
+						.withDelay(400L)
+						.withThreshold(80)
+						.build());
 	}
 
 	/**
@@ -173,8 +205,7 @@ public class PetAllianceTreasuresRoutine extends DelayedTask {
 			switch (result.outcome()) {
 				case STARTED -> {
 					started++;
-					pressBack();
-					sleepTask(500);
+					dismissPersonalAdventureOverlay();
 				}
 				case NOT_FOUND -> {
 					logInfo("Started " + started + " pet adventure(s). No more idle chests are visible.");
@@ -182,15 +213,20 @@ public class PetAllianceTreasuresRoutine extends DelayedTask {
 				}
 				case NO_ATTEMPTS -> {
 					logInfo("Pet adventure attempts are exhausted after starting " + started);
-					pressBack();
-					sleepTask(500);
+					dismissPersonalAdventureOverlay();
+					return;
+				}
+				case INSUFFICIENT_POWER -> {
+					logInfo("Pet adventure start blocked by insufficient pet power after starting "
+							+ started + ". Alliance treasure claim will still be checked.");
+					dismissPersonalAdventureOverlay();
 					return;
 				}
 				case UNKNOWN -> {
 					logRetryableWarning("Pet adventure start was not confirmed: " + result.reason()
 							+ ". Alliance treasure claim will still be checked.");
-					pressBack();
-					sleepTask(500);
+					// Select Pet + power-gate usually need two backs to restore the map.
+					dismissPersonalAdventureOverlay();
 					return;
 				}
 				default -> {
@@ -199,6 +235,13 @@ public class PetAllianceTreasuresRoutine extends DelayedTask {
 			}
 		}
 		logInfo("Started " + started + " pet adventure(s)");
+	}
+
+	private void dismissPersonalAdventureOverlay() {
+		pressBack();
+		sleepTask(500);
+		pressBack();
+		sleepTask(500);
 	}
 
 	private PetAdventureLaunch.Host launchHost() {
@@ -236,6 +279,20 @@ public class PetAllianceTreasuresRoutine extends DelayedTask {
 			@Override
 			public void info(String message) {
 				logInfo(message);
+			}
+
+			@Override
+			public String readPetPowerHint() {
+				try {
+					return emuManager.readText(
+							EMULATOR_NUMBER,
+							new PointData(80, 980),
+							new PointData(640, 1040),
+							dev.frostguard.engine.nav.CommonOCRSettings.PET_POWER_HINT_SETTINGS,
+							true);
+				} catch (Exception exception) {
+					return "";
+				}
 			}
 		};
 	}

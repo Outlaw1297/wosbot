@@ -19,8 +19,21 @@ class LauncherLayoutControllerTest {
 
     @Test
     void addsProfileContextToApplicationTitle() {
-        assertEquals("Frostguard Development · fix/arena-refresh-budget · v3.0.0-dev - Main [Stamina: 77]",
+        assertEquals(
+                "Frostguard Development · fix/arena-refresh-budget · v3.0.0-dev - Main [Stamina: 77] [Unprotected]",
                 LauncherLayoutController.formatWindowTitle(
                         "Frostguard Development · fix/arena-refresh-budget · v3.0.0-dev", "Main", 77));
+    }
+
+    @Test
+    void includesActiveShieldRemainingInTitle() {
+        assertEquals(
+                "Frostguard - Main [Stamina: 10] [Shielded 01:59:55]",
+                LauncherLayoutController.formatWindowTitle(
+                        "Frostguard",
+                        "Main",
+                        10,
+                        true,
+                        java.time.Duration.ofSeconds(1 * 3600 + 59 * 60 + 55)));
     }
 }

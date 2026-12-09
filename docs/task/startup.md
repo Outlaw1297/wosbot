@@ -41,17 +41,26 @@ Initialization distinguishes startup blockers before attempting recovery:
   verified Welcome back dialog. It does not pause on the first miss.
 - An unknown blocker first receives ten passive checks. Each of those checks is
   a retry, so it is logged without pausing the queue. The same pass looks again
-  for Welcome back, Getting Popular, a closeable overlay, and the Trek exit hint
-  before that retry, because the content-update splash can change into one of
-  those screens while the earlier checks are running. If Whiteout Survival
-  still owns the Android foreground window, Frostguard sends Android Back once
-  and then reuses only verified startup handlers while requiring a fresh
-  home/world postcondition. This covers stacked game-owned event and promotional
+  for Welcome back, Getting Popular, unsaved-formation Confirmation (Exit only),
+  System UI ANR (Close app then relaunch if needed), Android launcher (Search
+  games → relaunch Whiteout Survival), Frontier/Tundra trek hub (top-left Back
+  only; never the Frontier tutorial hand), a closeable overlay, and the Trek
+  exit hint before that retry, because the content-update splash can change into
+  one of those screens while the earlier checks are running. If Whiteout Survival
+  still owns the Android foreground window, Frostguard first tries Fishing
+  Pause then Exit when that cast HUD is present — Android Back only toggles
+  Pause on an open minigame — then sends Android Back once and reuses only
+  verified startup handlers while requiring a fresh home/world postcondition.
+  This covers stacked game-owned event and promotional
   overlays without depending on every rotating close icon. If the game is not
-  foreground or home/world remains unavailable, no further input is sent. The
-  profile-wide cooldown stops only the game,
+  foreground or home/world remains unavailable after those handlers, no further
+  input is sent. The profile-wide cooldown stops only the game,
   releases the slot for fifteen minutes, and never cycles the emulator or
   immediately retries Initialize.
+
+Formation Confirmation, System UI ANR, Android launcher, and trek-hub recovery
+are covered by overnight 8 Dec 2026 initialize-blocked fixtures under
+`modules/tasks/src/test/resources/startup/`.
 
 The generic `CloseCrossDetector` handles close controls in initialization,
 restricted to the measured `(540, 20)`–`(719, 280)` area. A full upper-right

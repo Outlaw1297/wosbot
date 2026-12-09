@@ -6,13 +6,20 @@ import dev.frostguard.api.configs.TpDailyTaskEnum;
 import dev.frostguard.api.domain.AccountDescriptor;
 import dev.frostguard.api.domain.ImageSearchResultData;
 import dev.frostguard.api.domain.PointData;
+import dev.frostguard.api.domain.RawImageData;
 import dev.frostguard.api.domain.SizeData;
 import dev.frostguard.engine.helper.TemplateSearchHelper.SearchConfig;
+import dev.frostguard.engine.nav.CommonOCRSettings;
 import dev.frostguard.engine.schedule.DelayedTask;
 import dev.frostguard.engine.schedule.LaunchPoint;
 import dev.frostguard.engine.service.StatisticsService;
+import dev.frostguard.tasks.diagnostics.TaskDiagnosticSnapshots;
+import dev.frostguard.tasks.lifecycle.FormationConfirmationDialog;
+import dev.frostguard.vision.ocr.OcrException;
 
+import java.io.IOException;
 import java.time.LocalDateTime;
+import java.util.Locale;
 
 public class DoExplorationRoutine extends DelayedTask {
 
@@ -24,15 +31,19 @@ public class DoExplorationRoutine extends DelayedTask {
     private static final PointData FIGHT_BUTTON_BOTTOM_RIGHT = new PointData(670, 1220);
     private static final PointData VICTORY_CONTINUE_TOP_LEFT = new PointData(400, 990);
     private static final PointData VICTORY_CONTINUE_BOTTOM_RIGHT = new PointData(658, 1038);
+    private static final PointData RESULT_TITLE_TOP_LEFT = new PointData(160, 360);
+    private static final PointData RESULT_TITLE_BOTTOM_RIGHT = new PointData(560, 560);
 
-    private static final long MAX_FIGHTING_WINDOW_MS = 120_000L;
-    private static final long RESULT_SEARCH_START_DELAY_MS = 15_000L;
-    private static final long RESULT_DETECTION_WINDOW_MS = 25_000L;
+    private static final long MAX_FIGHTING_WINDOW_MS = 180_000L;
+    /** Intel Journey settled victory in ~4s; blind 15s wait missed many wins. */
+    private static final long RESULT_SEARCH_START_DELAY_MS = 4_000L;
+    private static final long RESULT_DETECTION_WINDOW_MS = 45_000L;
     private static final long RESULT_DETECTION_DELAY_MS = 1_000L;
     private static final long EXPLORATION_SCREEN_LOAD_DELAY_MS = 500L;
     private static final long EXPLORE_BUTTON_TAP_DELAY_MS = 300L;
     private static final long QUICK_DEPLOY_DELAY_MS = 300L;
     private static final long VICTORY_CONTINUE_DELAY_MS = 200L;
+    private static final int RESULT_PATTERN_THRESHOLD = 85;
 
     public DoExplorationRoutine(AccountDescriptor profile, TpDailyTaskEnum tpTask) {
         super(profile, tpTask);
@@ -60,7 +71,7 @@ public class DoExplorationRoutine extends DelayedTask {
 
         boolean fightingWindowReached = fightUntilStoppedOrExpired();
         if (fightingWindowReached) {
-            logWarning("Exploration fighting window reached 2 minutes. Rescheduling...");
+            logWarning("Exploration fighting window reached without a clean stop. Rescheduling...");
         }
 
         rescheduleInOneHour();
@@ -108,7 +119,11 @@ public class DoExplorationRoutine extends DelayedTask {
                 handleDefeat();
                 return false;
             } else {
-                logWarning("Battle locked: Neither victory nor defeat appeared after battle animation.");
+                String snapshot = TaskDiagnosticSnapshots.capture(
+                        emuManager, EMULATOR_NUMBER, "doexploration", "battle-locked");
+                logWarning("Battle locked: Neither victory nor defeat appeared after battle animation"
+                        + (snapshot.isBlank() ? "" : "; " + snapshot));
+                dismissFormationConfirmationIfPresent();
                 return false;
             }
         }
@@ -150,14 +165,13 @@ public class DoExplorationRoutine extends DelayedTask {
         while (!isElapsed(detectionStartedAt, RESULT_DETECTION_WINDOW_MS)
                 && !isFightingWindowExpired(fightingStartedAt)) {
             logInfo("Battle result detection attempt #" + attempt + "...");
-            if (isTemplateFound(TemplatesEnum.EXPLORATION_VICTORY)) {
-                logInfo("Victory template detected.");
-                return BattleResult.VICTORY;
+            BattleResult fromTemplate = detectResultTemplates();
+            if (fromTemplate != BattleResult.NOT_FOUND) {
+                return fromTemplate;
             }
-
-            if (isTemplateFound(TemplatesEnum.EXPLORATION_DEFEAT)) {
-                logInfo("Defeat template detected.");
-                return BattleResult.DEFEAT;
+            BattleResult fromOcr = detectResultOcr();
+            if (fromOcr != BattleResult.NOT_FOUND) {
+                return fromOcr;
             }
 
             logInfo("Battle result not detected. Retrying in "
@@ -169,10 +183,52 @@ public class DoExplorationRoutine extends DelayedTask {
         return BattleResult.NOT_FOUND;
     }
 
+    private BattleResult detectResultTemplates() {
+        if (isTemplateFound(TemplatesEnum.EXPLORATION_VICTORY)) {
+            logInfo("Victory template detected.");
+            return BattleResult.VICTORY;
+        }
+        if (isTemplateFound(TemplatesEnum.EXPLORATION_DEFEAT)) {
+            logInfo("Defeat template detected.");
+            return BattleResult.DEFEAT;
+        }
+        return BattleResult.NOT_FOUND;
+    }
+
+    private BattleResult detectResultOcr() {
+        try {
+            String text = emuManager.readText(
+                    EMULATOR_NUMBER,
+                    RESULT_TITLE_TOP_LEFT,
+                    RESULT_TITLE_BOTTOM_RIGHT,
+                    CommonOCRSettings.STARTUP_EXIT_HINT_SETTINGS,
+                    true);
+            if (text == null || text.isBlank()) {
+                return BattleResult.NOT_FOUND;
+            }
+            String normalized = text.toLowerCase(Locale.ROOT);
+            if (normalized.contains("victory")) {
+                logInfo("Victory OCR detected from title band: '" + text.trim() + "'");
+                return BattleResult.VICTORY;
+            }
+            if (normalized.contains("defeat")) {
+                logInfo("Defeat OCR detected from title band: '" + text.trim() + "'");
+                return BattleResult.DEFEAT;
+            }
+        } catch (IOException | OcrException | RuntimeException exception) {
+            logDebug("Exploration result OCR unavailable: " + exception.getMessage());
+        }
+        return BattleResult.NOT_FOUND;
+    }
+
     private boolean isTemplateFound(TemplatesEnum template) {
         ImageSearchResultData result = templateSearchHelper.locatePattern(
                 template,
-                SearchConfig.builder().withMaxAttempts(1).withDelay(0L).build());
+                SearchConfig.builder()
+                        .withMaxAttempts(1)
+                        .withDelay(0L)
+                        .withThreshold(RESULT_PATTERN_THRESHOLD)
+                        .build());
         return result != null && result.isFound();
     }
 
@@ -229,6 +285,17 @@ public class DoExplorationRoutine extends DelayedTask {
     private void rescheduleInOneHour() {
         logInfo("Exploration task finished. Rescheduling in 1 hour...");
         reschedule(LocalDateTime.now().plusHours(1));
+    }
+
+    private void dismissFormationConfirmationIfPresent() {
+        RawImageData frame = emuManager.captureScreen(EMULATOR_NUMBER);
+        FormationConfirmationDialog.Evidence evidence = FormationConfirmationDialog.inspect(frame);
+        if (!evidence.detected()) {
+            return;
+        }
+        logInfo("Exploration battle lock left formation Confirmation; tapping Exit");
+        tapInside(evidence.exit());
+        sleepTask(700);
     }
 
     private enum BattleResult {

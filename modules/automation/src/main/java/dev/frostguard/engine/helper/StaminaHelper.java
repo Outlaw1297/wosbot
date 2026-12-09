@@ -27,8 +27,10 @@ import java.util.Optional;
 public class StaminaHelper {
 
     private static final int STAMINA_DIALOG_SETTLE_MS = 1000;
+    private static final int STAMINA_DIALOG_RETRY_BACK_MS = 350;
     private static final int STAMINA_OCR_ATTEMPTS = 5;
     private static final long STAMINA_OCR_RETRY_MS = 200L;
+    private static final int STAMINA_DIALOG_OPEN_ATTEMPTS = 2;
 
     private final EmulatorController device;
     private final String deviceSlot;
@@ -45,7 +47,12 @@ public class StaminaHelper {
 
     interface HudStaminaUi {
         void openStaminaDialog(int settleMs) throws Exception;
+
+        /** True when Obtain more shows the stamina fraction row. */
+        boolean isStaminaDialogOpen() throws Exception;
+
         Integer readStamina(int attempts, long retryMs) throws Exception;
+
         void cleanup() throws Exception;
     }
 
@@ -74,8 +81,26 @@ public class StaminaHelper {
             }
 
             @Override
+            public boolean isStaminaDialogOpen() {
+                RawImageData frame = device.captureScreen(deviceSlot);
+                return StaminaDialogPresence.looksOpen(ImageConverter.toBufferedImage(frame));
+            }
+
+            @Override
             public Integer readStamina(int attempts, long retryMs) {
-                return numberReader.attemptRecognition(
+                // Reuse the dialog-open capture on the first OCR try; refresh only
+                // after a settle pause between retries.
+                final boolean[] refreshBeforeRead = {
+                        device.peekLastFrame(deviceSlot) == null
+                };
+                ResilientOcrExecutor.TextExtractor extractor = (config, topLeft, bottomRight) -> {
+                    if (refreshBeforeRead[0]) {
+                        device.captureScreen(deviceSlot);
+                    }
+                    refreshBeforeRead[0] = retryMs > 0L;
+                    return device.readText(deviceSlot, topLeft, bottomRight, config, true);
+                };
+                return new ResilientOcrExecutor<Integer>(extractor).attemptRecognition(
                         CommonGameAreas.STAMINA_OCR_AREA.topLeft(),
                         CommonGameAreas.STAMINA_OCR_AREA.bottomRight(),
                         attempts, retryMs,
@@ -112,7 +137,7 @@ public class StaminaHelper {
         long startMs = System.currentTimeMillis();
 
         try {
-            hudStaminaUi.openStaminaDialog(STAMINA_DIALOG_SETTLE_MS);
+            ensureStaminaDialogOpen();
 
             Integer reading = hudStaminaUi.readStamina(STAMINA_OCR_ATTEMPTS, STAMINA_OCR_RETRY_MS);
 
@@ -137,6 +162,30 @@ public class StaminaHelper {
     }
 
     /**
+     * Tapping the HUD can open a buff tooltip or miss the can. Confirm Obtain more
+     * is open; otherwise Back once and retap before OCR.
+     */
+    void ensureStaminaDialogOpen() throws Exception {
+        for (int attempt = 1; attempt <= STAMINA_DIALOG_OPEN_ATTEMPTS; attempt++) {
+            hudStaminaUi.openStaminaDialog(STAMINA_DIALOG_SETTLE_MS);
+            if (hudStaminaUi.isStaminaDialogOpen()) {
+                if (attempt > 1) {
+                    emitDebug("Stamina Obtain more opened after Back + retap");
+                }
+                return;
+            }
+            if (attempt >= STAMINA_DIALOG_OPEN_ATTEMPTS) {
+                emitDebug("Stamina Obtain more still closed after " + attempt
+                        + " open attempts; OCR will run on the current screen");
+                return;
+            }
+            emitDebug("Stamina dialog not open after HUD tap (buff popup or miss). Back + retap.");
+            hudStaminaUi.cleanup();
+            pause(STAMINA_DIALOG_RETRY_BACK_MS);
+        }
+    }
+
+    /**
      * Uses Chief Stamina items until the HUD holds at least {@code targetStamina}, opening the
      * Obtain-more dialog from the City or World HUD. The structured result distinguishes a
      * confirmed item shortage from transient OCR or UI failures so callers can schedule safely.
@@ -144,8 +193,11 @@ public class StaminaHelper {
      * @param itemReserve number of items never to spend
      */
     public StaminaTopUpResult topUpFromHud(int targetStamina, int itemReserve) {
-        taps.tapInside(CommonGameAreas.HUD_STAMINA_ENTRY, 1, 200);
-        pause(1000);
+        try {
+            ensureStaminaDialogOpen();
+        } catch (Exception ex) {
+            emitWarn("Stamina top-up open error: " + ex.getMessage());
+        }
 
         StaminaTopUpResult result = useItemsInOpenDialog(targetStamina, itemReserve);
         device.pressBack(deviceSlot);
@@ -154,7 +206,8 @@ public class StaminaHelper {
     }
 
     RawImageData captureStaminaDiagnosticFrame() {
-        return device.captureScreen(deviceSlot);
+        RawImageData existing = device.peekLastFrame(deviceSlot);
+        return existing != null ? existing : device.captureScreen(deviceSlot);
     }
 
     DiagnosticSnapshotStore diagnosticSnapshotStore() {

@@ -36,6 +36,11 @@ final class StorehouseVisitFlow<T> {
     enum CollectionState {
         CONFIRMED,
         UNCONFIRMED,
+        /**
+         * Known non-success such as a stamina-cap reject. Continue the visit
+         * without a five-minute hot retry and without crediting the reward.
+         */
+        DEFERRED,
         UNKNOWN
     }
 
@@ -122,6 +127,7 @@ final class StorehouseVisitFlow<T> {
     private int chestCollections;
     private int staminaCollections;
     private int collectionActions;
+    private boolean staminaDeferred;
 
     private StorehouseVisitFlow(Actions<T> actions, LongSupplier nanoTime) {
         this.actions = Objects.requireNonNull(actions);
@@ -165,21 +171,28 @@ final class StorehouseVisitFlow<T> {
             }
 
             actions.onPhase(ActivityPhase.SEARCHING_STAMINA);
-            Observation<T> stamina = Objects.requireNonNull(actions.findStamina());
-            if (stamina.state() == ObservationState.UNKNOWN) {
-                return retry("Stamina scan was uncertain.");
-            }
-            if (stamina.state() == ObservationState.FOUND) {
-                actions.onPhase(ActivityPhase.COLLECTING_STAMINA);
-                CollectionState result = Objects.requireNonNull(actions.collectStamina(stamina.value()));
-                if (result != CollectionState.CONFIRMED) {
-                    return retry("Stamina collection was " + result.name().toLowerCase() + ".");
+            if (!staminaDeferred) {
+                Observation<T> stamina = Objects.requireNonNull(actions.findStamina());
+                if (stamina.state() == ObservationState.UNKNOWN) {
+                    return retry("Stamina scan was uncertain.");
                 }
-                staminaCollections++;
-                collectionActions++;
-                collectedThisPass = true;
-                if (collectionLimitReached()) {
-                    return retry("Storehouse collection action limit reached.");
+                if (stamina.state() == ObservationState.FOUND) {
+                    actions.onPhase(ActivityPhase.COLLECTING_STAMINA);
+                    CollectionState result = Objects.requireNonNull(actions.collectStamina(stamina.value()));
+                    if (result == CollectionState.DEFERRED) {
+                        staminaDeferred = true;
+                        // Cap/reject leaves the bubble in place; do not hot-retry it.
+                        continue;
+                    }
+                    if (result != CollectionState.CONFIRMED) {
+                        return retry("Stamina collection was " + result.name().toLowerCase() + ".");
+                    }
+                    staminaCollections++;
+                    collectionActions++;
+                    collectedThisPass = true;
+                    if (collectionLimitReached()) {
+                        return retry("Storehouse collection action limit reached.");
+                    }
                 }
             }
 

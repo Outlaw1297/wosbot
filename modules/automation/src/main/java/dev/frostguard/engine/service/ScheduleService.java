@@ -40,6 +40,7 @@ import dev.frostguard.engine.emulator.EmulatorController;
 import dev.frostguard.engine.listener.BotStateListener;
 import dev.frostguard.engine.listener.QueueStateListener;
 import dev.frostguard.engine.schedule.BearTrapParticipationSchedule;
+import dev.frostguard.engine.schedule.CityShieldSchedule;
 import dev.frostguard.engine.schedule.DelayedTask;
 import dev.frostguard.engine.schedule.DelayedTaskRegistry;
 import dev.frostguard.engine.schedule.StaminaDeferral;
@@ -58,6 +59,10 @@ public class ScheduleService {
 			ConfigurationKeyEnum.BEAR_TRAP_PREPARATION_TIME_INT,
 			ConfigurationKeyEnum.BEAR_TRAP_SCHEDULE_DATETIME_STRING,
 			ConfigurationKeyEnum.BEAR_TRAP_TIMER_2_SCHEDULE_DATETIME_STRING);
+	private static final Set<ConfigurationKeyEnum> CITY_SHIELD_EVENT_KEYS = Set.of(
+			ConfigurationKeyEnum.CITY_SHIELD_EVENT_BOOL,
+			ConfigurationKeyEnum.CITY_SHIELD_EVENT_START_DATETIME_STRING,
+			ConfigurationKeyEnum.CITY_SHIELD_EVENT_COOLDOWN_DAYS_INT);
 	private static volatile ScheduleService singleton;
 
 	private final TaskDispatcher dispatcher = new TaskDispatcher();
@@ -300,6 +305,63 @@ public class ScheduleService {
 		dailyTasks.saveDailyTask(record);
 	}
 
+	public void realignCityShieldEventSchedule(Long accountId) {
+		if (accountId == null) {
+			return;
+		}
+		AccountDescriptor account = ProfileService.obtain().fetchAllAccounts().stream()
+				.filter(candidate -> accountId.equals(candidate.getId()))
+				.findFirst()
+				.orElse(null);
+		if (account == null) {
+			return;
+		}
+		if (!Boolean.TRUE.equals(account.getConfig(ConfigurationKeyEnum.CITY_SHIELD_EVENT_BOOL, Boolean.class))) {
+			if (dispatcher.getQueue(accountId) != null) {
+				evictTask(accountId, TpDailyTaskEnum.CITY_SHIELD_EVENT);
+			}
+			return;
+		}
+		CityShieldSchedule.resolveEvent(account).ifPresentOrElse(plan -> {
+			TaskQueue queue = dispatcher.getQueue(accountId);
+			boolean queueUpdated = queue != null
+					&& queue.scheduleOrRescheduleQueuedTask(
+							TpDailyTaskEnum.CITY_SHIELD_EVENT, account, plan.nextRun());
+			persistNextSchedule(account, TpDailyTaskEnum.CITY_SHIELD_EVENT, plan.nextRun(), null);
+			TaskStateData previous = TaskManagementService.shared().lookupTaskState(
+					accountId, TpDailyTaskEnum.CITY_SHIELD_EVENT.getId());
+			TaskStateData aligned = TaskStateData.of(
+					accountId,
+					TpDailyTaskEnum.CITY_SHIELD_EVENT.getId(),
+					null,
+					true,
+					false,
+					previous != null ? previous.getLastExecutionTime() : null,
+					plan.nextRun());
+			TaskManagementService.shared().recordTaskState(accountId, aligned);
+			log(TpMessageSeverityEnum.INFO, "City Shield Event", account.getName(),
+					"Event schedule aligned for " + formatTime(plan.nextRun())
+							+ (queueUpdated ? "" : " (persisted for the next queue load)"));
+		}, () -> {
+			TaskQueue queue = dispatcher.getQueue(accountId);
+			boolean removed = queue != null && queue.dequeue(TpDailyTaskEnum.CITY_SHIELD_EVENT);
+			TaskStateData previous = TaskManagementService.shared().lookupTaskState(
+					accountId, TpDailyTaskEnum.CITY_SHIELD_EVENT.getId());
+			TaskStateData unavailable = TaskStateData.of(
+					accountId,
+					TpDailyTaskEnum.CITY_SHIELD_EVENT.getId(),
+					null,
+					false,
+					false,
+					previous != null ? previous.getLastExecutionTime() : null,
+					null);
+			TaskManagementService.shared().recordTaskState(accountId, unavailable);
+			log(TpMessageSeverityEnum.WARNING, "City Shield Event", account.getName(),
+					"Event was unscheduled because the UTC start is incomplete"
+							+ (removed ? "" : " (no queued task was present)"));
+		});
+	}
+
 	public void realignBearTrapParticipationSchedule(Long accountId) {
 		if (accountId == null) {
 			return;
@@ -416,6 +478,9 @@ public class ScheduleService {
 		if (BEAR_SCHEDULE_KEYS.contains(key)) {
 			realignBearTrapParticipationSchedule(account.getId());
 		}
+		if (CITY_SHIELD_EVENT_KEYS.contains(key)) {
+			realignCityShieldEventSchedule(account.getId());
+		}
 		return affectedTasks.isEmpty() ? "next-task" : "queue-reconciled";
 	}
 
@@ -505,8 +570,12 @@ public class ScheduleService {
 		TaskStateData state = baseScheduledState(account.getId(), task.getTpTask().getId(), null);
 		DailyTaskStatusData saved = progressByType.get(task.getTpDailyTaskId());
 		boolean isBearTrap = task.getTpTask() == TpDailyTaskEnum.BEAR_TRAP;
+		boolean isCityShieldEvent = task.getTpTask() == TpDailyTaskEnum.CITY_SHIELD_EVENT;
 		Optional<BearTrapParticipationSchedule.Plan> bearPlan = isBearTrap
 				? BearTrapParticipationSchedule.resolve(account)
+				: Optional.empty();
+		Optional<CityShieldSchedule.EventPlan> shieldPlan = isCityShieldEvent
+				? CityShieldSchedule.resolveEvent(account)
 				: Optional.empty();
 		if (isBearTrap && bearPlan.isEmpty()) {
 			state.setScheduled(false);
@@ -514,6 +583,14 @@ public class ScheduleService {
 			TaskManagementService.shared().recordTaskState(account.getId(), state);
 			log(TpMessageSeverityEnum.WARNING, task.getTaskName(), account.getName(),
 					"Participation was not queued because the selected UTC timer is incomplete");
+			return;
+		}
+		if (isCityShieldEvent && shieldPlan.isEmpty()) {
+			state.setScheduled(false);
+			state.setNextExecutionTime(null);
+			TaskManagementService.shared().recordTaskState(account.getId(), state);
+			log(TpMessageSeverityEnum.WARNING, task.getTaskName(), account.getName(),
+					"City shield event was not queued because the UTC start is incomplete");
 			return;
 		}
 		if (bearPlan.isPresent()) {
@@ -528,6 +605,17 @@ public class ScheduleService {
 			log(TpMessageSeverityEnum.INFO, task.getTaskName(), account.getName(),
 					"Participation schedule aligned with Timer " + plan.trapNumber()
 							+ ": " + formatTime(plan.nextRun()));
+		} else if (shieldPlan.isPresent()) {
+			CityShieldSchedule.EventPlan plan = shieldPlan.get();
+			task.reschedule(plan.nextRun());
+			if (saved != null) {
+				task.setLastExecutionTime(saved.getLastExecution());
+				state.setLastExecutionTime(saved.getLastExecution());
+			}
+			state.setNextExecutionTime(plan.nextRun());
+			persistNextSchedule(account, TpDailyTaskEnum.CITY_SHIELD_EVENT, plan.nextRun(), null);
+			log(TpMessageSeverityEnum.INFO, task.getTaskName(), account.getName(),
+					"City shield event schedule aligned: " + formatTime(plan.nextRun()));
 		} else if (saved == null) {
 			scheduleFreshTask(task, account);
 			state.setNextExecutionTime(task.getScheduled());

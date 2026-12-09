@@ -15,6 +15,10 @@ white, with whitelist `0123456789:d`. Compact `001558` is 00:15:58. These are
 visual/OCR assumptions; do not infer the timer's game meaning from its text
 alone.
 
+After the Research Center centers the city, the Storehouse title crop is verified
+at threshold 78. Night/scaffold title bars score about 81-83, so an 85 cut
+rejected real open frames while Details/Upgrade was still visible.
+
 The Storehouse stamina reward uses its own `A Warm Welcome` title and Claim-text
 templates. Search the Claim text in the full lower button area (x=200..520,
 y=900..1020 on 720x1280 frames); the Daily Mission Claim crop is too small for
@@ -22,8 +26,10 @@ this button. A `Chief Stamina` tooltip can cover the reward title and button
 after tapping the 120 stamina tile. Dismiss it with Android Back only when its
 title is detected, then reacquire the reward title and Claim text before
 tapping. Never clear this popup with a neutral coordinate tap: that region
-overlaps the stamina tile and can open the tooltip again. Saved-frame coverage
-is in `StorehouseStaminaClaimFrameTest`.
+overlaps the stamina tile and can open the tooltip again. If Claim leaves
+`A Warm Welcome` open (cap/reject), dismiss with Back, keep the visit
+unconfirmed, and do not credit stamina. Saved-frame coverage is in
+`StorehouseStaminaClaimFrameTest`.
 
 After claiming a chest, dismiss its reward overlay with exactly one randomized
 tap in the neutral blue ground to its right: `(565,530)` through `(715,705)` on
@@ -59,9 +65,15 @@ collect.
 An unconfirmed collection, uncertain screen/capture, or failed Storehouse open
 is an unknown outcome: set `RETRY_ON_ERROR` and retry in five minutes. Do not
 credit `StaminaService` until the stamina bubble's disappearance is confirmed.
-For handled outcomes, make exactly one reschedule at the end of the visit,
-using the in-memory visit state and the completed activity phase to choose the
-delay. Keep state changes and the selected delay explainable in logs.
+A stamina Claim that leaves `A Warm Welcome` open after Back is a known
+cap/reject: mark the collection `DEFERRED`, skip that can for the rest of the
+visit, and continue to cooldown reading instead of a five-minute hot retry.
+When the city furnace anchor is missing before a bubble scan, dismiss one
+overlay (Schedule Overview is a common cover) and recheck once before treating
+the scan as unknown. For handled outcomes, make exactly one reschedule at the
+end of the visit, using the in-memory visit state and the completed activity
+phase to choose the delay. Keep state changes and the selected delay
+explainable in logs.
 
 Live search is `StorehouseBubbleDetector`: white bubble then crate wood vs
 stamina copper. Six captures over about 1.5 s cover one bob. Overlay and

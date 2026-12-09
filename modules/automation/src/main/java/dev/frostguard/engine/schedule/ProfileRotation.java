@@ -34,6 +34,16 @@ final class ProfileRotation {
         finishedThisRound.add(profileId);
     }
 
+    /**
+     * Reopens a profile's pass after a slot handoff. Without this, a peer that
+     * already finished earlier in the round stays marked finished, so
+     * {@link #mayTakeSlot} clears the round and lets the donor reclaim the
+     * emulator before the peer starts.
+     */
+    synchronized void reopenPass(long profileId) {
+        finishedThisRound.remove(profileId);
+    }
+
     synchronized void reset() {
         finishedThisRound.clear();
     }

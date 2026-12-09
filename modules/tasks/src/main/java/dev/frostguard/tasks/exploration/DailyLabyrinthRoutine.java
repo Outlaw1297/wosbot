@@ -11,7 +11,10 @@ import dev.frostguard.api.domain.AccountDescriptor;
 import dev.frostguard.api.domain.RawImageData;
 import dev.frostguard.engine.schedule.DelayedTask;
 import dev.frostguard.engine.schedule.LaunchPoint;
+import dev.frostguard.engine.helper.TemplateSearchHelper.SearchConfig;
 import dev.frostguard.engine.nav.SearchConfigConstants;
+import dev.frostguard.tasks.diagnostics.TaskDiagnosticSnapshots;
+import dev.frostguard.tasks.lifecycle.FormationConfirmationDialog;
 
 import java.awt.image.BufferedImage;
 import java.time.LocalDateTime;
@@ -29,6 +32,10 @@ public class DailyLabyrinthRoutine extends DelayedTask {
     // Navigation points
     private static final PointData SKIP_BUTTON = new PointData(71, 827);
     private static final PointData RESULT_SKIP_BUTTON = new PointData(640, 175);
+    /** Land of Heroes hero portraits and empty + slot sit under the capacity line. */
+    private static final AreaData HERO_SLOT_AREA = new AreaData(
+            new PointData(60, 160),
+            new PointData(660, 420));
 
     // Timing constants
     private static final int MENU_NAVIGATION_DELAY = 1000;
@@ -120,10 +127,13 @@ public class DailyLabyrinthRoutine extends DelayedTask {
                 completed++;
             } else {
                 logInfo("That labyrinth area has no challenge ready.");
+                dismissFormationConfirmationIfPresent();
                 pressBack();
                 sleepTask(MENU_NAVIGATION_DELAY);
             }
         }
+        // Leave any leftover formation Confirmation before TaskQueue looks for home.
+        dismissFormationConfirmationIfPresent();
         logInfo("Completed " + completed + " open labyrinth area" + (completed == 1 ? "" : "s") + ".");
         return completed > 0;
     }
@@ -300,18 +310,161 @@ public class DailyLabyrinthRoutine extends DelayedTask {
                 TemplatesEnum.LABYRINTH_DEPLOY,
                 SearchConfigConstants.DEFAULT_SINGLE);
         if (deployResult.isFound()) {
+            // Land of Heroes with an empty hero + slot rejects Deploy; Dec 7 Lana/Mallory
+            // frames stayed on this page after a false completion.
+            if (hasEmptyHeroSlot()) {
+                String snapshot = TaskDiagnosticSnapshots.capture(
+                        emuManager, EMULATOR_NUMBER, "labyrinth", "deploy-incomplete-heroes");
+                logWarning("Labyrinth Deploy page is missing a hero slot; area is not counted as completed"
+                        + (snapshot.isBlank() ? "" : "; " + snapshot) + ".");
+                return false;
+            }
+
             logInfo("'Deploy' button found. Deploying troops for the open labyrinth area.");
             tapInside(deployResult);
             sleepTask(BATTLE_COMPLETION_DELAY);
 
-            // Skip battle results
-            tapInside(RESULT_SKIP_BUTTON, RESULT_SKIP_BUTTON, 10, 50);
-            pressBack();
+            // A missed Deploy tap leaves Land of Heroes open; Android Back does not leave it.
+            // Deploy-absent alone is not success: the formation editor also hides Deploy.
+            if (!confirmDeployLeft()) {
+                if (dismissFormationConfirmationIfPresent()) {
+                    logWarning("Labyrinth opened formation Confirmation after Deploy; Exit tapped; "
+                            + "area is not counted as completed.");
+                    return false;
+                }
+                if (hasEmptyHeroSlot()) {
+                    String snapshot = TaskDiagnosticSnapshots.capture(
+                            emuManager, EMULATOR_NUMBER, "labyrinth", "deploy-incomplete-heroes");
+                    logWarning("Labyrinth Deploy stayed open with an empty hero slot; area is not counted as completed"
+                            + (snapshot.isBlank() ? "" : "; " + snapshot) + ".");
+                    return false;
+                }
+                ImageSearchResultData retry = templateSearchHelper.locatePattern(
+                        TemplatesEnum.LABYRINTH_DEPLOY,
+                        SearchConfigConstants.DEFAULT_SINGLE);
+                if (retry.isFound()) {
+                    logInfo("Deploy page still open after the first tap. Retrying Deploy once.");
+                    tapInside(retry);
+                    sleepTask(BATTLE_COMPLETION_DELAY);
+                }
+            }
+            if (dismissFormationConfirmationIfPresent()) {
+                logWarning("Labyrinth formation Confirmation after Deploy leave; Exit tapped; "
+                        + "area is not counted as completed.");
+                return false;
+            }
+            if (!confirmDeployLeft()) {
+                String snapshot = TaskDiagnosticSnapshots.capture(
+                        emuManager, EMULATOR_NUMBER, "labyrinth", "deploy-unchanged");
+                logWarning("Labyrinth Deploy page remained open after retry; area is not counted as completed"
+                        + (snapshot.isBlank() ? "" : "; " + snapshot) + ".");
+                return false;
+            }
+            if (!finishDeployLeave()) {
+                String snapshot = TaskDiagnosticSnapshots.capture(
+                        emuManager, EMULATOR_NUMBER, "labyrinth", "deploy-formation-stuck");
+                logWarning("Labyrinth left Deploy without battle/stage evidence; area is not counted as completed"
+                        + (snapshot.isBlank() ? "" : "; " + snapshot) + ".");
+                dismissFormationConfirmationIfPresent();
+                return false;
+            }
             return true;
         }
 
         logWarning("Could not find 'Deploy' button for the open labyrinth area.");
         return false;
+    }
+
+    private boolean confirmDeployLeft() {
+        ImageSearchResultData stillOpen = templateSearchHelper.locatePattern(
+                TemplatesEnum.LABYRINTH_DEPLOY,
+                SearchConfigConstants.DEFAULT_SINGLE);
+        return stillOpen == null || !stillOpen.isFound();
+    }
+
+    /**
+     * After Deploy disappears: stage chrome is success; formation Confirmation is
+     * failure after Exit; otherwise try result-skip (battle) without a blind Back
+     * that opens Confirmation from the formation editor.
+     */
+    private boolean finishDeployLeave() {
+        if (dismissFormationConfirmationIfPresent()) {
+            return false;
+        }
+        if (stageChallengeControlsVisible()) {
+            return true;
+        }
+
+        tapInside(RESULT_SKIP_BUTTON, RESULT_SKIP_BUTTON, 10, 50);
+        sleepTask(700);
+        if (dismissFormationConfirmationIfPresent()) {
+            return stageChallengeControlsVisible();
+        }
+        if (stageChallengeControlsVisible()) {
+            return true;
+        }
+        if (!confirmDeployLeft()) {
+            return false;
+        }
+        // Battle result path: Deploy gone, no Confirmation, no stage yet — one careful Back.
+        pressBack();
+        sleepTask(700);
+        if (dismissFormationConfirmationIfPresent()) {
+            return stageChallengeControlsVisible() || confirmDeployLeft();
+        }
+        return stageChallengeControlsVisible() || confirmDeployLeft();
+    }
+
+    private boolean stageChallengeControlsVisible() {
+        ImageSearchResultData quick = templateSearchHelper.locatePattern(
+                TemplatesEnum.LABYRINTH_QUICK_CHALLENGE,
+                SearchConfigConstants.DEFAULT_SINGLE);
+        if (quick != null && quick.isFound()) {
+            return true;
+        }
+        ImageSearchResultData raid = templateSearchHelper.locatePattern(
+                TemplatesEnum.LABYRINTH_RAID_CHALLENGE,
+                SearchConfigConstants.DEFAULT_SINGLE);
+        if (raid != null && raid.isFound()) {
+            return true;
+        }
+        ImageSearchResultData challenge = templateSearchHelper.locatePattern(
+                TemplatesEnum.LABYRINTH_NORMAL_CHALLENGE,
+                SearchConfigConstants.DEFAULT_SINGLE);
+        return challenge != null && challenge.isFound();
+    }
+
+    /** Exit discards unsaved formation edits; never Save and Exit. */
+    boolean dismissFormationConfirmationIfPresent() {
+        RawImageData frame = emuManager.captureScreen(EMULATOR_NUMBER);
+        FormationConfirmationDialog.Evidence evidence = FormationConfirmationDialog.inspect(frame);
+        if (!evidence.detected()) {
+            return false;
+        }
+        logInfo("Formation Confirmation verified; tapping Exit to discard unsaved lineup edits"
+                + "; titlePattern="
+                + String.format(java.util.Locale.ROOT, "%.1f", evidence.title().getMatchScore())
+                + "%; exitPattern="
+                + String.format(java.util.Locale.ROOT, "%.1f", evidence.exit().getMatchScore())
+                + "%");
+        if (!tapInside(evidence.exit())) {
+            logWarning("Formation Confirmation Exit area unavailable; no Save and Exit fallback.");
+            return false;
+        }
+        sleepTask(MENU_NAVIGATION_DELAY);
+        return true;
+    }
+
+    private boolean hasEmptyHeroSlot() {
+        ImageSearchResultData emptySlot = templateSearchHelper.locatePattern(
+                TemplatesEnum.LABYRINTH_EMPTY_HERO_SLOT,
+                SearchConfig.builder()
+                        .withArea(HERO_SLOT_AREA)
+                        .withThreshold(85)
+                        .withMaxAttempts(1)
+                        .withDelay(0)
+                        .build());
+        return emptySlot != null && emptySlot.isFound();
     }
 
     /**

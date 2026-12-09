@@ -2,6 +2,7 @@ package dev.frostguard.engine.schedule.priority;
 
 import dev.frostguard.api.configs.ConfigurationKeyEnum;
 import dev.frostguard.api.configs.TpDailyTaskEnum;
+import dev.frostguard.engine.schedule.CityShieldSchedule;
 import dev.frostguard.engine.schedule.DelayedTask;
 
 import java.util.Map;
@@ -14,6 +15,7 @@ public class DefaultTaskPriorityProvider implements TaskPriorityProvider {
 
     // Startup tasks outrank everything. A due building upgrade is next: other
     // work moves the city, and the furnace check cannot run after that.
+    // City shield urgency is dynamic (near-expiry) via CityShieldSchedule.
     private static final Map<TpDailyTaskEnum, Integer> BUILTIN_SCORES = Map.of(
             TpDailyTaskEnum.INITIALIZE,                     1000,
             TpDailyTaskEnum.SKIP_TUTORIAL,                   950,
@@ -26,6 +28,13 @@ public class DefaultTaskPriorityProvider implements TaskPriorityProvider {
     @Override
     public int getPriority(DelayedTask task) {
         TpDailyTaskEnum kind = task.getTpTask();
+
+        if (kind == TpDailyTaskEnum.CITY_SHIELD_MAINTAIN
+                || kind == TpDailyTaskEnum.CITY_SHIELD_EVENT) {
+            return CityShieldSchedule.taskPriority(
+                    task.getProfile(),
+                    kind == TpDailyTaskEnum.CITY_SHIELD_EVENT);
+        }
 
         // Check the static lookup first
         Integer builtinScore = BUILTIN_SCORES.get(kind);

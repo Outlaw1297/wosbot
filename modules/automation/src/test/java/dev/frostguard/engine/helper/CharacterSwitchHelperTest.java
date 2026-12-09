@@ -157,6 +157,55 @@ class CharacterSwitchHelperTest {
     }
 
     @Test
+    void namesMatchAcceptsTruncatedOrLightlyMangledRosterOcr() {
+        assertTrue(CharacterSwitchHelper.namesMatch("-[REX]Poopybuttt", "Poopybutthole"));
+        assertTrue(CharacterSwitchHelper.namesMatch("_[REX]Poopybuttt", "Poopybutthole"));
+        assertTrue(CharacterSwitchHelper.namesMatch("[REX]Rick Sanch", "Rick Sanchez"));
+        assertTrue(CharacterSwitchHelper.namesMatch("[REX]Outlaw_12", "Outlaw_1297"));
+        assertTrue(CharacterSwitchHelper.namesMatch("[AV7]Outlaw1", "Outlaw_1297"));
+        assertTrue(CharacterSwitchHelper.namesMatch("Y [REX]Outlaw_12", "Outlaw_1297"));
+        assertTrue(CharacterSwitchHelper.namesMatch("_[NFG]CheryI", "Cheryl"));
+        assertTrue(CharacterSwitchHelper.namesMatch("[REX]Jerry Smit!", "Jerry Smith"));
+        assertTrue(CharacterSwitchHelper.namesMatch("[REX]Jerry Smitl", "Jerry Smith"));
+        assertTrue(CharacterSwitchHelper.namesMatch("-[REX]Jerry Smitl", "Jerry Smith"));
+
+        assertFalse(CharacterSwitchHelper.namesMatch("[NFG]Woodhous", "Poopybutthole"));
+        assertFalse(CharacterSwitchHelper.namesMatch("[W63]Elizabeth", "Poopybutthole"));
+        assertFalse(CharacterSwitchHelper.namesMatch("[NFG]Archer", "Rick Sanchez"));
+        assertFalse(CharacterSwitchHelper.namesMatch("[REX]Snuffles", "Cheryl"));
+        assertFalse(CharacterSwitchHelper.namesMatch("[NFG]Lana Kane", "Jerry Smith"));
+        assertFalse(CharacterSwitchHelper.namesMatch("[Boo]Mik3y", "Lil Mike"));
+    }
+
+    @Test
+    void rosterIdentityUsesServerAndAllianceWhenReadable() {
+        assertEquals("REX", CharacterSwitchHelper.parseAllianceTag("[REX]Lil Mike"));
+        assertEquals("AV7", CharacterSwitchHelper.parseAllianceTag("[AV7]Outlaw#1254"));
+        assertEquals("1160", CharacterSwitchHelper.parseServerNumber("Server #1160"));
+        assertEquals("1263", CharacterSwitchHelper.parseServerNumber("server 1263"));
+        assertEquals("1160", CharacterSwitchHelper.normalizeServer("Server #1160"));
+        assertEquals("REX", CharacterSwitchHelper.normalizeAlliance("[REX]"));
+
+        // Same state + same alliance: name still separates Lil Mike / Earl Grey.
+        assertEquals(CharacterSwitchHelper.RosterIdentityDecision.ACCEPT,
+                CharacterSwitchHelper.rosterIdentityDecision("1160", "1160", "REX", "REX"));
+
+        // Wrong-state Outlaw is rejected even if the truncated name matched.
+        assertEquals(CharacterSwitchHelper.RosterIdentityDecision.REJECT,
+                CharacterSwitchHelper.rosterIdentityDecision("1263", "1345", "REX", "AV7"));
+
+        // Wrong alliance on a truncated Outlaw row is rejected.
+        assertEquals(CharacterSwitchHelper.RosterIdentityDecision.REJECT,
+                CharacterSwitchHelper.rosterIdentityDecision("1263", "1263", "REX", "AV7"));
+
+        // Unreadable server/alliance OCR must not reject a name match.
+        assertEquals(CharacterSwitchHelper.RosterIdentityDecision.ACCEPT,
+                CharacterSwitchHelper.rosterIdentityDecision("1160", null, "REX", null));
+        assertEquals(CharacterSwitchHelper.RosterIdentityDecision.ACCEPT,
+                CharacterSwitchHelper.rosterIdentityDecision(null, "1160", null, "REX"));
+    }
+
+    @Test
     void discardsIdLabelLeaksFromNameOcr() {
         assertTrue(CharacterSwitchHelper.looksLikeIdLeak("ID 181743604"));
         assertTrue(CharacterSwitchHelper.looksLikeIdLeak("id181743604"));

@@ -1,0 +1,53 @@
+<?xml version="1.0" encoding="UTF-8"?>
+
+<?import javafx.scene.control.*?>
+<?import javafx.scene.layout.*?>
+
+<StackPane maxHeight="Infinity" maxWidth="Infinity"
+           HBox.hgrow="ALWAYS" VBox.vgrow="ALWAYS"
+           xmlns="http://javafx.com/javafx/23.0.1" xmlns:fx="http://javafx.com/fxml/1">
+
+    <ScrollPane fitToWidth="true" hbarPolicy="NEVER" vbarPolicy="AS_NEEDED"
+                styleClass="task-page-scroll">
+        <VBox spacing="14" styleClass="task-page-root" maxWidth="Infinity">
+
+            <VBox styleClass="content-card">
+                <HBox alignment="CENTER_LEFT" maxWidth="Infinity" styleClass="header-green">
+                    <Label text="Enable Enlistment" />
+                    <Region HBox.hgrow="ALWAYS" />
+                </HBox>
+                <VBox spacing="10" styleClass="task-section-inner">
+                    <Label styleClass="task-card-description"
+                           text="Opens the Enlistment Office from Research Center centering and enlists available survivors. Uses the free-speedup path only; gem-paid enlist is not enabled yet. This is separate from troop Training."
+                           wrapText="true" />
+                    <Separator style="-fx-opacity: 0.25;" />
+                    <CheckBox fx:id="checkBoxEnableEnlistment" mnemonicParsing="false"
+                              text="Enable Enlistment" />
+                </VBox>
+            </VBox>
+
+            <VBox styleClass="content-card">
+                <HBox alignment="CENTER_LEFT" maxWidth="Infinity" styleClass="header-blue">
+                    <Label text="Scheduling" />
+                </HBox>
+                <VBox spacing="10" styleClass="task-section-inner">
+                    <HBox alignment="CENTER_LEFT" spacing="12">
+                        <Label styleClass="task-field-label" text="Interval minutes after enlist" minWidth="220" />
+                        <TextField fx:id="textFieldIntervalMinutes" prefWidth="100.0" promptText="60" />
+                    </HBox>
+                    <Label styleClass="task-card-description"
+                           text="Default 60. Used when an enlist action was dispatched."
+                           wrapText="true" />
+                    <HBox alignment="CENTER_LEFT" spacing="12">
+                        <Label styleClass="task-field-label" text="Idle hours when nobody to enlist" minWidth="220" />
+                        <TextField fx:id="textFieldIdleHours" prefWidth="100.0" promptText="8" />
+                    </HBox>
+                    <Label styleClass="task-card-description"
+                           text="Default 8. Used when the Enlistment Office reports nobody available."
+                           wrapText="true" />
+                </VBox>
+            </VBox>
+
+        </VBox>
+    </ScrollPane>
+</StackPane>

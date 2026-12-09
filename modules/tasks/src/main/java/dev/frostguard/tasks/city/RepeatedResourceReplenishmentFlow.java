@@ -6,7 +6,13 @@ final class RepeatedResourceReplenishmentFlow {
 
     enum Outcome {
         READY,
+        /** Obtain more opened but the footer control could not be classified. */
         REPLENISH_BUTTON_MISSING,
+        /**
+         * Obtain more is open and Replenish All is grey. Owned items cannot
+         * cover the shortfall; gem Buy & Use must not be tapped.
+         */
+        REPLENISH_DISABLED,
         LIMIT_REACHED
     }
 
@@ -14,6 +20,10 @@ final class RepeatedResourceReplenishmentFlow {
 
         boolean ready() {
             return outcome == Outcome.READY;
+        }
+
+        boolean resourceShortfall() {
+            return outcome == Outcome.REPLENISH_DISABLED;
         }
     }
 
@@ -26,6 +36,9 @@ final class RepeatedResourceReplenishmentFlow {
         void openObtain(PointData point);
 
         void replenishAndConfirm(PointData point);
+
+        /** Classifies the footer when the blue Replenish All template misses. */
+        ReplenishAllButton.State classifyReplenishAll();
     }
 
     private RepeatedResourceReplenishmentFlow() {
@@ -45,6 +58,10 @@ final class RepeatedResourceReplenishmentFlow {
                 ui.openObtain(obtain);
                 replenishAll = ui.findReplenishAll();
                 if (replenishAll == null) {
+                    ReplenishAllButton.State state = ui.classifyReplenishAll();
+                    if (state == ReplenishAllButton.State.DISABLED) {
+                        return new Result(Outcome.REPLENISH_DISABLED, replenishedResources);
+                    }
                     return new Result(Outcome.REPLENISH_BUTTON_MISSING, replenishedResources);
                 }
             }

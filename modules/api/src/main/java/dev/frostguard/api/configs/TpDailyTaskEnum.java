@@ -49,6 +49,8 @@ public enum TpDailyTaskEnum {
     CITY_SURVIVORS                      (71, "City Survivors",     ConfigurationKeyEnum.CITY_ACCEPT_NEW_SURVIVORS_BOOL,        RoutineCategory.CITY),
     CITY_UPGRADE_FURNACE                (70, "City Upgrade Furnace", ConfigurationKeyEnum.CITY_UPGRADE_FURNACE_BOOL,           RoutineCategory.CITY),
     CITY_UPGRADE_PRIORITISE_FURNACE     (72, "Prioritise Furnace", ConfigurationKeyEnum.CITY_UPGRADE_PRIORITISE_FURNACE_BOOL,  RoutineCategory.CITY),
+    CITY_SHIELD_MAINTAIN                (74, "City Shield Maintain", ConfigurationKeyEnum.CITY_SHIELD_MAINTAIN_BOOL,           RoutineCategory.CITY),
+    CITY_SHIELD_EVENT                   (75, "City Shield Event",  ConfigurationKeyEnum.CITY_SHIELD_EVENT_BOOL,                RoutineCategory.CITY),
     RESEARCH                            (73, "Research",           ConfigurationKeyEnum.RESEARCH_ENABLED_BOOL,                 RoutineCategory.CITY),
 
     /* ── custom ── */
@@ -91,6 +93,8 @@ public enum TpDailyTaskEnum {
     /* ── military ── */
 
     TRAINING_TROOPS        (60,  "Training",                     ConfigurationKeyEnum.TRAIN_BOOL,                              RoutineCategory.MILITARY),
+    HEAL_TROOPS            (61,  "Heal Troops",                  ConfigurationKeyEnum.HEAL_TROOPS_BOOL,                        RoutineCategory.MILITARY),
+    ENLISTMENT             (62,  "Enlistment",                   ConfigurationKeyEnum.ENLISTMENT_BOOL,                         RoutineCategory.MILITARY),
 
     /* ── pet ── */
 

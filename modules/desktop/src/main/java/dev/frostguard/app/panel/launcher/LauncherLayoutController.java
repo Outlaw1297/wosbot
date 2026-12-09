@@ -17,6 +17,7 @@ import dev.frostguard.app.BuildMetadata;
 import dev.frostguard.vision.match.OpenCvPatternLocator;
 import dev.frostguard.app.panel.alliance.AllianceLayoutController;
 import dev.frostguard.app.panel.analytics.GameAnalyticsLayoutController;
+import dev.frostguard.app.panel.profile.TaskSettingLabelCatalog;
 import dev.frostguard.app.shared.AbstractProfileController;
 import dev.frostguard.app.panel.alliance.AllianceChampionshipLayoutController;
 import dev.frostguard.app.panel.combat.BearTrapLayoutController;
@@ -24,6 +25,7 @@ import dev.frostguard.app.panel.combat.BeastHuntingLayoutController;
 import dev.frostguard.app.panel.dailies.ChiefOrderLayoutController;
 import dev.frostguard.app.panel.city.CityEventsExtraLayoutController;
 import dev.frostguard.app.panel.city.CityEventsLayoutController;
+import dev.frostguard.app.panel.city.CityShieldLayoutController;
 import dev.frostguard.app.panel.city.CityUpgradesLayoutController;
 import dev.frostguard.api.configs.ConfigurationKeyEnum;
 import dev.frostguard.api.configs.TpMessageSeverityEnum;
@@ -51,15 +53,20 @@ import dev.frostguard.app.panel.profile.IProfileObserverInjectable;
 import dev.frostguard.app.panel.profile.ProfileAux;
 import dev.frostguard.app.panel.profile.ProfileManagerLayoutController;
 import dev.frostguard.api.domain.QueueStateData;
+import dev.frostguard.engine.listener.CityShieldChangeListener;
 import dev.frostguard.engine.listener.StaminaChangeListener;
+import dev.frostguard.engine.service.CityShieldService;
 import dev.frostguard.engine.service.ConfigService;
 import dev.frostguard.engine.service.ActionRequiredIncidentService;
 import dev.frostguard.engine.service.ScheduleService;
 import dev.frostguard.engine.service.StaminaService;
+import java.time.Instant;
 import dev.frostguard.app.panel.economy.ShopLayoutController;
 import dev.frostguard.app.panel.scheduler.TaskManagerLayoutController;
 import dev.frostguard.app.panel.misc.SkipTutorialLayoutController;
 import dev.frostguard.app.panel.training.TrainingLayoutController;
+import dev.frostguard.app.panel.training.HealTroopsLayoutController;
+import dev.frostguard.app.panel.training.EnlistmentLayoutController;
 import dev.frostguard.app.panel.training.ResearchLayoutController;
 import dev.frostguard.app.panel.misc.CharacterLayoutController;
 import dev.frostguard.app.panel.misc.StatisticsLayoutController;
@@ -105,7 +112,7 @@ import org.kordamp.ikonli.materialdesign2.MaterialDesignV;
 import org.kordamp.ikonli.materialdesign2.MaterialDesignW;
 import org.kordamp.ikonli.Ikon;
 
-public class LauncherLayoutController implements IProfileLoadListener, StaminaChangeListener {
+public class LauncherLayoutController implements IProfileLoadListener, StaminaChangeListener, CityShieldChangeListener {
 
     private static LauncherLayoutController instance;
     private TelegramLayoutController telegramLayoutController;
@@ -228,6 +235,7 @@ public class LauncherLayoutController implements IProfileLoadListener, StaminaCh
         this.stage = stage;
         instance = this;
         StaminaService.getServices().addStaminaChangeListener(this);
+        CityShieldService.getServices().addCityShieldChangeListener(this);
     }
 
     public static LauncherLayoutController getInstance() {
@@ -375,8 +383,10 @@ public class LauncherLayoutController implements IProfileLoadListener, StaminaCh
     private boolean initializeTelegramBot() { /* internal */
         dev.frostguard.engine.service.TelegramWatcherLauncher.closeOtherChannelWatchers();
         HashMap<String, String> cfg = ConfigService.obtain().loadGlobalSettings();
-        if (null == cfg)
+        if (null == cfg) {
+            TelegramBotService.getInstance().startControlServer();
             return false;
+        }
         boolean enabled = Boolean.parseBoolean(
                 cfg.getOrDefault(ConfigurationKeyEnum.TELEGRAM_BOT_ENABLED_BOOL.name(), "false"));
         String token = cfg.getOrDefault(ConfigurationKeyEnum.TELEGRAM_BOT_TOKEN_STRING.name(), "");
@@ -389,6 +399,8 @@ public class LauncherLayoutController implements IProfileLoadListener, StaminaCh
             dev.frostguard.engine.service.TelegramWatcherLauncher.startWatcherIfNotRunning();
             return true;
         }
+        // Control API stays available for Sentinel even when Telegram is off.
+        TelegramBotService.getInstance().startControlServer();
         return false;
     }
 
@@ -606,6 +618,16 @@ public class LauncherLayoutController implements IProfileLoadListener, StaminaCh
         controlTabs.setMaxHeight(Double.MAX_VALUE);
 
         addPinnedButton("Control", MaterialDesignC.CONTROLLER_CLASSIC, controlTabs);
+        addPinnedActionButton("Templates", MaterialDesignF.FILE_DOCUMENT_MULTIPLE_OUTLINE, () -> {
+            if (profileManagerLayoutController != null) {
+                profileManagerLayoutController.openTemplatesDialog();
+            }
+        });
+        addPinnedActionButton("Bulk Edit Task", MaterialDesignC.CHECKBOX_MULTIPLE_MARKED_OUTLINE, () -> {
+            if (profileManagerLayoutController != null) {
+                profileManagerLayoutController.openBulkTaskEditDialog();
+            }
+        });
 
         // Config pinned button with application-wide settings tabs.
         EmuConfigLayoutController configCtrl = new EmuConfigLayoutController();
@@ -733,6 +755,7 @@ public class LauncherLayoutController implements IProfileLoadListener, StaminaCh
         List<ModuleDefinition> modules = Arrays.asList(
                 new ModuleDefinition("DummyLayout",               "Dummy Task",           MaterialDesignD.DATABASE_REMOVE_OUTLINE,    DummyLayoutController::new),
                 new ModuleDefinition("CityUpgradesLayout",        "City Upgrades",        MaterialDesignC.CITY_VARIANT_OUTLINE,       CityUpgradesLayoutController::new),
+                new ModuleDefinition("CityShieldLayout",         "City Shield",          MaterialDesignS.SHIELD_OUTLINE,             CityShieldLayoutController::new),
                 new ModuleDefinition("CityEventsLayout",         "City Events",          MaterialDesignC.CALENDAR_OUTLINE,           CityEventsLayoutController::new),
                 new ModuleDefinition("CityEventsExtraLayout",    "Extra City Events",    MaterialDesignC.CALENDAR_PLUS,              CityEventsExtraLayoutController::new),
                 new ModuleDefinition("PolarTerrorLayout",        "Rally",                MaterialDesignF.FLAG_OUTLINE,               PolarTerrorLayoutController::new),
@@ -747,6 +770,8 @@ public class LauncherLayoutController implements IProfileLoadListener, StaminaCh
                 new ModuleDefinition("BeastHuntingLayout",       "Beast Hunting",        MaterialDesignP.PAW_OUTLINE,                BeastHuntingLayoutController::new),
                 new ModuleDefinition("FishingLayout",            "Fishing Tournament",   MaterialDesignF.FISH,                       FishingLayoutController::new),
                 new ModuleDefinition("TrainingLayout",           "Training",             MaterialDesignS.SWORD_CROSS,                TrainingLayoutController::new),
+                new ModuleDefinition("HealTroopsLayout",         "Heal Troops",          MaterialDesignH.HOSPITAL_BOX_OUTLINE,       HealTroopsLayoutController::new),
+                new ModuleDefinition("EnlistmentLayout",         "Enlistment",           MaterialDesignA.ACCOUNT_PLUS_OUTLINE,       EnlistmentLayoutController::new),
                 new ModuleDefinition("ResearchLayout",           "Research",             MaterialDesignF.FLASK_OUTLINE,              ResearchLayoutController::new),
                 new ModuleDefinition("PetsLayout",               "Pets",                 MaterialDesignP.PAW,                        PetsLayoutController::new),
                 new ModuleDefinition("EventsLayout",             "Events",               MaterialDesignC.CALENDAR_STAR,              EventsLayoutController::new),
@@ -774,6 +799,9 @@ public class LauncherLayoutController implements IProfileLoadListener, StaminaCh
             if (controller instanceof IProfileLoadListener) {
                 profileManagerLayoutController.addProfileLoadListener((IProfileLoadListener) controller);
             }
+            if (controller instanceof AbstractProfileController profileController) {
+                TaskSettingLabelCatalog.obtain().ingest(profileController);
+            }
         }
         profileManagerLayoutController.addProfileLoadListener(this);
     }
@@ -793,11 +821,24 @@ public class LauncherLayoutController implements IProfileLoadListener, StaminaCh
         }
     }
 
+    @Override
+    public void onShieldStatusChanged(
+            Long accountId,
+            boolean shielded,
+            Instant expiresAt,
+            java.time.Duration remaining) {
+        if (currentProfile != null && currentProfile.getId().equals(accountId)) {
+            updateWindowTitle();
+        }
+    }
+
     private void updateWindowTitle() { /* internal */
         String title = ApplicationTitle.current();
         if (currentProfile != null) {
             int stamina = StaminaService.getServices().getCurrentStamina(currentProfile.getId());
-            title = formatWindowTitle(title, currentProfile.getName(), stamina);
+            boolean shielded = CityShieldService.getServices().isShielded(currentProfile.getId());
+            java.time.Duration remaining = CityShieldService.getServices().remaining(currentProfile.getId());
+            title = formatWindowTitle(title, currentProfile.getName(), stamina, shielded, remaining);
         }
         String resolvedTitle = title;
 
@@ -810,7 +851,21 @@ public class LauncherLayoutController implements IProfileLoadListener, StaminaCh
     }
 
     static String formatWindowTitle(String applicationTitle, String profileName, int stamina) {
-        return String.format("%s - %s [Stamina: %d]", applicationTitle, profileName, stamina);
+        return formatWindowTitle(applicationTitle, profileName, stamina, false, java.time.Duration.ZERO);
+    }
+
+    static String formatWindowTitle(
+            String applicationTitle,
+            String profileName,
+            int stamina,
+            boolean shielded,
+            java.time.Duration shieldRemaining) {
+        return String.format(
+                "%s - %s [Stamina: %d] [%s]",
+                applicationTitle,
+                profileName,
+                stamina,
+                CityShieldService.formatStatus(shielded, shieldRemaining));
     }
 
     public void onEngineStateTransition(BotStateData botState) { /* bind */
@@ -1525,6 +1580,36 @@ public class LauncherLayoutController implements IProfileLoadListener, StaminaCh
 
     private Button addPinnedButton(String title, Ikon icon, Parent root) { /* internal */
         Button button = createAndConfigureButton(title, icon, root);
+        if (null != pinnedButtonsContainer) {
+            pinnedButtonsContainer.getChildren().add(button);
+        }
+        return button;
+    }
+
+    /** Pinned sidebar entry that runs an action (dialog) without replacing main content. */
+    private Button addPinnedActionButton(String title, Ikon icon, Runnable action) {
+        FontIcon btnIcon = new FontIcon(icon);
+        btnIcon.setIconSize(16);
+        btnIcon.getStyleClass().add("nav-button-icon");
+
+        Label btnLabel = new Label(title);
+        btnLabel.setMaxWidth(Double.MAX_VALUE);
+        HBox.setHgrow(btnLabel, Priority.ALWAYS);
+
+        HBox content = new HBox(10, btnIcon, btnLabel);
+        content.setAlignment(Pos.CENTER_LEFT);
+        content.setMaxWidth(Double.MAX_VALUE);
+
+        Button button = new Button();
+        button.setGraphic(content);
+        button.setMaxWidth(Double.MAX_VALUE);
+        button.getStyleClass().add("nav-button");
+        button.setOnAction(e -> {
+            hideSearchOverlay();
+            if (action != null) {
+                action.run();
+            }
+        });
         if (null != pinnedButtonsContainer) {
             pinnedButtonsContainer.getChildren().add(button);
         }

@@ -105,6 +105,9 @@ public class EmuConfigLayoutController {
 	private CheckBox checkboxProfileMaxActiveTimeEnabled;
 
 	@FXML
+	private CheckBox checkboxStaggeredStartup;
+
+	@FXML
 	private TextField textfieldProfileMaxActiveTimeMinutes;
 
 	@FXML
@@ -247,6 +250,13 @@ public class EmuConfigLayoutController {
 
 		textfieldProfileMaxActiveTimeMinutes.setDisable(!maxActiveTimeOn);
 
+		if (checkboxStaggeredStartup != null) {
+			boolean staggered = Boolean.parseBoolean(
+					cfg.getOrDefault(ConfigurationKeyEnum.STAGGERED_EMULATOR_STARTUP_BOOL.name(),
+							ConfigurationKeyEnum.STAGGERED_EMULATOR_STARTUP_BOOL.getDefaultValue()));
+			checkboxStaggeredStartup.setSelected(staggered);
+		}
+
 		bindPositiveInteger(textfieldMaxConcurrentInstances, labelMaxConcurrentInstancesError,
 				ConfigurationKeyEnum.MAX_RUNNING_EMULATORS_INT, "Max concurrent instances", cfg, false);
 		bindPositiveInteger(textfieldMaxIdleTime, labelMaxIdleTimeError,
@@ -266,6 +276,12 @@ public class EmuConfigLayoutController {
 					ConfigurationKeyEnum.PROFILE_MAX_ACTIVE_TIME_ENABLED_BOOL.name(),
 					String.valueOf(active));
 		});
+		if (checkboxStaggeredStartup != null) {
+			checkboxStaggeredStartup.selectedProperty().addListener((obs, prev, active) ->
+					ScheduleService.obtain().persistEmulatorPath(
+							ConfigurationKeyEnum.STAGGERED_EMULATOR_STARTUP_BOOL.name(),
+							String.valueOf(active)));
+		}
 	}
 
 	private ValidatedTextFieldBinding<Integer> bindPositiveInteger(

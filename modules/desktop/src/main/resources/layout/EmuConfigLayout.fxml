@@ -87,9 +87,10 @@
                               <Region HBox.hgrow="ALWAYS" />
                               <ComboBox fx:id="comboboxStopBehavior" maxWidth="Infinity" prefWidth="180.0" />
                           </HBox>
-                          <HBox alignment="CENTER_LEFT" spacing="10" GridPane.columnIndex="1" GridPane.rowIndex="2">
-                              <CheckBox fx:id="checkboxAutoStart" text="Auto start all Profiles after module load" />
-                          </HBox>
+                          <CheckBox fx:id="checkboxStaggeredStartup"
+                                    text="Staggered startup — wait until ADB sees the game running before starting the next emulator"
+                                    wrapText="true"
+                                    GridPane.columnIndex="1" GridPane.rowIndex="2" />
 
                           <!-- Row 4 -->
                           <HBox alignment="CENTER_LEFT" spacing="10" GridPane.columnIndex="0" GridPane.rowIndex="3">
@@ -97,7 +98,12 @@
                               <Region HBox.hgrow="ALWAYS" />
                               <ComboBox fx:id="comboboxStopBehaviorTelegram" maxWidth="Infinity" prefWidth="180.0" />
                           </HBox>
-                          <GridPane hgap="8" vgap="4" GridPane.columnIndex="1" GridPane.rowIndex="3">
+                          <HBox alignment="CENTER_LEFT" spacing="10" GridPane.columnIndex="1" GridPane.rowIndex="3">
+                              <CheckBox fx:id="checkboxAutoStart" text="Auto start all Profiles after module load" />
+                          </HBox>
+
+                          <!-- Row 5 -->
+                          <GridPane hgap="8" vgap="4" GridPane.columnIndex="1" GridPane.rowIndex="4">
                               <Label text="Delay:" GridPane.columnIndex="0" GridPane.rowIndex="0" />
                               <TextField fx:id="textfieldAutoStartMinutes" maxWidth="70.0" minWidth="50.0"
                                          prefWidth="60.0" GridPane.columnIndex="1" GridPane.rowIndex="0" />

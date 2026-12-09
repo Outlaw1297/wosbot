@@ -33,16 +33,26 @@ class IntelligenceRoutineExecuteAllFillTest {
     @Test
     void markersStayAvailableWhenExecuteAllIsNotBlue() {
         assertEquals(IntelligenceRoutine.IntelDispatch.EXECUTE_ALL,
-                IntelligenceRoutine.chooseIntelDispatch(IntelligenceRoutine.ExecuteAllState.ACTIVE, true));
+                IntelligenceRoutine.chooseIntelDispatch(IntelligenceRoutine.ExecuteAllState.ACTIVE, true, false));
         assertEquals(IntelligenceRoutine.IntelDispatch.MANUAL,
-                IntelligenceRoutine.chooseIntelDispatch(IntelligenceRoutine.ExecuteAllState.UNKNOWN, true));
+                IntelligenceRoutine.chooseIntelDispatch(IntelligenceRoutine.ExecuteAllState.UNKNOWN, true, false));
         assertEquals(IntelligenceRoutine.IntelDispatch.MANUAL,
-                IntelligenceRoutine.chooseIntelDispatch(IntelligenceRoutine.ExecuteAllState.EXHAUSTED, true));
+                IntelligenceRoutine.chooseIntelDispatch(IntelligenceRoutine.ExecuteAllState.EXHAUSTED, true, false));
         assertEquals(IntelligenceRoutine.IntelDispatch.MANUAL,
-                IntelligenceRoutine.chooseIntelDispatch(IntelligenceRoutine.ExecuteAllState.ABSENT, true));
+                IntelligenceRoutine.chooseIntelDispatch(IntelligenceRoutine.ExecuteAllState.ABSENT, true, false));
         assertEquals(IntelligenceRoutine.IntelDispatch.FINISHED,
-                IntelligenceRoutine.chooseIntelDispatch(IntelligenceRoutine.ExecuteAllState.EXHAUSTED, false));
+                IntelligenceRoutine.chooseIntelDispatch(IntelligenceRoutine.ExecuteAllState.EXHAUSTED, false, false));
         assertEquals(IntelligenceRoutine.IntelDispatch.REREAD,
-                IntelligenceRoutine.chooseIntelDispatch(IntelligenceRoutine.ExecuteAllState.UNKNOWN, false));
+                IntelligenceRoutine.chooseIntelDispatch(IntelligenceRoutine.ExecuteAllState.UNKNOWN, false, false));
+    }
+
+    @Test
+    void greenClaimAllBeatsManualMarkersWhenExecuteAllIsNotBlue() {
+        assertEquals(IntelligenceRoutine.IntelDispatch.CLAIM,
+                IntelligenceRoutine.chooseIntelDispatch(
+                        IntelligenceRoutine.ExecuteAllState.EXHAUSTED, true, true));
+        assertEquals(IntelligenceRoutine.IntelDispatch.EXECUTE_ALL,
+                IntelligenceRoutine.chooseIntelDispatch(
+                        IntelligenceRoutine.ExecuteAllState.ACTIVE, true, true));
     }
 }

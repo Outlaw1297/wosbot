@@ -53,7 +53,11 @@ public class TaskRegistrations {
             case CITY_UPGRADE_FURNACE -> new UpgradeBuildingsRoutine(profile, type);
             case CITY_UPGRADE_PRIORITISE_FURNACE -> new PrioritiseFurnaceRoutine(profile, type);
             case CITY_SURVIVORS -> new NewSurvivorsRoutine(profile, type);
+            case CITY_SHIELD_MAINTAIN -> new CityShieldMaintainRoutine(profile, type);
+            case CITY_SHIELD_EVENT -> new CityShieldEventRoutine(profile, type);
             case TRAINING_TROOPS -> new TrainingRoutine(profile, type);
+            case HEAL_TROOPS -> new HealTroopsRoutine(profile, type);
+            case ENLISTMENT -> new EnlistmentRoutine(profile, type);
             case RESEARCH -> new ResearchRoutine(profile, type);
 
             // Dailies

@@ -4,7 +4,10 @@ import dev.frostguard.api.configs.ConfigurationKeyEnum;
 import dev.frostguard.api.domain.AccountDescriptor;
 import dev.frostguard.api.domain.ProfileTagData;
 
+import java.util.Collection;
 import java.util.List;
+import java.util.Map;
+import java.util.Optional;
 
 // Profile CRUD operations and listener registration hooks exposed to the UI layer.
 public interface ProfileServiceInterface {
@@ -20,6 +23,14 @@ public interface ProfileServiceInterface {
     boolean removeAccount(AccountDescriptor profile);
 
     boolean applyBulkUpdate(AccountDescriptor templateAccount);
+
+    /**
+     * Applies allowlisted config values to the given profiles. Optionally updates
+     * each target's enabled flag. Never changes identity fields.
+     */
+    boolean applyConfigTemplate(Collection<Long> targetProfileIds,
+            Map<ConfigurationKeyEnum, String> configs,
+            Optional<Boolean> profileEnabled);
 
     List<String> fetchProfileTags();
 

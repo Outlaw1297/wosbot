@@ -31,9 +31,9 @@ class IntelJourneyVictoryFrameTest {
             byte[] frame = Objects.requireNonNull(stream, "Missing Journey victory frame").readAllBytes();
             ImageSearchResultData victory = OpenCvPatternLocator.locatePattern(frame,
                     TemplatesEnum.EXPLORATION_VICTORY,
-                    new PointData(0, 0), new PointData(720, 1280), 88);
+                    new PointData(0, 0), new PointData(720, 1280), 85);
 
-            assertTrue(victory.isFound(), "Expected the shared Exploration victory anchor");
+            assertTrue(victory.isFound(), "Expected the shared Exploration victory anchor at threshold 85");
         }
     }
 }

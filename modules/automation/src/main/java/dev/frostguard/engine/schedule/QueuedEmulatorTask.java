@@ -15,7 +15,9 @@ public class QueuedEmulatorTask implements Comparable<QueuedEmulatorTask> {
 
     public QueuedEmulatorTask(Thread workerThread, AccountDescriptor profile, long turnOrder) {
         this.workerThread = workerThread;
-        this.schedulingPriority = profile.getPriority();
+        long base = profile.getPriority() == null ? 0L : profile.getPriority();
+        // Near-expiry city shield accounts jump ahead of normal profile priority.
+        this.schedulingPriority = base + CityShieldSchedule.slotPriorityBoost(profile);
         this.associatedProfileId = profile.getId();
         this.arrivalTimestampNs = System.nanoTime();
         this.targetDeviceIndex = profile.getEmulatorNumber();

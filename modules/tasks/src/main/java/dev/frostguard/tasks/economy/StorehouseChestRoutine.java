@@ -162,11 +162,13 @@ public class StorehouseChestRoutine extends DelayedTask {
         tapInside(STOREHOUSE_VISIBLE_BUILDING_AREA.topLeft(), STOREHOUSE_VISIBLE_BUILDING_AREA.bottomRight());
         sleepTask(STOREHOUSE_SELECTION_SETTLE_MILLIS);
 
+        // Night/scaffold title bars score about 81-83 against the selected crop;
+        // 85 rejected real open frames while the Details/Upgrade panel was visible.
         ImageSearchResultData selected = templateSearchHelper.locatePattern(
                 TemplatesEnum.STOREHOUSE_SELECTED_CURRENT,
                 SearchConfig.builder()
                         .withArea(STOREHOUSE_TITLE_AREA)
-                        .withThreshold(85)
+                        .withThreshold(78)
                         .withMaxAttempts(3)
                         .withDelay(300L)
                         .build());
@@ -222,7 +224,18 @@ public class StorehouseChestRoutine extends DelayedTask {
                     + (pendingAgnesStamina == null ? "unreadable" : pendingAgnesStamina));
             logInfo("Stamina Claim button confirmed. Claiming the reward.");
             tapInside(claimButton);
-            sleepTask(4_000);
+            sleepTask(1_500);
+            // Cap/reject leaves A Warm Welcome open; city-anchor scans then look unknown.
+            if (isStaminaRewardDialogVisible()) {
+                logInfo("Storehouse stamina Claim left the reward dialog open. Dismissing with Back.");
+                pressBack();
+                sleepTask(CLAIM_CLOSE_SETTLE_MILLIS);
+                captureInterfaceFailure("stamina-claim-rejected");
+                // Known refuse (cap/reject): defer stamina for this visit and read cooldown
+                // instead of a five-minute hot retry while the can remains visible.
+                return StorehouseVisitFlow.CollectionState.DEFERRED;
+            }
+            sleepTask(2_500);
             StorehouseVisitFlow.CollectionState confirmation = confirmBubbleDisappeared(
                     candidate, StorehouseBubbleDetector.Kind.STAMINA);
             if (confirmation == StorehouseVisitFlow.CollectionState.CONFIRMED) {
@@ -271,8 +284,15 @@ public class StorehouseChestRoutine extends DelayedTask {
 
     private StorehouseVisitFlow.Observation<StorehouseBubbleDetector.Candidate> observeBubble(
             StorehouseBubbleDetector.Kind kind, AreaData area) {
-        ImageSearchResultData cityAnchor = templateSearchHelper.locatePattern(
-                TemplatesEnum.GAME_HOME_FURNACE, SearchConfigConstants.DEFAULT_SINGLE);
+        ImageSearchResultData cityAnchor = locateCityAnchor();
+        if (cityAnchor == null || !cityAnchor.isFound()) {
+            // Overnight frames often had Schedule Overview covering the furnace.
+            logInfo("Storehouse city anchor missing before " + kind.name().toLowerCase(Locale.ROOT)
+                    + " scan; dismissing one overlay and rechecking.");
+            pressBack();
+            sleepTask(CLAIM_CLOSE_SETTLE_MILLIS);
+            cityAnchor = locateCityAnchor();
+        }
         if (cityAnchor == null || !cityAnchor.isFound()) {
             captureInterfaceFailure(kind.name().toLowerCase(Locale.ROOT) + "-scan-not-in-city");
             logWarning("Storehouse " + kind.name().toLowerCase(Locale.ROOT)
@@ -369,6 +389,14 @@ public class StorehouseChestRoutine extends DelayedTask {
                 .build());
     }
 
+    private boolean isStaminaRewardDialogVisible() {
+        ImageSearchResultData title = locateStaminaDialogTemplate(
+                TemplatesEnum.STOREHOUSE_STAMINA_REWARD_TITLE,
+                STAMINA_REWARD_TITLE_AREA,
+                REWARD_TITLE_THRESHOLD);
+        return title != null && title.isFound();
+    }
+
     private boolean isStaminaTooltipVisible() {
         ImageSearchResultData tooltipTitle = locateStaminaDialogTemplate(
                 TemplatesEnum.STOREHOUSE_STAMINA_TOOLTIP_TITLE,
@@ -420,6 +448,11 @@ public class StorehouseChestRoutine extends DelayedTask {
                 settings,
                 GameTimeUtils::isAcceptedFormat,
                 text -> text);
+    }
+
+    private ImageSearchResultData locateCityAnchor() {
+        return templateSearchHelper.locatePattern(
+                TemplatesEnum.GAME_HOME_FURNACE, SearchConfigConstants.DEFAULT_SINGLE);
     }
 
     private void captureInterfaceFailure(String situation) {

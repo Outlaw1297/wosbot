@@ -16,6 +16,7 @@ import dev.frostguard.api.domain.RawImageData;
 import dev.frostguard.engine.schedule.DelayedTask;
 import dev.frostguard.engine.schedule.LaunchPoint;
 import dev.frostguard.engine.nav.SidebarDestination;
+import dev.frostguard.engine.nav.SidebarRowLookup;
 import dev.frostguard.engine.helper.TemplateSearchHelper.SearchConfig;
 import dev.frostguard.tasks.diagnostics.TaskControlSignals;
 import dev.frostguard.tasks.diagnostics.TaskDiagnosticSnapshots;
@@ -50,8 +51,12 @@ public class LifeEssenceCaringRoutine extends DelayedTask {
 		// Load configuration
 		loadConfiguration();
 
-		// Navigate to Life Essence menu
-		if (!navigateToLifeEssenceMenu()) {
+		// Navigate to Life Essence menu. null means the absent-row park already ran.
+		Boolean reached = navigateToLifeEssenceMenu();
+		if (reached == null) {
+			return;
+		}
+		if (!reached) {
 			logWarning("Failed to navigate to Life Essence menu. Retrying in " + retryOffsetMinutes + " minutes.");
 			reschedule(LocalDateTime.now().plusMinutes(retryOffsetMinutes));
 			return;
@@ -107,12 +112,27 @@ public class LifeEssenceCaringRoutine extends DelayedTask {
 	 * 
 	 * Navigation flow:
 	 * Uses the shared sidebar navigator to select Daily, locate the Life Essence row,
-	 * and tap the Go control associated with that detected row.
+	 * and tap the Go control associated with that detected row. A genuine absent row
+	 * parks for six hours instead of the short caring retry offset.
 	 * 
-	 * @return true if navigation successful, false otherwise
+	 * @return {@code true} when the island opened, {@code false} for a transient open
+	 *         failure, or {@code null} when the absent-row park already rescheduled
 	 */
-	private boolean navigateToLifeEssenceMenu() {
+	private Boolean navigateToLifeEssenceMenu() {
 		logInfo("Navigating to Life Essence menu");
+		SidebarRowLookup row = navigationHelper.findSidebarDestinationRowWithStatus(
+				SidebarDestination.LIFE_ESSENCE);
+		if (row.status() == SidebarRowLookup.Status.DESTINATION_ABSENT) {
+			LocalDateTime retryAt = LifeEssenceSchedule.absentRowPark(LocalDateTime.now());
+			String snapshot = TaskDiagnosticSnapshots.capture(
+					emuManager, EMULATOR_NUMBER, "lifeessencecaring", "row-absent");
+			logInfo("Life Essence row is absent from the Daily sidebar. Next check at "
+					+ retryAt
+					+ (snapshot.isBlank() ? "" : "; " + snapshot) + ".");
+			reschedule(retryAt);
+			navigationHelper.closeSidebar();
+			return null;
+		}
 		return navigationHelper.navigateToSidebarDestination(SidebarDestination.LIFE_ESSENCE);
 	}
 

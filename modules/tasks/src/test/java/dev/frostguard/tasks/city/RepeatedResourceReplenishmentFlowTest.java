@@ -51,6 +51,18 @@ class RepeatedResourceReplenishmentFlowTest {
     }
 
     @Test
+    void parksWhenObtainMoreShowsGreyReplenishAll() {
+        ScriptedUi ui = new ScriptedUi(states(State.OBTAIN, State.READY));
+        ui.classifyAs = ReplenishAllButton.State.DISABLED;
+
+        var result = RepeatedResourceReplenishmentFlow.run(ui, 4);
+
+        assertEquals(RepeatedResourceReplenishmentFlow.Outcome.REPLENISH_DISABLED, result.outcome());
+        assertTrue(result.resourceShortfall());
+        assertEquals(0, ui.confirmations);
+    }
+
+    @Test
     void stopsInsteadOfLoopingForeverWhenResourceDialogRemains() {
         ScriptedUi ui = new ScriptedUi(states(
                 State.REPLENISH, State.REPLENISH, State.REPLENISH, State.REPLENISH, State.REPLENISH));
@@ -77,6 +89,7 @@ class RepeatedResourceReplenishmentFlowTest {
         private State current;
         private int obtainScreensOpened;
         private int confirmations;
+        private ReplenishAllButton.State classifyAs = ReplenishAllButton.State.ABSENT;
 
         private ScriptedUi(Queue<State> states) {
             this.states = states;
@@ -103,6 +116,11 @@ class RepeatedResourceReplenishmentFlowTest {
         public void replenishAndConfirm(PointData point) {
             confirmations++;
             advance();
+        }
+
+        @Override
+        public ReplenishAllButton.State classifyReplenishAll() {
+            return classifyAs;
         }
 
         private void advance() {

@@ -144,6 +144,21 @@ class ProfileManagerActionControllerTest {
 		}
 
 		@Override
+		public boolean applyConfigTemplate(java.util.Collection<Long> targetProfileIds,
+				java.util.Map<dev.frostguard.api.configs.ConfigurationKeyEnum, String> configs,
+				java.util.Optional<Boolean> profileEnabled) {
+			if (targetProfileIds == null) {
+				return false;
+			}
+			for (Long profileId : targetProfileIds) {
+				if (failingProfileIds.contains(profileId)) {
+					return false;
+				}
+			}
+			return true;
+		}
+
+		@Override
 		public List<String> getTags() {
 			return List.of();
 		}

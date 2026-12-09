@@ -38,6 +38,7 @@ public abstract class EmulatorInstance {
     private final ConcurrentHashMap<String, Boolean>      runCache  = new ConcurrentHashMap<>();
     private final ConcurrentHashMap<String, Long>         runExpiry = new ConcurrentHashMap<>();
     private final ConcurrentHashMap<String, RawImageData> lastFrame = new ConcurrentHashMap<>();
+    private final ConcurrentHashMap<String, Long> lastFrameCapturedAtMs = new ConcurrentHashMap<>();
     private final ReentrantLock bridgeMtx = new ReentrantLock();
 
     protected abstract String  getDeviceSerial(String idx);
@@ -268,6 +269,8 @@ public abstract class EmulatorInstance {
             System.arraycopy(raw, headerLength, px, 0, px.length);
             RawImageData frame = RawImageData.capture(px, w, h, bitsPerPixel);
             lastFrame.put(idx, frame);
+            lastFrameCapturedAtMs.put(idx, System.currentTimeMillis());
+            ScreencapMetrics.recordCapture();
             return frame;
         } catch (Exception e) {
             if (e instanceof InterruptedException) {
@@ -462,6 +465,18 @@ public abstract class EmulatorInstance {
             boolean reuseFrame, Supplier<RawImageData> capture) {
         RawImageData cached = reuseFrame ? frames.get(idx) : null;
         return cached != null ? cached : capture.get();
+    }
+
+    public RawImageData peekLastFrame(String idx) {
+        return lastFrame.get(idx);
+    }
+
+    public long lastFrameAgeMs(String idx) {
+        Long capturedAt = lastFrameCapturedAtMs.get(idx);
+        if (capturedAt == null) {
+            return Long.MAX_VALUE;
+        }
+        return Math.max(0L, System.currentTimeMillis() - capturedAt);
     }
 
     protected int getColorComponent(RawImage img, int base, int bit) {

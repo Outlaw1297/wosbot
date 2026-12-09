@@ -9,9 +9,11 @@ import dev.frostguard.api.domain.PointData;
 import dev.frostguard.api.domain.AccountDescriptor;
 import dev.frostguard.engine.error.StopExecutionException;
 import dev.frostguard.engine.nav.SidebarDestination;
+import dev.frostguard.engine.nav.SidebarRowLookup;
 import dev.frostguard.engine.schedule.DelayedTask;
 import dev.frostguard.engine.schedule.LaunchPoint;
 import dev.frostguard.engine.nav.SearchConfigConstants;
+import dev.frostguard.tasks.diagnostics.TaskDiagnosticSnapshots;
 
 import java.time.LocalDateTime;
 import java.time.Duration;
@@ -106,8 +108,6 @@ public class TundraTrekAutoRoutine extends DelayedTask {
 
         try {
             if (!navigateToTundraMenu()) {
-                holdForRetry(Duration.ofMinutes(10),
-                        "Tundra Trek row button did not open the trek");
                 return;
             }
 
@@ -124,8 +124,13 @@ public class TundraTrekAutoRoutine extends DelayedTask {
                 return;
             }
 
-            holdForRetry(Duration.ofMinutes(10),
-                    "Idle and Auto were both unavailable on the trek screen");
+            LocalDateTime retryAt = TundraTrekSchedule.controlsUnavailablePark(LocalDateTime.now());
+            String snapshot = TaskDiagnosticSnapshots.capture(
+                    emuManager, EMULATOR_NUMBER, "tundratrek", "idle-auto-unavailable");
+            logWarning("Idle and Auto were both unavailable on the trek screen. Next check at "
+                    + retryAt.format(DATETIME_FORMATTER)
+                    + (snapshot.isBlank() ? "" : "; " + snapshot) + ".");
+            reschedule(retryAt);
         } catch (StopExecutionException ex) {
             throw ex;
         } catch (Exception e) {
@@ -135,12 +140,33 @@ public class TundraTrekAutoRoutine extends DelayedTask {
     }
 
     /**
-     * Navigate to the Tundra Trek menu
+     * Opens Trek from the Daily blue Go control. A missing row parks for six hours;
+     * a found row that does not open still retries shortly with a nav snapshot.
      */
     private boolean navigateToTundraMenu() {
         logInfo("Opening Tundra Trek from the Daily row button");
+        SidebarRowLookup row = navigationHelper.findSidebarDestinationRowWithStatus(
+                SidebarDestination.TUNDRA_TREK);
+        if (row.status() == SidebarRowLookup.Status.DESTINATION_ABSENT) {
+            LocalDateTime retryAt = TundraTrekSchedule.absentRowPark(LocalDateTime.now());
+            String snapshot = TaskDiagnosticSnapshots.capture(
+                    emuManager, EMULATOR_NUMBER, "tundratrek", "row-absent");
+            logInfo("Tundra Trek row is absent from the Daily sidebar. Next check at "
+                    + retryAt.format(DATETIME_FORMATTER)
+                    + (snapshot.isBlank() ? "" : "; " + snapshot) + ".");
+            reschedule(retryAt);
+            navigationHelper.closeSidebar();
+            return false;
+        }
         // The left row icon does not open the trek. The blue arrow on that row does.
         if (!navigationHelper.navigateToSidebarDestination(SidebarDestination.TUNDRA_TREK)) {
+            LocalDateTime retryAt = TundraTrekSchedule.openFailedRetry(LocalDateTime.now());
+            String snapshot = TaskDiagnosticSnapshots.capture(
+                    emuManager, EMULATOR_NUMBER, "tundratrek", "row-open-failed");
+            logWarning("Tundra Trek row button did not open the trek. Next check at "
+                    + retryAt.format(DATETIME_FORMATTER)
+                    + (snapshot.isBlank() ? "" : "; " + snapshot) + ".");
+            reschedule(retryAt);
             return false;
         }
         logInfo("Daily Tundra Trek button opened the trek screen");

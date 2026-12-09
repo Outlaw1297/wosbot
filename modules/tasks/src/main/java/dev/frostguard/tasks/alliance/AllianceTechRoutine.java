@@ -14,6 +14,7 @@ import dev.frostguard.engine.nav.SearchConfigConstants;
 import dev.frostguard.engine.schedule.DelayedTask;
 import dev.frostguard.engine.schedule.LaunchPoint;
 import dev.frostguard.engine.schedule.TaskQueue;
+import dev.frostguard.tasks.diagnostics.TaskDiagnosticSnapshots;
 import java.time.LocalDateTime;
 
 public class AllianceTechRoutine extends DelayedTask {
@@ -55,8 +56,6 @@ private static final int MIN_OFFSET_MINUTES_FLOOR = 10;
 private static final int DEFAULT_OFFSET_MINUTES_VALUE = Integer.parseInt(
 			ConfigurationKeyEnum.ALLIANCE_TECH_OFFSET_INT.getDefaultValue());
 
-private static final int ERROR_RETRY_MINUTES_VALUE = 10;
-
 private static final OcrSettingsData COIN_COUNT_OCR_SETTINGS_VALUE = OcrSettingsData.assembler()
 			.charWhitelist("0123456789")
 			.textLayout(OcrSettingsData.TextLayout.SINGLE_LINE)
@@ -77,12 +76,26 @@ public AllianceTechRoutine(AccountDescriptor profile, TpDailyTaskEnum tpDailyTas
 		hydrateConfiguration();
 
 		if (!reachTechMenu()) {
-			manageTaskFailure("Failed to navigate to Alliance Tech menu");
+			LocalDateTime retryAt = AllianceTechSchedule.navFailedRetry(LocalDateTime.now());
+			String snapshot = TaskDiagnosticSnapshots.capture(
+					emuManager, EMULATOR_NUMBER, "alliancetech", "nav-failed");
+			logWarning(routineLogAllianceTechLine(
+					"Failed to navigate to Alliance Tech menu. Next check at "
+							+ retryAt.format(DATETIME_FORMATTER)
+							+ (snapshot.isBlank() ? "" : "; " + snapshot) + "."));
+			reschedule(retryAt);
 			return;
 		}
 
 		if (!locateDonationButton()) {
-			manageTaskFailure("Thumbs-up donation button not found");
+			LocalDateTime retryAt = AllianceTechSchedule.thumbsAbsentPark(LocalDateTime.now());
+			String snapshot = TaskDiagnosticSnapshots.capture(
+					emuManager, EMULATOR_NUMBER, "alliancetech", "thumbs-absent");
+			logWarning(routineLogAllianceTechLine(
+					"Thumbs-up donation button not found after scanning all Tech trees. Next check at "
+							+ retryAt.format(DATETIME_FORMATTER)
+							+ (snapshot.isBlank() ? "" : "; " + snapshot) + "."));
+			reschedule(retryAt);
 			return;
 		}
 
@@ -183,7 +196,6 @@ private boolean locateDonationButton() {
 			return true;
 		}
 
-		logWarning(routineLogAllianceTechLine("Thumbs-up donation button not detected after scanning all Tech trees"));
 		return false;
 	}
 
@@ -295,15 +307,6 @@ private void reachCoinsDisplay() {
 				1000
 
 		);
-	}
-
-private void manageTaskFailure(String reason) {
-		logWarning(routineLogAllianceTechLine("Routine pass did not complete: " + reason));
-
-		LocalDateTime retryTime = LocalDateTime.now().plusMinutes(ERROR_RETRY_MINUTES_VALUE);
-		reschedule(retryTime);
-
-		logInfo(routineLogAllianceTechLine("Task rescheduled to retry in " + ERROR_RETRY_MINUTES_VALUE + " minutes"));
 	}
 
 private boolean reachTechMenu() {

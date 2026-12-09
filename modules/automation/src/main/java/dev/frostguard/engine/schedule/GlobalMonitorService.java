@@ -111,18 +111,37 @@ public class GlobalMonitorService {
 
     // ── monitoring loop ─────────────────────────────────────────────
 
+    /** Reuse a task screencap when it is still fresh enough for preempt/inject rules. */
+    private static final long FRESH_FRAME_MAX_AGE_MS = 1_500L;
+
     private void runCycle() {
+        var slotted = controller.slottedDeviceIndexes();
+        var reserved = controller.reservedHandoffDeviceIndexes();
         for (MonitoredEntry entry : monitoredProfiles.values()) {
             try {
                 String devIdx = entry.profile.getEmulatorNumber();
-                if (!controller.isRunning(devIdx)) continue;
-                RawImageData frame = controller.captureScreen(devIdx);
+                if (!shouldMonitorDevice(devIdx, controller.isRunning(devIdx), slotted, reserved)) {
+                    continue;
+                }
+                RawImageData frame = controller.captureScreenOrReuse(devIdx, FRESH_FRAME_MAX_AGE_MS);
                 processPreemptionRules(entry, frame);
                 processInjectionRules(entry, frame);
             } catch (Exception ex) {
                 log.warn("Monitor tick error [{}]: {}", entry.profile.getId(), ex.getMessage());
             }
         }
+    }
+
+    /** Package-visible for unit tests: only leased/reserved running devices are captured. */
+    static boolean shouldMonitorDevice(
+            String deviceIndex,
+            boolean running,
+            java.util.Set<String> slottedDevices,
+            java.util.Set<String> reservedDevices) {
+        if (deviceIndex == null || deviceIndex.isBlank() || !running) {
+            return false;
+        }
+        return slottedDevices.contains(deviceIndex) || reservedDevices.contains(deviceIndex);
     }
 
     private void processPreemptionRules(MonitoredEntry entry, RawImageData frame) {

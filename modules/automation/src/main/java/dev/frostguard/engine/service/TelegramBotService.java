@@ -45,16 +45,21 @@ import java.util.ArrayList;
 /**
  * Telegram Bot integration service.
  *
- * Polls the Telegram Bot API using long-polling and reacts to commands from an
- * authorised chat ID. Runs entirely on a background daemon virtual thread —
- * no inbound port / firewall change required.
+ * Receives commands via {@link WatcherCommandServer} (forwarded by
+ * TelegramWatcher) and replies through the Telegram Bot API. The same local
+ * server also exposes the Frostguard control API for Sentinel.
  *
  * Supported commands (case-insensitive):
  * /start or /startbot → launch the bot automation
  * /stop or /stopbot → stop the bot automation
- * /status → reply with current running state
+ * /status → compact fleet summary (enabled accounts + running/next tasks)
+ * /queue → account picker, then one account queue page
+ * /stats → per-account statistics (split safely under Telegram's size limit)
  */
 public class TelegramBotService implements BotStateListener {
+
+    /** Telegram hard limit; keep a margin for markup. */
+    private static final int TELEGRAM_TEXT_LIMIT = 3500;
 
     private static final Logger logger = LoggerFactory.getLogger(TelegramBotService.class);
     private static final String API_BASE = "https://api.telegram.org/bot";
@@ -103,31 +108,36 @@ public class TelegramBotService implements BotStateListener {
      * @param allowedChatId The only Telegram chat-ID that is allowed to issue commands
      */
     public synchronized void start(String token, long allowedChatId) {
-        if (commandServer != null) {
-            logger.info("TelegramBotService already running – restarting with new credentials");
-            stop();
-        }
         if (token == null || token.isBlank()) {
-            logger.warn("TelegramBotService: token is blank, not starting");
+            logger.warn("TelegramBotService: token is blank, starting control API only");
+            startControlServer();
             return;
         }
-        this.token         = token.trim();
+        this.token = token.trim();
         this.allowedChatId = allowedChatId;
+        startControlServer();
+        Thread.ofVirtual().start(this::registerBotCommands);
+        logger.info("TelegramBotService started (chat-ID: {}, local-port: {})",
+                allowedChatId, readLocalPort());
+    }
 
+    /**
+     * Starts the localhost control server (Telegram bridge + {@code /api/v1/*})
+     * without requiring a Telegram token. Safe to call repeatedly.
+     */
+    public synchronized void startControlServer() {
+        if (commandServer != null && commandServer.isRunning()) {
+            return;
+        }
         int port = readLocalPort();
         commandServer = new WatcherCommandServer(port, this);
         try {
             commandServer.start();
+            logger.info("Local control server listening on 127.0.0.1:{}", port);
         } catch (IOException e) {
             logger.error("Failed to start WatcherCommandServer on port {}: {}", port, e.getMessage());
             commandServer = null;
-            return;
         }
-
-        // Register /commands in Telegram's command menu
-        Thread.ofVirtual().start(this::registerBotCommands);
-
-        logger.info("TelegramBotService started (chat-ID: {}, local-port: {})", allowedChatId, port);
     }
 
     /** Stop the command server gracefully. */
@@ -141,6 +151,11 @@ public class TelegramBotService implements BotStateListener {
 
     public boolean isRunning() {
         return commandServer != null && commandServer.isRunning();
+    }
+
+    /** Whether the automation engine is currently running. */
+    public boolean isAutomationRunning() {
+        return botCurrentlyRunning;
     }
 
     /** Asks the local command server to identify this workspace. */
@@ -197,6 +212,7 @@ public class TelegramBotService implements BotStateListener {
      * The {@code text} parameter is already lower-cased and trimmed.
      */
     public void handleTextCommand(long chatId, String text) {
+        text = normalizeIncomingCommand(text);
         if (text.startsWith("/start") || text.startsWith("/startbot") || text.contains("start bot")) {
             if (botCurrentlyRunning) {
                 sendMessage(chatId, "⚙️ Bot is already running.");
@@ -220,26 +236,72 @@ public class TelegramBotService implements BotStateListener {
                     }
                 });
             }
-        } else if (text.startsWith("/status") || text.contains("status")) {
-            sendMessage(chatId, botCurrentlyRunning ? "✅ Bot is *running*." : "🔴 Bot is *stopped*.");
-        } else if (text.startsWith("/screenshot") || text.contains("screenshot")) {
+        } else if (text.startsWith("/status") || textContainsKeyword(text, "status")) {
+            // Acknowledge immediately so a slow fleet snapshot never looks like a dead command.
+            sendPlainMessage(chatId, "⏳ Checking fleet status…");
+            Thread.ofVirtual().start(() -> handleStatusCommand(chatId, -1L));
+        } else if (text.startsWith("/screenshot") || textContainsKeyword(text, "screenshot")) {
             sendMessage(chatId, "📸 Capturing screenshot...");
             Thread.ofVirtual().start(() -> sendScreenshot(chatId));
-        } else if (text.startsWith("/queue") || text.contains("queue")) {
-            Thread.ofVirtual().start(() -> handleTaskQueue(chatId));
-        } else if (text.startsWith("/stats") || text.contains("stats")) {
-            Thread.ofVirtual().start(() -> handleStatsCommand(chatId));
-        } else if (text.startsWith("/logs") || text.contains("logs")) {
+        } else if (text.startsWith("/queue") || textContainsKeyword(text, "queue")) {
+            Thread.ofVirtual().start(() -> handleTaskQueue(chatId, -1L));
+        } else if (text.startsWith("/stats") || textContainsKeyword(text, "stats")) {
+            Thread.ofVirtual().start(() -> handleStatsCommand(chatId, -1L, null));
+        } else if (text.startsWith("/logs") || textContainsKeyword(text, "logs")) {
             Thread.ofVirtual().start(() -> handleLogsCommand(chatId));
-        } else if (text.startsWith("/profiles") || text.contains("profiles")) {
+        } else if (text.startsWith("/profiles") || textContainsKeyword(text, "profiles")) {
             Thread.ofVirtual().start(() -> handleProfilesCommand(chatId, -1L));
-        } else if (text.startsWith("/reboot") || text.contains("reboot")) {
+        } else if (text.startsWith("/reboot") || textContainsKeyword(text, "reboot")) {
             Thread.ofVirtual().start(() -> handleRebootCommand(chatId));
-        } else if (text.startsWith("/help") || text.contains("help")) {
+        } else if (text.startsWith("/help") || textContainsKeyword(text, "help")) {
             sendMessage(chatId, buildHelpMessage());
         } else {
             logger.debug("TelegramBotService: unrecognised command '{}' from chat {}", text, chatId);
         }
+    }
+
+    /** Strip {@code /command@bot} suffixes Telegram attaches from the slash menu. */
+    static String normalizeIncomingCommand(String text) {
+        if (text == null) {
+            return "";
+        }
+        String normalized = text.trim().toLowerCase();
+        if (!normalized.startsWith("/")) {
+            return normalized;
+        }
+        int at = normalized.indexOf('@');
+        if (at <= 1) {
+            return normalized;
+        }
+        int space = normalized.indexOf(' ');
+        if (space < 0) {
+            return normalized.substring(0, at);
+        }
+        if (at < space) {
+            return normalized.substring(0, at) + normalized.substring(space);
+        }
+        return normalized;
+    }
+
+    /** Match keyboard labels like "STATUS" without treating "/stats" as status. */
+    static boolean textContainsKeyword(String text, String keyword) {
+        if (text == null || keyword == null || keyword.isBlank()) {
+            return false;
+        }
+        String lower = text.toLowerCase();
+        String key = keyword.toLowerCase();
+        if (lower.equals(key) || lower.endsWith(" " + key) || lower.startsWith(key + " ")) {
+            return true;
+        }
+        // Emoji keyboard labels: "📈 STATS"
+        int idx = lower.lastIndexOf(key);
+        if (idx < 0) {
+            return false;
+        }
+        boolean boundaryBefore = idx == 0 || !Character.isLetterOrDigit(lower.charAt(idx - 1));
+        int after = idx + key.length();
+        boolean boundaryAfter = after >= lower.length() || !Character.isLetterOrDigit(lower.charAt(after));
+        return boundaryBefore && boundaryAfter;
     }
 
     /**
@@ -270,13 +332,13 @@ public class TelegramBotService implements BotStateListener {
             cmds.add(objectMapper.createObjectNode().put("command", "stopbot").put("description",
                     "Stop the automation routines"));
             cmds.add(objectMapper.createObjectNode().put("command", "status").put("description",
-                    "Show automation status"));
+                    "Fleet summary: running accounts and next tasks"));
             cmds.add(objectMapper.createObjectNode().put("command", "screenshot").put("description",
                     "Capture & send emulator screen"));
             cmds.add(objectMapper.createObjectNode().put("command", "queue").put("description",
-                    "Task queue with schedule/remove/run"));
+                    "Pick an account, then manage its queue"));
             cmds.add(objectMapper.createObjectNode().put("command", "stats").put("description",
-                    "Bot activity statistics per profile"));
+                    "Pick an account for activity statistics"));
             cmds.add(objectMapper.createObjectNode().put("command", "logs").put("description",
                     "Download log files"));
             cmds.add(objectMapper.createObjectNode().put("command", "profiles").put("description",
@@ -321,13 +383,13 @@ public class TelegramBotService implements BotStateListener {
                 + "⚙️ *Automation Control* _(requires app running)_\n"
                 + "`/startbot`    — Begin the automation routines\n"
                 + "`/stopbot`     — Pause the automation routines\n"
-                + "`/status`      — Show whether automation is running\n"
+                + "`/status`      — Fleet summary (running accounts + next tasks)\n"
                 + "`/reboot`      — Restart bot + emulators\n"
                 + "\n"
                 + "📊 *Monitoring & Info*\n"
                 + "`/screenshot`  — Capture & send emulator screen\n"
-                + "`/queue`       — Task queue (schedule / remove / run)\n"
-                + "`/stats`       — Bot activity statistics per profile\n"
+                + "`/queue`       — Pick an account, then manage its queue\n"
+                + "`/stats`       — Pick an account for activity statistics\n"
                 + "`/logs`        — Download the Frostguard log\n"
                 + "`/profiles`    — View & toggle profiles on/off\n"
                 + "\n"
@@ -588,21 +650,103 @@ public class TelegramBotService implements BotStateListener {
     /** Number of tasks displayed per page in the queue view. */
     private static final int QUEUE_PAGE_SIZE = 5;
 
-    private void handleTaskQueue(long chatId) {
+    private static final int STATUS_ACCOUNT_BUTTON_LIMIT = 40;
+
+    private void handleStatusCommand(long chatId, long messageId) {
+        try {
+            BotControlSnapshot.FleetStatus fleet = BotControlSnapshot.capture(botCurrentlyRunning);
+            String text = BotControlSnapshot.formatStatusText(fleet);
+            if (text.length() > TELEGRAM_TEXT_LIMIT) {
+                text = text.substring(0, TELEGRAM_TEXT_LIMIT - 20) + "\n… truncated";
+            }
+            ArrayNode kb = objectMapper.createArrayNode();
+            ArrayNode refreshRow = objectMapper.createArrayNode();
+            refreshRow.add(objectMapper.createObjectNode()
+                    .put("text", "🔄 Refresh")
+                    .put("callback_data", "st:refresh"));
+            kb.add(refreshRow);
+
+            List<BotControlSnapshot.AccountStatus> enabled = fleet.accounts().stream()
+                    .filter(BotControlSnapshot.AccountStatus::enabled)
+                    .limit(STATUS_ACCOUNT_BUTTON_LIMIT)
+                    .toList();
+            for (int i = 0; i < enabled.size(); i += 2) {
+                ArrayNode row = objectMapper.createArrayNode();
+                BotControlSnapshot.AccountStatus left = enabled.get(i);
+                row.add(objectMapper.createObjectNode()
+                        .put("text", "📋 " + truncateLabel(left.name(), 18))
+                        .put("callback_data", "qacc:" + left.id()));
+                if (i + 1 < enabled.size()) {
+                    BotControlSnapshot.AccountStatus right = enabled.get(i + 1);
+                    row.add(objectMapper.createObjectNode()
+                            .put("text", "📋 " + truncateLabel(right.name(), 18))
+                            .put("callback_data", "qacc:" + right.id()));
+                }
+                kb.add(row);
+            }
+            ObjectNode markup = objectMapper.createObjectNode();
+            markup.set("inline_keyboard", kb);
+            if (!sendOrEditPlainMessage(chatId, messageId, text, markup)) {
+                // Fall back without inline keyboard so the operator still gets a reply.
+                if (!sendOrEditPlainMessage(chatId, messageId, text, null)) {
+                    sendPlainMessage(chatId, text);
+                }
+            }
+        } catch (Exception e) {
+            logger.error("handleStatusCommand failed: {}", e.getMessage(), e);
+            sendPlainMessage(chatId, "❌ Error fetching status: " + String.valueOf(e.getMessage()));
+        }
+    }
+
+    private void handleTaskQueue(long chatId, long messageId) {
         try {
             List<AccountDescriptor> profiles = ProfileService.obtain().fetchAllAccounts();
             if (profiles == null || profiles.isEmpty()) {
                 sendMessage(chatId, "❌ No profiles configured.");
                 return;
             }
-            for (AccountDescriptor profile : profiles) {
-                TaskQueue queue = ScheduleService.obtain().getCoordinator().getQueue(profile.getId());
-                sendQueuePage(chatId, -1L, profile, queue, 0);
+            List<AccountDescriptor> enabled = profiles.stream()
+                    .filter(p -> Boolean.TRUE.equals(p.getEnabled()))
+                    .toList();
+            if (enabled.isEmpty()) {
+                sendMessage(chatId, "❌ No enabled profiles.");
+                return;
             }
+            if (enabled.size() == 1) {
+                AccountDescriptor profile = enabled.get(0);
+                TaskQueue queue = ScheduleService.obtain().getCoordinator().getQueue(profile.getId());
+                sendQueuePage(chatId, messageId, profile, queue, 0);
+                return;
+            }
+            sendQueueAccountHub(chatId, messageId, enabled);
         } catch (Exception e) {
             logger.error("handleTaskQueue failed: {}", e.getMessage(), e);
             sendMessage(chatId, "❌ Error fetching queue: " + e.getMessage());
         }
+    }
+
+    private void sendQueueAccountHub(long chatId, long messageId, List<AccountDescriptor> enabled) {
+        StringBuilder sb = new StringBuilder();
+        sb.append("Queue — pick an account\n");
+        sb.append(enabled.size()).append(" enabled accounts\n");
+        ArrayNode kb = objectMapper.createArrayNode();
+        for (int i = 0; i < enabled.size(); i += 2) {
+            ArrayNode row = objectMapper.createArrayNode();
+            AccountDescriptor left = enabled.get(i);
+            row.add(objectMapper.createObjectNode()
+                    .put("text", truncateLabel(left.getName(), 20))
+                    .put("callback_data", "qacc:" + left.getId()));
+            if (i + 1 < enabled.size()) {
+                AccountDescriptor right = enabled.get(i + 1);
+                row.add(objectMapper.createObjectNode()
+                        .put("text", truncateLabel(right.getName(), 20))
+                        .put("callback_data", "qacc:" + right.getId()));
+            }
+            kb.add(row);
+        }
+        ObjectNode markup = objectMapper.createObjectNode();
+        markup.set("inline_keyboard", kb);
+        sendOrEditPlainMessage(chatId, messageId, sb.toString().stripTrailing(), markup);
     }
 
     private static final DateTimeFormatter TIME_FMT = DateTimeFormatter.ofPattern("HH:mm");
@@ -710,6 +854,9 @@ public class TelegramBotService implements BotStateListener {
 
         // ── Navigation + Refresh row ──────────────────────────────────────────
         ArrayNode nav = objectMapper.createArrayNode();
+        nav.add(objectMapper.createObjectNode()
+                .put("text", "◄ Accounts")
+                .put("callback_data", "qhub"));
         if (totalPages > 1 && page > 0) {
             nav.add(objectMapper.createObjectNode()
                     .put("text", "◄ Prev")
@@ -822,6 +969,42 @@ public class TelegramBotService implements BotStateListener {
         }
         try {
             switch (parts[0]) {
+                case "st" -> {
+                    answerCallbackQuery(callbackId, "");
+                    handleStatusCommand(chatId, messageId);
+                }
+                case "qhub" -> {
+                    answerCallbackQuery(callbackId, "");
+                    handleTaskQueue(chatId, messageId);
+                }
+                case "qacc" -> {
+                    if (parts.length < 2) {
+                        answerCallbackQuery(callbackId, "");
+                        return;
+                    }
+                    answerCallbackQuery(callbackId, "");
+                    long profileId = Long.parseLong(parts[1]);
+                    AccountDescriptor profile = findProfile(profileId);
+                    if (profile == null) {
+                        sendMessage(chatId, "❌ Profile not found.");
+                        return;
+                    }
+                    TaskQueue queue = ScheduleService.obtain().getCoordinator().getQueue(profileId);
+                    sendQueuePage(chatId, messageId, profile, queue, 0);
+                }
+                case "sacc" -> {
+                    if (parts.length < 2) {
+                        answerCallbackQuery(callbackId, "");
+                        return;
+                    }
+                    answerCallbackQuery(callbackId, "");
+                    Long statsProfileId = Long.parseLong(parts[1]);
+                    handleStatsCommand(chatId, messageId, statsProfileId);
+                }
+                case "shub" -> {
+                    answerCallbackQuery(callbackId, "");
+                    handleStatsCommand(chatId, messageId, null);
+                }
                 case "pg" -> {
                     // Navigation: edit the existing message to show a different page
                     if (parts.length < 3) {
@@ -1099,42 +1282,179 @@ public class TelegramBotService implements BotStateListener {
         }
     }
 
-    private void handleStatsCommand(long chatId) {
+    private void handleStatsCommand(long chatId, long messageId, Long profileId) {
         try {
             List<AccountDescriptor> profiles = ProfileService.obtain().fetchAllAccounts();
             if (profiles == null || profiles.isEmpty()) {
                 sendMessage(chatId, "❌ No profiles configured.");
                 return;
             }
-            StringBuilder sb = new StringBuilder();
-            sb.append("📈 *Bot Statistics*\n");
-            sb.append("━━━━━━━━━━━━━━━━━━━━━━\n\n");
-            for (AccountDescriptor p : profiles) {
-                if (!p.getEnabled())
-                    continue;
-                sb.append("✨ *").append(escV2(p.getName())).append("*\n");
-                if (p.getCharacterName() != null && !p.getCharacterName().isEmpty()) {
-                    sb.append("👤 _").append(escV2(p.getCharacterName())).append("_\n");
-                }
+            List<AccountDescriptor> enabled = profiles.stream()
+                    .filter(p -> Boolean.TRUE.equals(p.getEnabled()))
+                    .toList();
+            if (enabled.isEmpty()) {
+                sendMessage(chatId, "❌ No enabled profiles.");
+                return;
+            }
 
-                dev.frostguard.api.domain.ProfilesData stats = StatisticsService.obtain().loadMetrics(p);
-                if (stats != null && stats.getCustomCounters() != null && !stats.getCustomCounters().isEmpty()) {
-                    sb.append("\n📊 *Activity:*\n");
-                    for (java.util.Map.Entry<String, Integer> entry : stats.getCustomCounters().entrySet()) {
-                        sb.append("  ▫️ *").append(escV2(entry.getKey())).append("*: `")
-                                .append(String.valueOf(entry.getValue())).append("`\n");
-                    }
-                }
-                sb.append("\n━━━━━━━━━━━━━━━━━━━━━━\n\n");
+            if (profileId == null && enabled.size() > 1) {
+                sendStatsAccountHub(chatId, messageId, enabled);
+                return;
             }
-            if (sb.toString().endsWith("\n\n━━━━━━━━━━━━━━━━━━━━━━\n\n")) {
-                sb.setLength(sb.length() - 25);
+
+            AccountDescriptor target = profileId == null
+                    ? enabled.get(0)
+                    : findProfile(profileId);
+            if (target == null || !Boolean.TRUE.equals(target.getEnabled())) {
+                sendMessage(chatId, "❌ Profile not found or disabled.");
+                return;
             }
-            sendOrEditMessage(chatId, -1L, sb.toString(), null, "MarkdownV2");
+
+            String text = buildStatsText(target);
+            ObjectNode markup = null;
+            if (enabled.size() > 1) {
+                ArrayNode kb = objectMapper.createArrayNode();
+                ArrayNode back = objectMapper.createArrayNode();
+                back.add(objectMapper.createObjectNode()
+                        .put("text", "◄ Accounts")
+                        .put("callback_data", "shub"));
+                kb.add(back);
+                markup = objectMapper.createObjectNode();
+                markup.set("inline_keyboard", kb);
+            }
+            if (!sendOrEditPlainMessage(chatId, messageId, text, markup)) {
+                sendMessage(chatId, "❌ Failed to send stats (message may be too long or Telegram rejected it).");
+            }
         } catch (Exception e) {
-            logger.error("handleStatsCommand failed: {}", e.getMessage());
-            sendMessage(chatId, "❌ Error retrieving stats.");
+            logger.error("handleStatsCommand failed: {}", e.getMessage(), e);
+            sendMessage(chatId, "❌ Error retrieving stats: " + e.getMessage());
         }
+    }
+
+    private void sendStatsAccountHub(long chatId, long messageId, List<AccountDescriptor> enabled) {
+        StringBuilder sb = new StringBuilder();
+        sb.append("Stats — pick an account\n");
+        sb.append(enabled.size()).append(" enabled accounts");
+        ArrayNode kb = objectMapper.createArrayNode();
+        for (int i = 0; i < enabled.size(); i += 2) {
+            ArrayNode row = objectMapper.createArrayNode();
+            AccountDescriptor left = enabled.get(i);
+            row.add(objectMapper.createObjectNode()
+                    .put("text", truncateLabel(left.getName(), 20))
+                    .put("callback_data", "sacc:" + left.getId()));
+            if (i + 1 < enabled.size()) {
+                AccountDescriptor right = enabled.get(i + 1);
+                row.add(objectMapper.createObjectNode()
+                        .put("text", truncateLabel(right.getName(), 20))
+                        .put("callback_data", "sacc:" + right.getId()));
+            }
+            kb.add(row);
+        }
+        ObjectNode markup = objectMapper.createObjectNode();
+        markup.set("inline_keyboard", kb);
+        sendOrEditPlainMessage(chatId, messageId, sb.toString(), markup);
+    }
+
+    private String buildStatsText(AccountDescriptor profile) {
+        StringBuilder sb = new StringBuilder();
+        sb.append("Stats · ").append(profile.getName()).append('\n');
+        if (profile.getCharacterName() != null && !profile.getCharacterName().isBlank()) {
+            sb.append(profile.getCharacterName()).append('\n');
+        }
+        sb.append('\n');
+
+        dev.frostguard.api.domain.ProfilesData stats = StatisticsService.obtain().loadMetrics(profile);
+        boolean wrote = false;
+        if (stats != null && stats.getCustomCounters() != null && !stats.getCustomCounters().isEmpty()) {
+            sb.append("Activity\n");
+            for (java.util.Map.Entry<String, Integer> entry : stats.getCustomCounters().entrySet()) {
+                sb.append("· ").append(entry.getKey()).append(": ").append(entry.getValue()).append('\n');
+            }
+            wrote = true;
+        }
+        if (stats != null && stats.getTaskStatistics() != null && !stats.getTaskStatistics().isEmpty()) {
+            if (wrote) {
+                sb.append('\n');
+            }
+            sb.append("Tasks\n");
+            for (java.util.Map.Entry<String, dev.frostguard.api.domain.JobMetrics> entry
+                    : stats.getTaskStatistics().entrySet()) {
+                dev.frostguard.api.domain.JobMetrics metrics = entry.getValue();
+                if (metrics == null) {
+                    continue;
+                }
+                sb.append("· ").append(entry.getKey())
+                        .append(": runs ").append(metrics.getExecutionCount());
+                long avgMs = metrics.computeAverageTimeMs();
+                if (avgMs > 0) {
+                    sb.append(" · avg ").append(avgMs).append("ms");
+                }
+                sb.append('\n');
+            }
+            wrote = true;
+        }
+        if (!wrote) {
+            sb.append("No recorded counters or task runs yet.");
+        }
+
+        String text = sb.toString().stripTrailing();
+        if (text.length() > TELEGRAM_TEXT_LIMIT) {
+            text = text.substring(0, TELEGRAM_TEXT_LIMIT - 20) + "\n… truncated";
+        }
+        return text;
+    }
+
+    private static String truncateLabel(String name, int max) {
+        if (name == null) {
+            return "-";
+        }
+        if (name.length() <= max) {
+            return name;
+        }
+        return name.substring(0, Math.max(1, max - 1)) + "…";
+    }
+
+    /**
+     * Send or edit a plain-text Telegram message (no Markdown parse mode).
+     * @return true when Telegram accepted the request
+     */
+    private boolean sendOrEditPlainMessage(long chatId, long messageId, String text, ObjectNode markup) {
+        if (token == null || token.isBlank()) {
+            logger.warn("sendOrEditPlainMessage skipped: Telegram token not configured");
+            return false;
+        }
+        try {
+            ObjectNode body = objectMapper.createObjectNode();
+            body.put("chat_id", chatId);
+            body.put("text", text == null ? "" : text);
+            if (markup != null) {
+                body.set("reply_markup", markup);
+            }
+            String endpoint = (messageId < 0) ? "sendMessage" : "editMessageText";
+            if (messageId >= 0) {
+                body.put("message_id", messageId);
+            }
+            HttpRequest req = HttpRequest.newBuilder()
+                    .uri(URI.create(API_BASE + token + "/" + endpoint))
+                    .timeout(Duration.ofSeconds(10))
+                    .header("Content-Type", "application/json")
+                    .POST(HttpRequest.BodyPublishers.ofString(body.toString()))
+                    .build();
+            HttpResponse<String> resp = httpClient.send(req, HttpResponse.BodyHandlers.ofString());
+            if (resp.statusCode() != 200) {
+                logger.warn("sendOrEditPlainMessage HTTP {}: {}", resp.statusCode(), resp.body());
+                return false;
+            }
+            return true;
+        } catch (Exception e) {
+            logger.error("sendOrEditPlainMessage failed: {}", e.getMessage());
+            return false;
+        }
+    }
+
+    /** Plain-text send without Markdown so error/status fallbacks are never rejected for formatting. */
+    private void sendPlainMessage(long chatId, String text) {
+        sendOrEditPlainMessage(chatId, -1L, text, null);
     }
 
     private void handleProfilesCommand(long chatId, long messageId) {

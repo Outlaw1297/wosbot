@@ -73,7 +73,8 @@ public class HeadlessApp {
 			Thread.ofVirtual().start(
 					dev.frostguard.engine.service.TelegramWatcherLauncher::confirmAtStartup);
 		} else {
-			logger.warn("Telegram integration is disabled or missing token. The headless bot might be unreachable unless autostart is used.");
+			TelegramBotService.getInstance().startControlServer();
+			logger.warn("Telegram integration is disabled or missing token. Local control API is still available; use --autostart or the control API to run automation.");
 		}
 	}
 

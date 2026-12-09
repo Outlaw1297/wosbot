@@ -169,7 +169,7 @@ public abstract class DelayedTask implements Runnable, Delayed, StaminaWaitSched
         int baselineOcr = this.currentOcrFailures;
         int baselineTemplate = this.templateSearchHelper.getFailedSearches();
 
-        try {
+        try (SettledFrameScope ignored = SettledFrameScope.open(emuManager, EMULATOR_NUMBER)) {
             // lifecycle tasks skip validation entirely
             if (tpTask == TpDailyTaskEnum.INITIALIZE
                     || tpTask == TpDailyTaskEnum.SKIP_TUTORIAL
@@ -401,6 +401,10 @@ public abstract class DelayedTask implements Runnable, Delayed, StaminaWaitSched
 
     protected void sleepTask(long millis) {
         checkPreemption();
+        if (millis > 0L) {
+            // UI may change during settle; do not reuse a pinned frame across the wait.
+            dev.frostguard.engine.helper.SettledFrameScope.invalidateCurrent();
+        }
         long deadline = System.currentTimeMillis() + millis;
         try {
             while (true) {
@@ -476,28 +480,40 @@ public abstract class DelayedTask implements Runnable, Delayed, StaminaWaitSched
 
     private void reportWarning(String message, boolean pauseQueue) {
         String line = pinpoint(message);
+        String snapshot = pauseQueue ? prepareDebugBreakSnapshot("warning") : "";
+        if (!snapshot.isBlank()) {
+            line = line + " " + snapshot;
+        }
         logger.warn(profile.getName() + " - " + line);
         loggingService.emit(TpMessageSeverityEnum.WARNING, taskName, profile.getName(), line);
         incrementOcrFailureIfRelevant(message);
         if (pauseQueue) {
-            holdAfterFailure("warning", line);
+            holdAfterFailure("warning", line, snapshot);
         }
     }
 
     public void logError(String message) {
         String line = pinpoint(message);
+        String snapshot = prepareDebugBreakSnapshot("error");
+        if (!snapshot.isBlank()) {
+            line = line + " " + snapshot;
+        }
         logger.error(profile.getName() + " - " + line);
         loggingService.emit(TpMessageSeverityEnum.ERROR, taskName, profile.getName(), line);
         incrementOcrFailureIfRelevant(message);
-        holdAfterFailure("error", line);
+        holdAfterFailure("error", line, snapshot);
     }
 
     public void logError(String message, Throwable t) {
         String line = pinpoint(message);
+        String snapshot = prepareDebugBreakSnapshot("error");
+        if (!snapshot.isBlank()) {
+            line = line + " " + snapshot;
+        }
         logger.error(profile.getName() + " - " + line, t);
         loggingService.emit(TpMessageSeverityEnum.ERROR, taskName, profile.getName(), line);
         incrementOcrFailureIfRelevant(message);
-        holdAfterFailure("error", line);
+        holdAfterFailure("error", line, snapshot);
     }
 
     private String pinpoint(String message) {
@@ -506,18 +522,31 @@ public abstract class DelayedTask implements Runnable, Delayed, StaminaWaitSched
     }
 
     /**
+     * Captures one debug-break frame before the failure line is emitted so the
+     * ERROR/WARN console row already carries a clickable {@code snapshot=} token.
+     */
+    private String prepareDebugBreakSnapshot(String level) {
+        if (debugBreakHeld || !DebugBreakSettings.enabled()) {
+            return "";
+        }
+        return captureDebugBreakFrame(level);
+    }
+
+    /**
      * Stops further taps after the first warning or error and pauses the queue.
      * The emulator stays on that screen until the operator resumes. A later
      * preemption check repeats the stop when a routine catches the first one.
      */
-    private void holdAfterFailure(String level, String line) {
+    private void holdAfterFailure(String level, String line, String snapshot) {
         if (debugBreakHeld || !DebugBreakSettings.enabled()) {
             return;
         }
         debugBreakHeld = true;
-        String snapshot = captureDebugBreakFrame(level);
+        String evidence = snapshot == null || snapshot.isBlank()
+                ? captureDebugBreakFrame(level)
+                : snapshot;
         logInfo("DEBUG BREAK: queue paused after " + level + ". Screen left on the failure. "
-                + line + " " + snapshot);
+                + line + (evidence.isBlank() || line.contains(evidence) ? "" : " " + evidence));
         pauseQueueForDebugBreak();
         throw StopExecutionException.withReason(
                 StopExecutionException.Reason.USER_CANCELLED,

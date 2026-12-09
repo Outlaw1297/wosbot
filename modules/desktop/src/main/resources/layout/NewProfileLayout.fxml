@@ -3,6 +3,7 @@
 <?import javafx.geometry.Insets?>
 <?import javafx.scene.control.Button?>
 <?import javafx.scene.control.CheckBox?>
+<?import javafx.scene.control.ComboBox?>
 <?import javafx.scene.control.Label?>
 <?import javafx.scene.control.Separator?>
 <?import javafx.scene.control.Slider?>
@@ -63,6 +64,11 @@
 
             <CheckBox fx:id="checkboxEnabled" mnemonicParsing="false" selected="true"
                       text="Enabled" />
+
+            <HBox alignment="CENTER_LEFT" spacing="12">
+                <Label text="Task template" minWidth="150" prefWidth="170" />
+                <ComboBox fx:id="comboTaskTemplate" promptText="None" HBox.hgrow="ALWAYS" />
+            </HBox>
 
             <Separator style="-fx-opacity: 0.3;" />
 

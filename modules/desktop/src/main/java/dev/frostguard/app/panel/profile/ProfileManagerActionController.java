@@ -1,5 +1,6 @@
 package dev.frostguard.app.panel.profile;
 
+import dev.frostguard.api.configs.ConfigTemplateDocument;
 import dev.frostguard.api.configs.ConfigurationKeyEnum;
 import dev.frostguard.api.configs.TpMessageSeverityEnum;
 import dev.frostguard.api.domain.AccountDescriptor;
@@ -24,6 +25,8 @@ import java.net.URL;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
+import java.util.Optional;
 import java.util.Set;
 import java.util.concurrent.CompletableFuture;
 import java.util.stream.Collectors;
@@ -342,6 +345,138 @@ public class ProfileManagerActionController implements ProfileStatusChangeListen
 			log(TpMessageSeverityEnum.ERROR, "Failed to open bulk update dialog: " + e.getMessage());
 			showAlert(AlertType.ERROR, "ERROR", "Failed to open bulk update dialog: " + e.getMessage());
 		}
+	}
+
+	public void showTemplatesManagerDialog(Long loadedProfileId, List<ProfileAux> profiles, Node ownerNode) {
+		ProfileAux source = resolveOptionalLoadedProfile(loadedProfileId, profiles);
+		try {
+			FXMLLoader loader = new FXMLLoader(layoutResource("TemplatesManagerDialog.fxml"));
+			Parent root = loader.load();
+			TemplatesManagerDialogController dialogController = loader.getController();
+			Stage dialogStage = createDialogStage("Templates", root, Modality.WINDOW_MODAL, ownerNode);
+			dialogController.setup(source, new ArrayList<>(profiles), dialogStage);
+			dialogStage.showAndWait();
+			if (dialogController.wasProgramLoaded()) {
+				applyProgramTemplate(dialogController.getLastLoadedProgram(), profiles);
+			}
+			if (dialogController.wasTaskApplied()) {
+				applyTaskTemplate(dialogController.getLastAppliedTask(), dialogController.getLastTaskTarget());
+			}
+		} catch (Exception e) {
+			e.printStackTrace();
+			log(TpMessageSeverityEnum.ERROR, "Failed to open templates dialog: " + e.getMessage());
+			showAlert(AlertType.ERROR, "ERROR", "Failed to open templates dialog: " + e.getMessage());
+		}
+	}
+
+	public void showBulkTaskEditDialog(List<ProfileAux> selectedProfiles, Long loadedProfileId,
+			List<ProfileAux> profiles, Node ownerNode) {
+		showBulkTaskEditDialog(selectedProfiles, loadedProfileId, profiles, ownerNode, false);
+	}
+
+	public void showBulkTaskEditDialog(List<ProfileAux> selectedProfiles, Long loadedProfileId,
+			List<ProfileAux> profiles, Node ownerNode, boolean chooseProfilesInDialog) {
+		if (profiles == null || profiles.isEmpty()) {
+			showAlert(AlertType.WARNING, "No profiles", "Create a profile before bulk editing a task.");
+			return;
+		}
+		ProfileAux seed = resolveOptionalLoadedProfile(loadedProfileId, profiles);
+		if (seed == null && selectedProfiles != null && !selectedProfiles.isEmpty()) {
+			seed = selectedProfiles.get(0);
+		}
+		if (seed == null) {
+			seed = profiles.get(0);
+		}
+		try {
+			FXMLLoader loader = new FXMLLoader(layoutResource("BulkTaskEditDialog.fxml"));
+			Parent root = loader.load();
+			BulkTaskEditDialogController dialogController = loader.getController();
+			Stage dialogStage = createDialogStage("Bulk Edit Task", root, Modality.WINDOW_MODAL, ownerNode);
+			dialogController.setup(profiles, selectedProfiles, seed, dialogStage, chooseProfilesInDialog);
+			dialogStage.showAndWait();
+			if (!dialogController.wasApplied()) {
+				return;
+			}
+			List<Long> ids = dialogController.getTargets().stream()
+					.map(ProfileAux::getId)
+					.filter(id -> id != null)
+					.toList();
+			if (ids.isEmpty()) {
+				showAlert(AlertType.WARNING, "No profiles selected", "Choose at least one profile.");
+				return;
+			}
+			boolean success = iModel.applyConfigTemplate(ids, dialogController.getEditedValues(), Optional.empty());
+			if (success) {
+				showAlert(AlertType.INFORMATION, "SUCCESS",
+						"Updated task settings on " + ids.size() + " profile(s).");
+				profileManagerLayoutController.loadProfiles();
+			} else {
+				showAlert(AlertType.ERROR, "ERROR", "Some profiles could not be updated.");
+			}
+		} catch (Exception e) {
+			e.printStackTrace();
+			log(TpMessageSeverityEnum.ERROR, "Failed to open bulk task edit dialog: " + e.getMessage());
+			showAlert(AlertType.ERROR, "ERROR", "Failed to open bulk task edit dialog: " + e.getMessage());
+		}
+	}
+
+	public boolean applyTaskTemplateToProfile(AccountDescriptor profile, String templateName) {
+		if (profile == null || profile.getId() == null || templateName == null || templateName.isBlank()) {
+			return false;
+		}
+		try {
+			var store = new dev.frostguard.engine.service.ConfigTemplateStore(ConfigTemplateDocument.Kind.task);
+			Optional<ConfigTemplateDocument> document = store.findByName(templateName.trim());
+			if (document.isEmpty()) {
+				return false;
+			}
+			return iModel.applyConfigTemplate(List.of(profile.getId()),
+					document.get().eligibleConfigMap(), Optional.empty());
+		} catch (Exception ex) {
+			log(TpMessageSeverityEnum.ERROR, "Failed to apply task template: " + ex.getMessage());
+			return false;
+		}
+	}
+
+	private void applyProgramTemplate(ConfigTemplateDocument document, List<ProfileAux> profiles) {
+		if (document == null || profiles == null || profiles.isEmpty()) {
+			return;
+		}
+		List<Long> ids = profiles.stream().map(ProfileAux::getId).filter(id -> id != null).toList();
+		boolean success = iModel.applyConfigTemplate(ids, document.eligibleConfigMap(),
+				Optional.ofNullable(document.getProfileEnabled()));
+		if (success) {
+			showAlert(AlertType.INFORMATION, "SUCCESS",
+					"Loaded program template '" + document.getName() + "' onto " + ids.size() + " profile(s).");
+			profileManagerLayoutController.loadProfiles();
+		} else {
+			showAlert(AlertType.ERROR, "ERROR", "Program template load completed with errors.");
+		}
+	}
+
+	private void applyTaskTemplate(ConfigTemplateDocument document, ProfileAux target) {
+		if (document == null || target == null || target.getId() == null) {
+			return;
+		}
+		boolean success = iModel.applyConfigTemplate(List.of(target.getId()),
+				document.eligibleConfigMap(), Optional.empty());
+		if (success) {
+			showAlert(AlertType.INFORMATION, "SUCCESS",
+					"Applied task template '" + document.getName() + "' to " + target.getName() + ".");
+			profileManagerLayoutController.loadProfiles();
+		} else {
+			showAlert(AlertType.ERROR, "ERROR", "Task template apply failed.");
+		}
+	}
+
+	private ProfileAux resolveOptionalLoadedProfile(Long loadedProfileId, List<ProfileAux> profiles) {
+		if (loadedProfileId == null || profiles == null) {
+			return null;
+		}
+		return profiles.stream()
+				.filter(profile -> loadedProfileId.equals(profile.getId()))
+				.findFirst()
+				.orElse(null);
 	}
 
 	public void showEditProfileDialog(ProfileAux profile, Node ownerNode) {

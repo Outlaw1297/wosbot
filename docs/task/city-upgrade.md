@@ -27,6 +27,12 @@ queue 1 `Idle` and queue 2 `Barricade Upgrading` with `2d 02:33:01`.
 The menu handle closes a menu that is already open. A later visit then reads
 the city instead of the busy timers and reports the queue unknown. When the
 building-queue header is already on screen, that handle is not tapped.
+Selected city buildings without the menu can still hold about 2000 navy
+pixels in the header box, so the open threshold stays at 2400 navy pixels
+(open fixture ~2716). When every queue stays UNKNOWN after that check, the
+visit taps the handle once, rereads, and if still unreadable schedules a
+five-minute retry with a `queues-unreadable` snapshot instead of a one-hour
+busy fallback.
 City Upgrade Furnace and Prioritise Furnace are chosen ahead of every other
 due task except Initialize and Skip Tutorial. An older Beast Hunting, Arena,
 or Bear Trap visit does not run while an upgrade is already due. The furnace
@@ -57,7 +63,11 @@ arrow template scores only 54.56% on that frame. Require both its `Furnace`
 title and orange button in their shared regions before tapping the detected
 entry. This is not the final confirmation. The furnace dial and On/Off controls
 must never be fallback tap targets. Unknown layouts are unsupported and stop
-conservatively after two attempts.
+conservatively after two attempts. A busy furnace already under construction
+opens a taller detail panel whose `Furnace` title sits near y=510 with Finish
+and Construction Speedup instead of orange Upgrade. That layout is recognized
+as busy, closed with Back, and never tapped; the visit then continues to
+left-sidebar building upgrades from a recovered Home anchor.
 
 Tapping an idle construction queue can leave the city on the recommended
 building instead of opening its panel. The 9 November 2026 frame shows a white
@@ -97,6 +107,14 @@ profile cooldown and ADB failures bypass recovery.
 Attempt diagnostics distinguish control recognition, resource replenishment,
 confirmation and Home transition failures. Captures precede recovery under
 `logs/snapshot/cityupgrade` and the existing 20-capture quota.
+
+Obtain more with a grey `Replenish All` means owned items cannot cover the
+shortfall. City Upgrade and Prioritise Furnace park for six hours instead of
+retrying or tapping gem `Buy & Use`. The blue Replenish All template stays the
+enabled tap target; grey fill is classified from button-region color counts.
+Saved-frame coverage uses
+`obtain-more-replenish-disabled-20261207.png` (grey) and
+`obtain-more-replenish-enabled-20260717.png` (blue).
 Logs identify decision frames versus best-effort later captures; capture/write
 failures do not replace ordinary task failures. Recovery failure gets its own
 capture. Runtime captures stay local and need redaction before sharing.

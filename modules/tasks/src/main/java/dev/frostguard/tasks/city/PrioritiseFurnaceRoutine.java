@@ -1,5 +1,6 @@
 package dev.frostguard.tasks.city;
 
+import dev.frostguard.api.configs.TemplatesEnum;
 import dev.frostguard.api.configs.TpDailyTaskEnum;
 import dev.frostguard.api.domain.AccountDescriptor;
 import dev.frostguard.api.domain.AreaData;
@@ -9,6 +10,7 @@ import dev.frostguard.api.domain.OcrSettingsData;
 import dev.frostguard.api.domain.RawImageData;
 import dev.frostguard.engine.helper.FurnacePanelDetector;
 import dev.frostguard.engine.helper.TemplateSearchHelper.SearchConfig;
+import dev.frostguard.tasks.diagnostics.TaskDiagnosticSnapshots;
 import dev.frostguard.vision.convert.GameTimeUtils;
 import dev.frostguard.vision.convert.ImageConverter;
 import dev.frostguard.engine.nav.SearchConfigConstants;
@@ -62,11 +64,18 @@ private enum FurnaceConfirm {
     MISSING
 }
 
-    // Time or Idle sits under the building name. The wider row OCR mixes the name in
-    // and misses both. Measured 13 Nov 2026: queue 1 (174, 371)-(268, 394), queue 2 (186, 444)-(258, 472).
-private static final AreaData QUEUE_AREA_1_VALUE = new AreaData(new PointData(160, 360), new PointData(310, 402));
+/**
+ * Same row bounds as City Upgrade / the 10 Nov 2026 Idle fixture. Narrower
+ * value-only crops still match Idle on that frame, but the shared bounds keep
+ * Busy timers and Idle labels aligned with UpgradeBuildingsRoutine.
+ */
+private static final AreaData QUEUE_AREA_1_VALUE = new AreaData(new PointData(95, 370), new PointData(358, 407));
 
-private static final AreaData QUEUE_AREA_2_VALUE = new AreaData(new PointData(160, 432), new PointData(310, 480));
+private static final AreaData QUEUE_AREA_2_VALUE = new AreaData(new PointData(95, 443), new PointData(358, 480));
+
+private static final PointData BUILDING_QUEUE_HANDLE = new PointData(15, 552);
+
+private static final long UNREADABLE_QUEUE_RETRY_MINUTES = 5L;
 
 private final List<AreaData> queues = new ArrayList<>(Arrays.asList(QUEUE_AREA_1_VALUE, QUEUE_AREA_2_VALUE));
 
@@ -109,12 +118,12 @@ FurnaceUpgradeHandoff.Outcome attemptFurnaceUpgrade() {
         }
 
 
-        if (buildingQueuePanelOpen()) {
+        boolean panelAlreadyOpen = buildingQueuePanelOpen();
+        if (panelAlreadyOpen) {
             logInfo(routineLogPrioritiseFurnaceLine(
                     "Building queue menu is already open."));
         } else {
-            tapNear(new PointData(15, 552));
-            sleepTask(200);
+            openBuildingQueuePanel();
         }
         for (int i = 0; i < 4; i++) {
             tapNear(new PointData(120, 270));
@@ -124,6 +133,15 @@ FurnaceUpgradeHandoff.Outcome attemptFurnaceUpgrade() {
 
 
         List<QueueReadout> queueResults = inspectAllQueues();
+        if (queuesUnreadable(queueResults)) {
+            logInfo(routineLogPrioritiseFurnaceLine(
+                    "Construction queues were unreadable"
+                            + (panelAlreadyOpen ? " after a presumed-open panel" : "")
+                            + ". Opening the building-queue handle and reading again."));
+            openBuildingQueuePanel();
+            sleepTask(400);
+            queueResults = inspectAllQueues();
+        }
         logQueueSummaryFlow(queueResults);
 
         boolean hasIdleQueue = queueResults.stream()
@@ -142,6 +160,7 @@ FurnaceUpgradeHandoff.Outcome attemptFurnaceUpgrade() {
         if (opened == FurnaceOpen.BUSY) {
             logInfo(routineLogPrioritiseFurnaceLine(
                     "Furnace is busy. Upgrade was not tapped."));
+            leaveFurnacePanel();
             return FurnaceUpgradeHandoff.Outcome.SIDEBAR;
         }
         if (opened == FurnaceOpen.ENTRY) {
@@ -251,17 +270,35 @@ FurnaceUpgradeHandoff.Outcome attemptFurnaceUpgrade() {
                             GAME_HOME_SHORTCUTS_OBTAIN,
                             SearchConfigConstants.DEFAULT_SINGLE);
 
-                    if (obtainResult.isFound()) {
-                        logInfo(routineLogPrioritiseFurnaceLine("obtain.png detected. Executing obtain sequence."));
-                        tapInside(obtainResult);
-                        sleepTask(200);
-                        tapNear(new PointData(362, 1138));
-                        sleepTask(200);
-                        tapNear(new PointData(519, 1040));
-                        sleepTask(500);
-                    } else {
+                    if (!obtainResult.isFound()) {
                         break;
                     }
+                    logInfo(routineLogPrioritiseFurnaceLine("obtain.png detected. Opening Obtain more."));
+                    tapInside(obtainResult);
+                    sleepTask(500);
+                    ImageSearchResultData replenish = templateSearchHelper.locatePattern(
+                            TemplatesEnum.REPLENISH_ALL_BUTTON, SearchConfigConstants.DEFAULT_SINGLE);
+                    if (!replenish.isFound()) {
+                        ReplenishAllButton.State state = ReplenishAllButton.classify(
+                                ImageConverter.toBufferedImage(emuManager.captureScreen(EMULATOR_NUMBER)));
+                        if (state == ReplenishAllButton.State.DISABLED) {
+                            LocalDateTime parkUntil = CityUpgradeSchedule.resourceShortfallPark(
+                                    LocalDateTime.now());
+                            logWarning(routineLogPrioritiseFurnaceLine(
+                                    "Replenish All is grey on Obtain more. Not spending gems. Next check at "
+                                            + parkUntil + "."));
+                            this.reschedule(parkUntil);
+                            leaveFurnacePanel();
+                            return FurnaceUpgradeHandoff.Outcome.STARTED;
+                        }
+                        logWarning(routineLogPrioritiseFurnaceLine(
+                                "Obtain more opened without a usable Replenish All control."));
+                        break;
+                    }
+                    tapInside(replenish);
+                    sleepTask(200);
+                    tapNear(new PointData(519, 1040));
+                    sleepTask(500);
                 }
             }
         }
@@ -287,22 +324,9 @@ private FurnaceOpen selectCenteredFurnace() {
         sleepTask(800);
         for (int poll = 0; poll < 2; poll++) {
             RawImageData frame = emuManager.captureScreen(EMULATOR_NUMBER);
-            if (tapFurnacePanelUpgrade(frame)) {
-                return FurnaceOpen.ENTRY;
-            }
-            CityUpgradeAction.Decision radial = CityUpgradeAction.inspect(
-                    ImageConverter.toBufferedImage(frame));
-            if (radial.busy()) {
-                return FurnaceOpen.BUSY;
-            }
-            PointData upgrade = radial.upgrade();
-            if (upgrade != null) {
-                logInfo(routineLogPrioritiseFurnaceLine(
-                        "Tapping the furnace upgrade action at ("
-                                + upgrade.getX() + ", " + upgrade.getY() + ")"));
-                tapNear(upgrade, 8);
-                sleepTask(700);
-                return FurnaceOpen.ENTRY;
+            FurnaceOpen fromFrame = classifyOpenedFurnace(frame);
+            if (fromFrame != FurnaceOpen.MISSED) {
+                return fromFrame;
             }
             if (poll == 0) {
                 sleepTask(400);
@@ -310,9 +334,22 @@ private FurnaceOpen selectCenteredFurnace() {
         }
         tapNear(FURNACE_CENTER, 8);
         sleepTask(800);
-        RawImageData frame = emuManager.captureScreen(EMULATOR_NUMBER);
+        return classifyOpenedFurnace(emuManager.captureScreen(EMULATOR_NUMBER));
+    }
+
+/** Classifies the furnace panel or radial menu from one captured frame. */
+private FurnaceOpen classifyOpenedFurnace(RawImageData frame) {
         if (tapFurnacePanelUpgrade(frame)) {
             return FurnaceOpen.ENTRY;
+        }
+        FurnacePanelDetector.Evidence evidence = FurnacePanelDetector.inspect(
+                (template, area, threshold) -> emuManager.locatePattern(
+                        EMULATOR_NUMBER, frame, template,
+                        area.topLeft(), area.bottomRight(), threshold));
+        if (evidence.busyDetail()) {
+            logInfo(routineLogPrioritiseFurnaceLine(
+                    "Busy furnace detail panel detected; Finish/Speedup stay untapped."));
+            return FurnaceOpen.BUSY;
         }
         CityUpgradeAction.Decision radial = CityUpgradeAction.inspect(
                 ImageConverter.toBufferedImage(frame));
@@ -607,13 +644,38 @@ private void deferBasedOnBusyQueues(List<QueueReadout> queueResults) {
             logInfo(routineLogPrioritiseFurnaceLine("Planning next run task for: " + rescheduleTime));
 
             this.reschedule(rescheduleTime);
-        } else {
-
-
-            LocalDateTime rescheduleTime = LocalDateTime.now().plusHours(1);
-            this.reschedule(rescheduleTime);
-            logWarning(routineLogPrioritiseFurnaceLine("Zero BUSY queues with time information detected. Planning next run for 1 hour: " + rescheduleTime));
+            return;
         }
+
+        if (queuesUnreadable(queueResults)) {
+            LocalDateTime rescheduleTime = LocalDateTime.now().plusMinutes(UNREADABLE_QUEUE_RETRY_MINUTES);
+            this.reschedule(rescheduleTime);
+            logWarning(routineLogPrioritiseFurnaceLine(
+                    "Construction queues stayed unreadable. Retrying in "
+                            + UNREADABLE_QUEUE_RETRY_MINUTES + " minutes at "
+                            + rescheduleTime + "; "
+                            + TaskDiagnosticSnapshots.capture(
+                                    emuManager, EMULATOR_NUMBER, "cityupgrade", "queues-unreadable")));
+            return;
+        }
+
+        LocalDateTime rescheduleTime = LocalDateTime.now().plusHours(1);
+        this.reschedule(rescheduleTime);
+        logWarning(routineLogPrioritiseFurnaceLine(
+                "Zero BUSY queues with time information detected. Planning next run for 1 hour: "
+                        + rescheduleTime));
+    }
+
+private static boolean queuesUnreadable(List<QueueReadout> queueResults) {
+        if (queueResults == null || queueResults.isEmpty()) {
+            return true;
+        }
+        return queueResults.stream().allMatch(result -> result.state.status == QueueMood.UNKNOWN);
+    }
+
+private void openBuildingQueuePanel() {
+        tapNear(BUILDING_QUEUE_HANDLE);
+        sleepTask(200);
     }
 
 private void logQueueSummaryFlow(List<QueueReadout> queueResults) {

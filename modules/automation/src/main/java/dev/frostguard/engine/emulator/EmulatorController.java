@@ -15,8 +15,8 @@ import dev.frostguard.engine.emulator.instance.*;
 import dev.frostguard.api.domain.*;
 import dev.frostguard.engine.input.TapInteractionService;
 import dev.frostguard.engine.schedule.QueuedEmulatorTask;
+import dev.frostguard.engine.helper.SettledFrameScope;
 import dev.frostguard.engine.service.ConfigService;
-import dev.frostguard.engine.service.ProfileService;
 import dev.frostguard.vision.ocr.OcrException;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -48,6 +48,17 @@ public class EmulatorController {
     private final Map<String,String> dev2profile  = new ConcurrentHashMap<>();
     private final Map<String,Long>   cooldowns    = new HashMap<>();
     private final Map<Long, Long>    slotTurn     = new ConcurrentHashMap<>();
+    /**
+     * Device indexes reserved for an in-flight same-emulator peer handoff.
+     * A reservation keeps counting against {@link #maxSlots} after the donor
+     * releases so unrelated profiles cannot launch extra emulators while the
+     * peer is still waiting for the lease.
+     */
+    private final Map<String, Long>  handoffReservations = new HashMap<>();
+    private final Map<String, Long>  handoffReservedAtMs = new HashMap<>();
+    /** Drop a reservation if the peer never claims; prevents permanent 0/max deadlock. */
+    /** Peer should claim quickly; 45s avoids long phantom capacity after a missed handoff. */
+    private static final long HANDOFF_RESERVATION_TTL_MS = 45_000L;
     private final AtomicLong         nextSlotTurn = new AtomicLong(1);
     private EmulatorInstance backend;
     private int maxSlots = 3;
@@ -98,6 +109,26 @@ public class EmulatorController {
 
     public RawImageData captureScreen(String idx) { requireBackend(); return backend.captureScreenshot(idx); }
 
+    public RawImageData peekLastFrame(String idx) {
+        requireBackend();
+        return backend.peekLastFrame(idx);
+    }
+
+    public long lastFrameAgeMs(String idx) {
+        requireBackend();
+        return backend.lastFrameAgeMs(idx);
+    }
+
+    /** Prefer a fresh last frame when younger than {@code maxAgeMs}; otherwise capture. */
+    public RawImageData captureScreenOrReuse(String idx, long maxAgeMs) {
+        requireBackend();
+        RawImageData cached = backend.peekLastFrame(idx);
+        if (cached != null && backend.lastFrameAgeMs(idx) <= Math.max(0L, maxAgeMs)) {
+            return cached;
+        }
+        return backend.captureScreenshot(idx);
+    }
+
     // --- input dispatch ---
 
     public TapInteractionService tapInteractions(String idx) {
@@ -110,23 +141,31 @@ public class EmulatorController {
 
     private void dispatchTap(String idx, PointData pt) {
         requireBackend();
+        SettledFrameScope.invalidateCurrent();
         LOG.info("{} tap ({},{}) dev {}", label(idx), pt.getX(), pt.getY(), idx);
         backend.touchArea(idx, pt, pt);
     }
 
     public void swipeScreen(String idx, PointData from, PointData to) {
         requireBackend();
+        SettledFrameScope.invalidateCurrent();
         LOG.info("{} swipe dev {}", label(idx), idx);
         backend.swipe(idx, from, to);
     }
 
     public void swipeScreen(String idx, PointData from, PointData to, int durationMs) {
         requireBackend();
+        SettledFrameScope.invalidateCurrent();
         LOG.info("{} swipe duration={}ms dev {}", label(idx), durationMs, idx);
         backend.swipe(idx, from, to, durationMs);
     }
 
-    public void pressBack(String idx) { requireBackend(); LOG.info("{} back dev {}", label(idx), idx); backend.pressBackButton(idx); }
+    public void pressBack(String idx) {
+        requireBackend();
+        SettledFrameScope.invalidateCurrent();
+        LOG.info("{} back dev {}", label(idx), idx);
+        backend.pressBackButton(idx);
+    }
     public void writeText(String idx, String t) { requireBackend(); LOG.info("{} text dev {}", label(idx), idx); backend.writeText(idx, t); }
     public void clearText(String idx, int n)    { requireBackend(); LOG.info("{} erase {} dev {}", label(idx), n, idx); backend.clearText(idx, n); }
 
@@ -137,23 +176,72 @@ public class EmulatorController {
     /**
      * Launches an emulator instance, serializing concurrent boots.
      *
-     * <p>Only one emulator may boot at a time across all profile threads. After a successful
-     * launch request the caller holds the launch lock for an additional settle delay
-     * ({@link ConfigurationKeyEnum#EMULATOR_LAUNCH_DELAY_MS_INT}, default 30s) so the next
-     * emulator does not start until the current one has finished its most resource-intensive
-     * boot phase. This prevents the host freezes observed when launching 3+ instances at once,
-     * both at initial startup and when idle instances are recycled.
+     * <p>Only one emulator may boot at a time across all profile threads. When staggered
+     * startup is disabled, a settle delay
+     * ({@link ConfigurationKeyEnum#EMULATOR_LAUNCH_DELAY_MS_INT}, default 30s) is applied
+     * before the next launch. When staggered startup is enabled and this call is nested
+     * under {@link #runStaggeredStartup(String, Runnable)}, the settle delay is skipped —
+     * the outer call waits until ADB reports the game package running instead.
      */
-    public void launchEmulator(String i) {
+    private static final long WARM_LAUNCH_SETTLE_CAP_MS = 2_000L;
+    private static final long STAGGER_POLL_MS = 1_000L;
+
+    /**
+     * Runs emulator/game bring-up exclusively when staggered startup is enabled so the
+     * next profile cannot cold-start another instance until ADB sees the game package.
+     */
+    public void runStaggeredStartup(String deviceIndex, Runnable startup) {
+        Objects.requireNonNull(startup, "startup");
+        if (!isStaggeredStartupEnabled()) {
+            startup.run();
+            return;
+        }
         requireBackend();
         emulatorLaunchLock.lock();
         try {
-            LOG.info("{} acquired emulator launch lock (dev {})", label(i), i);
-            backend.launchEmulator(i);
+            LOG.info("{} staggered startup begin (dev {})", label(deviceIndex), deviceIndex);
+            startup.run();
+            boolean ready = waitUntilGamePackageRunning(deviceIndex, readLaunchDelayMs());
+            if (ready) {
+                LOG.info("{} staggered startup: game package running on ADB (dev {})",
+                        label(deviceIndex), deviceIndex);
+            } else {
+                LOG.warn("{} staggered startup: timed out waiting for game package on ADB (dev {}); "
+                                + "releasing launch lock so other profiles can continue",
+                        label(deviceIndex), deviceIndex);
+            }
+        } finally {
+            emulatorLaunchLock.unlock();
+            LOG.info("{} staggered startup end (dev {})", label(deviceIndex), deviceIndex);
+        }
+    }
 
-            long delayMs = readLaunchDelayMs();
+    public void launchEmulator(String i) {
+        requireBackend();
+        emulatorLaunchLock.lock();
+        boolean nestedUnderStagger = emulatorLaunchLock.getHoldCount() > 1;
+        try {
+            LOG.info("{} acquired emulator launch lock (dev {})", label(i), i);
+            boolean alreadyRunning = backend.isRunning(i);
+            if (!alreadyRunning) {
+                backend.launchEmulator(i);
+            } else {
+                LOG.info("{} emulator {} already running; skipping cold launch", label(i), i);
+            }
+
+            if (nestedUnderStagger && isStaggeredStartupEnabled()) {
+                LOG.info("{} nested under staggered startup; settle delay deferred to game-ready wait",
+                        label(i));
+                return;
+            }
+
+            long configuredDelayMs = readLaunchDelayMs();
+            long delayMs = alreadyRunning
+                    ? Math.min(configuredDelayMs, WARM_LAUNCH_SETTLE_CAP_MS)
+                    : configuredDelayMs;
             if (delayMs > 0) {
-                LOG.info("Waiting {} ms before allowing another emulator launch...", delayMs);
+                LOG.info("Waiting {} ms before allowing another emulator launch{}...",
+                        delayMs, alreadyRunning ? " (warm)" : "");
                 Thread.sleep(delayMs);
             }
         } catch (InterruptedException e) {
@@ -166,7 +254,49 @@ public class EmulatorController {
         }
     }
 
-    public void    closeEmulator(String i)                { requireBackend(); backend.closeEmulator(i); backend.invalidateAllCaches(i); }
+    boolean waitUntilGamePackageRunning(String deviceIndex, long timeoutMs) {
+        String pkg = GAME.getPackageName();
+        return waitUntil(
+                () -> backend != null && backend.isPackageRunning(deviceIndex, pkg),
+                Math.max(0L, timeoutMs),
+                STAGGER_POLL_MS,
+                () -> Thread.currentThread().isInterrupted());
+    }
+
+    /**
+     * Polls {@code ready} until true, timeout, or interrupt. Package-visible for tests.
+     */
+    static boolean waitUntil(java.util.function.BooleanSupplier ready,
+            long timeoutMs,
+            long pollMs,
+            java.util.function.BooleanSupplier interrupted) {
+        long deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(Math.max(0L, timeoutMs));
+        long sleepMs = Math.max(50L, pollMs);
+        while (true) {
+            if (interrupted.getAsBoolean()) {
+                return false;
+            }
+            if (ready.getAsBoolean()) {
+                return true;
+            }
+            if (System.nanoTime() >= deadline) {
+                return false;
+            }
+            try {
+                Thread.sleep(sleepMs);
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                return false;
+            }
+        }
+    }
+
+    public void closeEmulator(String i) {
+        requireBackend();
+        clearHandoffReservation(i);
+        backend.closeEmulator(i);
+        backend.invalidateAllCaches(i);
+    }
     public void    launchApp(String i, String pkg)        { requireBackend(); backend.launchApp(i, pkg); }
     public void    forceStopApp(String i, String pkg)     { requireBackend(); backend.forceStopApp(i, pkg); }
     public void    sendGameToBackground(String i)         { requireBackend(); backend.sendGameToBackground(i); }
@@ -234,7 +364,11 @@ public class EmulatorController {
 
     public ImageSearchResultData locatePatternMono(String idx, TemplatesEnum t,
             PointData tl, PointData br, double th) {
-        requireBackend(); RawImageData frame = captureScreen(idx);
+        return locatePatternMono(idx, captureScreen(idx), t, tl, br, th);
+    }
+    public ImageSearchResultData locatePatternMono(String idx, RawImageData frame, TemplatesEnum t,
+            PointData tl, PointData br, double th) {
+        requireBackend();
         try { OpenCvPatternLocator.setContextLabel(label(idx));
               return OpenCvPatternLocator.locatePatternMono(frame, regionTpl(t.getTemplate()), tl, br, th);
         } finally { OpenCvPatternLocator.clearContextLabel(); }
@@ -242,10 +376,17 @@ public class EmulatorController {
     public ImageSearchResultData locatePatternMono(String idx, TemplatesEnum t, double th) {
         return locatePatternMono(idx, t, ORIGIN, FULL, th);
     }
+    public ImageSearchResultData locatePatternMono(String idx, RawImageData frame, TemplatesEnum t, double th) {
+        return locatePatternMono(idx, frame, t, ORIGIN, FULL, th);
+    }
 
     public List<ImageSearchResultData> locateAllPatternsMono(String idx, TemplatesEnum t,
             PointData tl, PointData br, double th, int max) {
-        requireBackend(); RawImageData frame = captureScreen(idx);
+        return locateAllPatternsMono(idx, captureScreen(idx), t, tl, br, th, max);
+    }
+    public List<ImageSearchResultData> locateAllPatternsMono(String idx, RawImageData frame, TemplatesEnum t,
+            PointData tl, PointData br, double th, int max) {
+        requireBackend();
         try { OpenCvPatternLocator.setContextLabel(label(idx));
               return OpenCvPatternLocator.locateAllPatternsMono(frame, regionTpl(t.getTemplate()), tl, br, th, max);
         } finally { OpenCvPatternLocator.clearContextLabel(); }
@@ -341,20 +482,29 @@ public class EmulatorController {
                 thread2dev.remove(self);
             }
             // A free slot still belongs to whoever is already waiting. A profile that
-            // just finished must not walk back in ahead of that queue.
-            if (slotIsFreeForImmediateClaim(queue.size(), slots.size(), maxSlots)
-                    && !devConflict(devIdx, self) && !coolingDown(devIdx)) {
+            // just finished must not walk back in ahead of that queue. A reserved
+            // handoff peer is the exception: it must claim immediately or the
+            // reservation deadlocks capacity (donor re-queues ahead of the peer).
+            boolean takingHandoff = isHandoffReservation(devIdx, profile.getId());
+            if (canClaimDevice(devIdx, self, profile.getId(), takingHandoff)
+                    && slotIsFreeForImmediateClaim(queue.size(), occupiedCapacity(), maxSlots, takingHandoff)) {
                 grant(self, devIdx, profile); return;
             }
             QueuedEmulatorTask ticket = new QueuedEmulatorTask(self, profile, slotTurnFor(profile));
             queue.add(ticket);
-            LOG.info("{} queued (slots {}/{})", profile.getName(), slots.size(), maxSlots);
-            while (true) {
+            LOG.info("{} queued (slots {}/{}, reserved={})",
+                    profile.getName(), slots.size(), maxSlots, handoffReservations.size());
+                while (true) {
+                expireStaleHandoffReservations(System.currentTimeMillis());
                 boolean atHead = queue.peek() == ticket;
-                boolean room = slots.size() < maxSlots;
-                boolean free = !devConflict(devIdx, self) && !coolingDown(devIdx);
-                if (atHead && room && free) break;
-                if (!atHead && room && free) {
+                boolean handoff = isHandoffReservation(devIdx, profile.getId());
+                boolean room = occupiedCapacity() < maxSlots || handoff;
+                boolean free = canClaimDevice(devIdx, self, profile.getId(), handoff);
+                // Reserved peers jump the FIFO queue; otherwise only the head may claim.
+                if (free && room && (handoff || atHead)) {
+                    break;
+                }
+                if (!atHead && !handoff && room && free) {
                     QueuedEmulatorTask head = queue.peek();
                     if (head != null && devConflict(head.getEmulatorNumber(), head.getThread())) break;
                 }
@@ -367,6 +517,14 @@ public class EmulatorController {
     }
 
     public void releaseEmulatorSlot(AccountDescriptor profile) {
+        releaseEmulatorSlot(profile, true);
+    }
+
+    /**
+     * Releases this profile's slot. When {@code applyCooldown} is false the device
+     * stays immediately claimable, which is required for same-emulator handoff.
+     */
+    public void releaseEmulatorSlot(AccountDescriptor profile, boolean applyCooldown) {
         Thread self = Thread.currentThread();
         lock.lock();
         try {
@@ -375,28 +533,111 @@ public class EmulatorController {
             if (slots.remove(self) && devIdx != null) {
                 dev2thread.remove(devIdx); thread2dev.remove(self);
                 dev2profile.remove(devIdx);
-                long cd = readCooldownMs();
-                if (cd > 0) cooldowns.put(devIdx, System.currentTimeMillis() + cd);
+                if (applyCooldown) {
+                    long cd = readCooldownMs();
+                    if (cd > 0) cooldowns.put(devIdx, System.currentTimeMillis() + cd);
+                } else {
+                    cooldowns.remove(devIdx);
+                }
                 placeReleasedProfileAtEnd(profile);
-                LOG.info("{} released dev {} and moved to the end of the slot queue, {}/{}",
-                        profile.getName(), devIdx, slots.size(), maxSlots);
+                LOG.info("{} released dev {} and moved to the end of the slot queue, {}/{} (reserved={})",
+                        profile.getName(), devIdx, slots.size(), maxSlots, handoffReservations.size());
             }
             cond.signalAll();
         } finally { lock.unlock(); }
+    }
+
+    /**
+     * Reserves {@code deviceIndex} for {@code peerProfileId} before the donor
+     * releases its lease so max-running capacity is not given to an unrelated
+     * profile during the handoff gap.
+     */
+    public void reserveHandoff(String deviceIndex, Long peerProfileId) {
+        if (deviceIndex == null || deviceIndex.isBlank() || peerProfileId == null) {
+            return;
+        }
+        lock.lock();
+        try {
+            handoffReservations.put(deviceIndex, peerProfileId);
+            handoffReservedAtMs.put(deviceIndex, System.currentTimeMillis());
+            cooldowns.remove(deviceIndex);
+            LOG.info("Reserved emulator {} for handoff to profileId={}", deviceIndex, peerProfileId);
+            cond.signalAll();
+        } finally {
+            lock.unlock();
+        }
+    }
+
+    public void clearHandoffReservation(String deviceIndex) {
+        if (deviceIndex == null || deviceIndex.isBlank()) {
+            return;
+        }
+        lock.lock();
+        try {
+            clearHandoffReservationLocked(deviceIndex);
+        } finally {
+            lock.unlock();
+        }
     }
 
     public void resetSlots() {
         lock.lock();
         try {
             queue.clear(); slots.clear(); dev2thread.clear(); thread2dev.clear();
-            dev2profile.clear(); cooldowns.clear(); slotTurn.clear(); nextSlotTurn.set(1);
+            dev2profile.clear(); cooldowns.clear();
+            handoffReservations.clear(); handoffReservedAtMs.clear();
+            slotTurn.clear(); nextSlotTurn.set(1);
             cond.signalAll();
         }
         finally { lock.unlock(); }
     }
 
+    public int getMaxRunningEmulators() {
+        return maxSlots;
+    }
+
+    /**
+     * True when at least one waiter needs a different emulator than
+     * {@code deviceIndex}. Same-emulator siblings waiting for a character
+     * switch do not count — they can still receive a reserved handoff.
+     */
+    public boolean hasWaitingProfilesOnOtherEmulators(String deviceIndex) {
+        if (deviceIndex == null || deviceIndex.isBlank()) {
+            return false;
+        }
+        lock.lock();
+        try {
+            for (QueuedEmulatorTask waiter : queue) {
+                String waiterEmu = waiter.getEmulatorNumber();
+                if (waiterEmu != null && !waiterEmu.isBlank() && !deviceIndex.equals(waiterEmu)) {
+                    return true;
+                }
+            }
+            return false;
+        } finally {
+            lock.unlock();
+        }
+    }
+
     static boolean slotIsFreeForImmediateClaim(int waiting, int held, int maxSlots) {
+        return slotIsFreeForImmediateClaim(waiting, held, maxSlots, false);
+    }
+
+    static boolean slotIsFreeForImmediateClaim(int waiting, int held, int maxSlots, boolean takingHandoff) {
+        // Handoff peers skip the waiting-queue gate; holding the reservation already
+        // accounts for capacity until grant().
+        if (takingHandoff) {
+            return true;
+        }
         return waiting == 0 && held < maxSlots;
+    }
+
+    static int occupiedCapacity(int heldSlots, int reservedUnowned) {
+        return heldSlots + Math.max(0, reservedUnowned);
+    }
+
+    static boolean handoffReservationExpired(long reservedAtMs, long nowMs, long ttlMs) {
+        return reservedAtMs > 0 && nowMs - reservedAtMs >= ttlMs;
     }
 
     private long slotTurnFor(AccountDescriptor profile) {
@@ -410,14 +651,79 @@ public class EmulatorController {
     }
 
     private void grant(Thread t, String d, AccountDescriptor p) {
-        slots.add(t); dev2thread.put(d, t); thread2dev.put(t, d); dev2profile.put(d, p.getName()); p.setQueuePosition(0); cond.signalAll();
-        LOG.info("{} got slot dev {}, {}/{}", p.getName(), d, slots.size(), maxSlots);
+        slots.add(t); dev2thread.put(d, t); thread2dev.put(t, d); dev2profile.put(d, p.getName());
+        clearHandoffReservationLocked(d);
+        p.setQueuePosition(0); cond.signalAll();
+        LOG.info("{} got slot dev {}, {}/{} (reserved={})",
+                p.getName(), d, slots.size(), maxSlots, handoffReservations.size());
+    }
+
+    private int occupiedCapacity() {
+        int reservedUnowned = 0;
+        for (String device : handoffReservations.keySet()) {
+            if (!dev2thread.containsKey(device)) {
+                reservedUnowned++;
+            }
+        }
+        return occupiedCapacity(slots.size(), reservedUnowned);
+    }
+
+    private boolean isHandoffReservation(String deviceIndex, Long profileId) {
+        if (deviceIndex == null || profileId == null) {
+            return false;
+        }
+        return profileId.equals(handoffReservations.get(deviceIndex));
+    }
+
+    private boolean isReservedForOther(String deviceIndex, Long profileId) {
+        Long reservedFor = handoffReservations.get(deviceIndex);
+        return reservedFor != null && (profileId == null || !reservedFor.equals(profileId));
+    }
+
+    private boolean canClaimDevice(String deviceIndex, Thread self, Long profileId, boolean takingHandoff) {
+        if (devConflict(deviceIndex, self) || isReservedForOther(deviceIndex, profileId)) {
+            return false;
+        }
+        return takingHandoff || !coolingDown(deviceIndex);
+    }
+
+    private void clearHandoffReservationLocked(String deviceIndex) {
+        if (handoffReservations.remove(deviceIndex) != null) {
+            handoffReservedAtMs.remove(deviceIndex);
+            LOG.info("Cleared handoff reservation for emulator {}", deviceIndex);
+            cond.signalAll();
+        } else {
+            handoffReservedAtMs.remove(deviceIndex);
+        }
+    }
+
+    private void expireStaleHandoffReservations(long nowMs) {
+        List<String> expired = new ArrayList<>();
+        for (Map.Entry<String, Long> entry : handoffReservedAtMs.entrySet()) {
+            if (handoffReservationExpired(entry.getValue(), nowMs, HANDOFF_RESERVATION_TTL_MS)) {
+                expired.add(entry.getKey());
+            }
+        }
+        for (String device : expired) {
+            LOG.warn("Expiring stale handoff reservation for emulator {} after {} ms",
+                    device, HANDOFF_RESERVATION_TTL_MS);
+            clearHandoffReservationLocked(device);
+        }
     }
 
     public java.util.Set<String> slottedDeviceIndexes() {
         lock.lock();
         try {
             return java.util.Set.copyOf(dev2thread.keySet());
+        } finally {
+            lock.unlock();
+        }
+    }
+
+    public java.util.Set<String> reservedHandoffDeviceIndexes() {
+        lock.lock();
+        try {
+            return java.util.Set.copyOf(handoffReservations.keySet());
         } finally {
             lock.unlock();
         }
@@ -460,13 +766,25 @@ public class EmulatorController {
         }
     }
 
+    private boolean isStaggeredStartupEnabled() {
+        try {
+            String raw = Optional.ofNullable(ConfigService.obtain().loadGlobalSettings())
+                    .map(c -> c.get(ConfigurationKeyEnum.STAGGERED_EMULATOR_STARTUP_BOOL.name()))
+                    .orElse(ConfigurationKeyEnum.STAGGERED_EMULATOR_STARTUP_BOOL.getDefaultValue());
+            return Boolean.parseBoolean(raw);
+        } catch (RuntimeException ex) {
+            return Boolean.parseBoolean(
+                    ConfigurationKeyEnum.STAGGERED_EMULATOR_STARTUP_BOOL.getDefaultValue());
+        }
+    }
+
     private String label(String idx) {
         try {
             String active = dev2profile.get(idx);
             if (active != null && !active.isBlank()) {
                 return active;
             }
-            return ProfileService.obtain().fetchAllAccounts().stream()
+            return ProfileRosterCache.accounts().stream()
                     .filter(p -> idx.equals(p.getEmulatorNumber()))
                     .map(AccountDescriptor::getName).findFirst().orElse("Unknown");
         } catch (Exception e) { return "Unknown"; }

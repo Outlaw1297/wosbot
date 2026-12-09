@@ -85,9 +85,7 @@ private static final PointData TAB_SWIPE_LEFT_START_VALUE = new PointData(500, 1
 
 private static final PointData TAB_SWIPE_LEFT_END_VALUE = new PointData(630, 143);
 
-private static final PointData TROOP_LIST_LEFT_VALUE = new PointData(73, 785);
-
-private static final PointData TROOP_LIST_RIGHT_VALUE = new PointData(690, 785);
+private static final int TROOP_TIER_RESET_SETTLE_MS = 400;
 
 private static final PointData TROOP_SCROLL_START_VALUE = new PointData(530, 773);
 
@@ -701,10 +699,10 @@ private void scrollToNextTroopTypeFlow() {
     }
 
 private void resetTroopListToStartFlow() {
-        logInfo(routineLogTrainingLine("Scrolling the troop tier bar to the left for the lower tiers."));
-        swipe(new PointData(120, 773), new PointData(640, 773), 800);
-        swipe(new PointData(120, 773), new PointData(640, 773), 800);
-        sleepTask(400);
+        logInfo(routineLogTrainingLine("Resetting the troop tier bar to the lower-tier end."));
+        swipeTroopTierBar(
+                TrainingTroopTierBar.towardLowerFrom(),
+                TrainingTroopTierBar.towardLowerTo());
     }
 
 private List<Integer> locateUnknownQueueIndices(List<QueueSlot> results) {
@@ -851,11 +849,20 @@ private Integer extractMaxTroopCountFlow() {
     }
 
 private void resetTroopListToEndFlow() {
-        logDebug(routineLogTrainingLine("Resetting troop list to the end."));
-        swipe(TROOP_LIST_RIGHT_VALUE, TROOP_LIST_LEFT_VALUE);
-        swipe(TROOP_LIST_RIGHT_VALUE, TROOP_LIST_LEFT_VALUE);
-        sleepTask(200);
+        logInfo(routineLogTrainingLine("Resetting the troop tier bar to the higher-tier end."));
+        // Reverse of the lower-tier reset: finger travels right→left so higher cards enter the viewport.
+        // Long travel must use the same 800ms drag as the lower-tier reset; default ADB duration left
+        // the bar on T5 after a confirmed T9/T10 max (live Dec 6 account logs).
+        swipeTroopTierBar(
+                TrainingTroopTierBar.towardHigherFrom(),
+                TrainingTroopTierBar.towardHigherTo());
+    }
 
+private void swipeTroopTierBar(PointData from, PointData to) {
+        for (int i = 0; i < TrainingTroopTierBar.RESET_SWIPES; i++) {
+            swipe(from, to, TrainingTroopTierBar.RESET_DURATION_MS);
+        }
+        sleepTask(TROOP_TIER_RESET_SETTLE_MS);
     }
 
 private boolean openUpTrainingInterface() {
@@ -988,7 +995,9 @@ private TrainingTierSelector.TierState probeTroopTier(TemplatesEnum template) {
                 SearchConfigConstants.STRICT_MATCHING);
 
         if (!troop.isFound()) {
-            swipe(TROOP_SCROLL_END_VALUE, TROOP_SCROLL_START_VALUE);
+            // Highest-tier search starts at the high end. A miss means scroll further
+            // toward higher cards (finger left), not back toward T1-T5.
+            swipe(TROOP_SCROLL_START_VALUE, TROOP_SCROLL_END_VALUE);
             sleepTask(200);
             emuManager.captureScreen(EMULATOR_NUMBER);
             return TrainingTierSelector.TierState.NOT_VISIBLE;

@@ -863,8 +863,14 @@ public class NavigationHelper {
                 }
             }
 
-            // unknown screen - go back
+            // unknown screen - leave Fishing before Back; Back only toggles Pause
             if (!atHome && !atWorld) {
+                if (tryExitOpenFishingMinigame()) {
+                    broadcastInfo("Left an open Fishing minigame with Pause then Exit");
+                    interruptibleWait(500);
+                    pass++;
+                    continue;
+                }
                 broadcastDebug("Unknown screen - back (" + pass + "/" + budget + ")");
                 checkpoint.run();
                 emu.pressBack(device);
@@ -879,6 +885,30 @@ public class NavigationHelper {
     private boolean isStableScreenAnchorFlow(TemplatesEnum anchorTemplate) {
         interruptibleWait(120);
         return searcher.locatePattern(anchorTemplate, SearchConfigConstants.DEFAULT_SINGLE).isFound();
+    }
+
+    private boolean tryExitOpenFishingMinigame() {
+        return FishingMinigameExit.tryExit(new FishingMinigameExit.Host() {
+            @Override
+            public ImageSearchResultData locate(TemplatesEnum template, AreaData area) {
+                return searcher.locatePattern(template, TemplateSearchHelper.SearchConfig.builder()
+                        .withArea(area)
+                        .withThreshold(90)
+                        .withMaxAttempts(1)
+                        .withDelay(0)
+                        .build());
+            }
+
+            @Override
+            public void tap(ImageSearchResultData hit) {
+                taps.tapInside(hit);
+            }
+
+            @Override
+            public void waitMillis(long millis) {
+                interruptibleWait(millis);
+            }
+        });
     }
 
     // ── logging shortcuts ────────────────────────────────────────────

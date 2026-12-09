@@ -158,6 +158,23 @@ public enum ExpertSkillItemEnum implements PrioritizableItemData {
         return null;
     }
 
+    /**
+     * Resolves a persisted priority tag or enum name to a skill slot.
+     * Accepts both {@code cyrille_skill_1} config keys and {@code CYRILLE_SLOT_1}.
+     */
+    public static ExpertSkillItemEnum fromIdentifier(String identifier) {
+        if (identifier == null || identifier.isBlank()) {
+            return null;
+        }
+        String key = identifier.trim();
+        for (ExpertSkillItemEnum item : values()) {
+            if (item.configKey().equalsIgnoreCase(key) || item.name().equalsIgnoreCase(key)) {
+                return item;
+            }
+        }
+        return null;
+    }
+
     /* ---------- PrioritizableItemData ---------- */
 
     @Override

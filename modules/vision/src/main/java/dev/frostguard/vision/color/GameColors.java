@@ -22,6 +22,19 @@ public final class GameColors {
         return red(rgb) > 200 && green(rgb) > 120 && green(rgb) < 190 && blue(rgb) < 90;
     }
 
+    /**
+     * Orange/gold gem-spend CTAs such as Buy &amp; Use and Purchase confirm.
+     * Slightly wider green band than {@link #isActionOrange(int)} for glossy buttons.
+     */
+    public static boolean isGemSpendOrange(int rgb) {
+        return red(rgb) > 180
+                && green(rgb) > 70
+                && green(rgb) < 220
+                && blue(rgb) < 120
+                && red(rgb) >= green(rgb) - 10
+                && red(rgb) > blue(rgb) + 40;
+    }
+
     /** Red text marking something unavailable or unaffordable. */
     public static boolean isBlockedRed(int rgb) {
         return red(rgb) > 190 && green(rgb) < 100 && blue(rgb) < 100;
@@ -99,6 +112,28 @@ public final class GameColors {
     /** Dark button shadow/background pixels inside disabled arena challenge buttons. */
     public static boolean isArenaChallengeDark(int rgb) {
         return red(rgb) < 80 && green(rgb) < 90 && blue(rgb) < 110;
+    }
+
+    /**
+     * Blue fill of an enabled "Replenish All" control on Obtain more.
+     * A grey/disabled button has almost none of these pixels.
+     */
+    public static boolean isReplenishAllBlue(int rgb) {
+        return blue(rgb) > 140
+                && blue(rgb) > red(rgb) + 40
+                && blue(rgb) > green(rgb) + 20;
+    }
+
+    /**
+     * Pale cyan "Left N/M" charge pill on the rechargeable Protection Shield row.
+     * Distinct from the deeper blue paid "Use" buttons below it.
+     */
+    public static boolean isCityShieldChargeBlue(int rgb) {
+        return blue(rgb) > 200
+                && green(rgb) > 180
+                && red(rgb) > 120
+                && blue(rgb) > red(rgb) + 40
+                && green(rgb) > red(rgb) + 20;
     }
 
     /** Yellow star icon next to arena score/power values. */

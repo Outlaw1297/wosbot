@@ -40,6 +40,18 @@ class WelcomeBackPromptPatternEvidenceTest {
     }
 
     @Test
+    void detectsWelcomeBackFromInitializeBlockedSnapshot() throws IOException {
+        // Live 4 Dec 2026 unknown-startup-blocker frame was Welcome back with Confirm.
+        Evidence evidence = inspect("/startup/welcome-back-dialog-20261204-blocked.png");
+
+        assertTrue(evidence.title().isFound(),
+                "title score=" + evidence.title().getMatchScore());
+        assertTrue(evidence.confirm().isFound(),
+                "confirm score=" + evidence.confirm().getMatchScore());
+        assertTrue(evidence.confirm().hasMatchedArea());
+    }
+
+    @Test
     void rejectsMandatoryUpdateAndResourceDownloadDialogs() throws IOException {
         for (String path : new String[] {
                 "/startup/mandatory-update-dialog-20260820.png",

@@ -48,7 +48,12 @@ public final class UtcDateTimeValue {
     }
 
     public static String formatUtcPreview(LocalDateTime utcDateTime) {
-        return "Next activation: " + formatPersisted(utcDateTime) + " UTC";
+        return formatUtcPreview(utcDateTime, false);
+    }
+
+    public static String formatUtcPreview(LocalDateTime utcDateTime, boolean anchorOnly) {
+        String label = anchorOnly ? "Event start: " : "Next activation: ";
+        return label + formatPersisted(utcDateTime) + " UTC";
     }
 
     public static LocalDateTime nextActivation(LocalDateTime anchor, Clock clock) {

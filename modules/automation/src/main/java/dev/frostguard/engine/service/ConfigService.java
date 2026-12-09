@@ -2,6 +2,7 @@ package dev.frostguard.engine.service;
 
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.concurrent.ConcurrentHashMap;
@@ -74,24 +75,54 @@ public class ConfigService {
 
 	public boolean writeAccountSetting(Long profileId, ConfigurationKeyEnum key, String value) {
 		if (profileId == null || key == null) return false;
+		LinkedHashMap<ConfigurationKeyEnum, String> single = new LinkedHashMap<>();
+		single.put(key, value);
+		return writeAccountSettings(profileId, single);
+	}
+
+	/**
+	 * Writes many profile settings in one persistence transaction, then reloads,
+	 * broadcasts once, and reconciles each changed key with the live scheduler.
+	 */
+	public boolean writeAccountSettings(Long profileId, Map<ConfigurationKeyEnum, String> values) {
+		if (profileId == null || values == null || values.isEmpty()) {
+			return false;
+		}
+		LinkedHashMap<String, String> persisted = new LinkedHashMap<>();
+		for (Map.Entry<ConfigurationKeyEnum, String> entry : values.entrySet()) {
+			if (entry.getKey() == null) {
+				continue;
+			}
+			persisted.put(entry.getKey().name(), entry.getValue() == null ? "" : entry.getValue());
+		}
+		if (persisted.isEmpty()) {
+			return false;
+		}
 		Object writeLock = profileWriteLocks.computeIfAbsent(profileId, ignored -> new Object());
 		synchronized (writeLock) {
 			try {
-				boolean saved = configStore.writeProfileSetting(profileId, key.name(), value);
-				if (saved) {
-					AccountDescriptor committed = profileStore.getAccountWithSettingsById(profileId);
-					if (committed == null) return false;
-					ProfileService.obtain().broadcastAccountDataChange(committed);
+				boolean saved = configStore.writeProfileSettings(profileId, persisted);
+				if (!saved) {
+					LOG.warn("Profile config batch write failed profile={} keys={}",
+							profileId, persisted.keySet());
+					return false;
+				}
+				AccountDescriptor committed = profileStore.getAccountWithSettingsById(profileId);
+				if (committed == null) {
+					return false;
+				}
+				ProfileService.obtain().broadcastAccountDataChange(committed);
+				for (ConfigurationKeyEnum key : values.keySet()) {
+					if (key == null) {
+						continue;
+					}
 					String runtimeResult = ScheduleService.obtain().applyCommittedProfileSetting(committed, key);
 					logProfileWrite(committed, key, runtimeResult);
-				} else {
-					LOG.warn("Profile config write failed profile={} key={} persistence=failure runtime=not-applied",
-							profileId, key.name());
 				}
-				return saved;
+				return true;
 			} catch (Exception ex) {
-				LOG.error("Could not write profile config profile={} key={}: {}",
-						profileId, key.name(), ex.getMessage(), ex);
+				LOG.error("Could not write profile config batch profile={}: {}",
+						profileId, ex.getMessage(), ex);
 				return false;
 			}
 		}

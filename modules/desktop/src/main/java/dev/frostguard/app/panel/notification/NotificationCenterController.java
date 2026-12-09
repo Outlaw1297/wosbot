@@ -3,6 +3,7 @@ package dev.frostguard.app.panel.notification;
 import dev.frostguard.api.domain.ActionRequiredIncidentData;
 import dev.frostguard.api.domain.ActionRequiredIncidentState;
 import dev.frostguard.api.runtime.WorkspacePaths;
+import dev.frostguard.app.shared.DiagnosticSnapshotLinks;
 import dev.frostguard.app.shared.LocalFileOpener;
 import dev.frostguard.engine.service.ActionRequiredIncidentService;
 import javafx.application.Platform;
@@ -28,6 +29,7 @@ import java.nio.file.Path;
 import java.time.LocalDateTime;
 import java.time.format.DateTimeFormatter;
 import java.util.List;
+import java.util.Optional;
 import java.util.function.Consumer;
 import java.util.stream.Stream;
 
@@ -131,6 +133,14 @@ public class NotificationCenterController {
         logs.setOnAction(event -> openLogs(incident));
 
         VBox buttons = new VBox(8, copy, logs);
+        Optional<Path> screenshot = resolveEvidenceFile(WorkspacePaths.current(), incident);
+        if (screenshot.isPresent()) {
+            Button openScreenshot = new Button("Open screenshot");
+            openScreenshot.getStyleClass().add("notification-secondary-button");
+            openScreenshot.setMaxWidth(Double.MAX_VALUE);
+            openScreenshot.setOnAction(event -> openScreenshot(incident));
+            buttons.getChildren().add(openScreenshot);
+        }
         if (incident.isUnread()) {
             Button acknowledge = new Button("Acknowledge");
             acknowledge.getStyleClass().add("notification-acknowledge-button");
@@ -198,6 +208,27 @@ public class NotificationCenterController {
         } catch (IOException exception) {
             showActionStatus("Could not open logs: " + exception.getMessage());
         }
+    }
+
+    private void openScreenshot(ActionRequiredIncidentData incident) {
+        Optional<Path> target = resolveEvidenceFile(WorkspacePaths.current(), incident);
+        if (target.isEmpty()) {
+            showActionStatus("Screenshot is missing or no longer available.");
+            return;
+        }
+        try {
+            LocalFileOpener.open(target.get());
+            showActionStatus("Opened " + target.get().getFileName() + ".");
+        } catch (IOException exception) {
+            showActionStatus("Could not open screenshot: " + exception.getMessage());
+        }
+    }
+
+    static Optional<Path> resolveEvidenceFile(WorkspacePaths workspace, ActionRequiredIncidentData incident) {
+        if (incident == null) {
+            return Optional.empty();
+        }
+        return DiagnosticSnapshotLinks.resolveExisting(workspace, incident.evidencePath());
     }
 
     static Path resolveLogTarget(WorkspacePaths workspace, ActionRequiredIncidentData incident) throws IOException {

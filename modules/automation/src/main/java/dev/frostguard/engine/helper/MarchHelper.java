@@ -365,7 +365,7 @@ public class MarchHelper {
 
     public void openLeftMenuCitySection(boolean cityTab) {
         log.debug("Opening left menu section - " + (cityTab ? "city" : "wilderness"));
-        if (!sidebar.openSection(cityTab ? SidebarSection.CITY : SidebarSection.WILDERNESS)) {
+        if (!openLeftMenuSectionWithRetry(cityTab ? SidebarSection.CITY : SidebarSection.WILDERNESS)) {
             throw new IllegalStateException("Could not open the requested sidebar section");
         }
     }
@@ -378,9 +378,23 @@ public class MarchHelper {
     /** Opens or reuses the requested section without changing its current scroll position. */
     public void openLeftMenuSection(boolean cityTab) {
         log.debug("Left menu without scroll reset - " + (cityTab ? "city" : "wilderness"));
-        if (!sidebar.openSection(cityTab ? SidebarSection.CITY : SidebarSection.WILDERNESS)) {
+        if (!openLeftMenuSectionWithRetry(cityTab ? SidebarSection.CITY : SidebarSection.WILDERNESS)) {
             throw new IllegalStateException("Could not open the requested sidebar section");
         }
+    }
+
+    /**
+     * One reopen attempt after close when the first open fails — overnight Gather
+     * hit IllegalStateException when a transient overlay stole the first open.
+     */
+    private boolean openLeftMenuSectionWithRetry(SidebarSection section) {
+        if (sidebar.openSection(section)) {
+            return true;
+        }
+        log.warn("Sidebar section " + section + " did not open; closing and retrying once");
+        sidebar.close();
+        interruptibleWait(600);
+        return sidebar.openSection(section);
     }
 
     private void dismissLeftPanel() {

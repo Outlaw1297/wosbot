@@ -30,6 +30,9 @@ public final class FurnacePanelDetector {
     }
 
     public record Evidence(ImageSearchResultData title, ImageSearchResultData upgrade) {
+        /** Busy "Upgrading" panels place the Furnace title above the idle entry band. */
+        private static final int BUSY_TITLE_MAX_Y = 580;
+
         public boolean panelVisible() {
             return title.isFound();
         }
@@ -38,10 +41,23 @@ public final class FurnacePanelDetector {
             return panelVisible() && upgrade != null && upgrade.hasMatchedArea();
         }
 
+        /**
+         * True for the busy detail panel that shows Finish / Construction Speedup
+         * instead of the orange Upgrade entry. Title near y=510 is the measured
+         * busy layout; idle entry titles sit near y=706.
+         */
+        public boolean busyDetail() {
+            return panelVisible()
+                    && !actionable()
+                    && title.getPoint() != null
+                    && title.getPoint().getY() <= BUSY_TITLE_MAX_Y;
+        }
+
         @Override
         public String toString() {
             return "Furnace threshold=" + THRESHOLD + " title=" + title
-                    + " upgrade=" + (upgrade == null ? "not-searched" : upgrade);
+                    + " upgrade=" + (upgrade == null ? "not-searched" : upgrade)
+                    + " busyDetail=" + busyDetail();
         }
     }
 }

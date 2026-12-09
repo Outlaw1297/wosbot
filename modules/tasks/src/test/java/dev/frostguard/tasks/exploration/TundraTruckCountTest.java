@@ -26,5 +26,6 @@ class TundraTruckCountTest {
         assertNull(TundraTruckEventRoutine.parseTruckCount("1/0"));
         assertNull(TundraTruckEventRoutine.parseTruckCount("999999999999/4"));
         assertNull(TundraTruckEventRoutine.parseTruckCount("3: 4/"));
+        assertNull(TundraTruckEventRoutine.parseTruckCount("Escort"));
     }
 }

@@ -6,6 +6,7 @@ import dev.frostguard.api.configs.*;
 import dev.frostguard.api.domain.*;
 import dev.frostguard.engine.emulator.AndroidFrameStream;
 import dev.frostguard.engine.emulator.AndroidTouchSession;
+import dev.frostguard.engine.helper.FishingMinigameExit;
 import dev.frostguard.engine.schedule.LaunchPoint;
 import dev.frostguard.engine.nav.CommonGameAreas;
 import dev.frostguard.engine.nav.CommonOCRSettings;
@@ -112,9 +113,11 @@ public class FishingMinigameRoutine extends DelayedTask {
                     }
                     if (!resumed) {
                         // The common event title also appears on the remembered Club/leaderboard tabs.
+                        // Guide/haul OCR above can age the observation past the 250ms input budget.
                         dismissNewGuideRewards();
-                        if (!find(TemplatesEnum.FISHING_ICE_BUTTON, CommonGameAreas.FISHING_ICE_CAST_BUTTON).isFound()) {
+                        if (!waitFor(TemplatesEnum.FISHING_ICE_BUTTON, CommonGameAreas.FISHING_ICE_CAST_BUTTON, 2500).isFound()) {
                             checkPreemption();
+                            freshFrame();
                             requireRecentObservation();
                             swipe(new PointData(620, 140), new PointData(80, 140), 700);
                             tapInside(CommonGameAreas.FISHING_TOURNAMENT_TAB);
@@ -156,6 +159,7 @@ public class FishingMinigameRoutine extends DelayedTask {
             Thread.currentThread().interrupt();
             checkPreemption();
         } catch (java.io.IOException error) {
+            leaveOpenMinigameQuietly();
             throw new IllegalStateException("Fishing video/input transport failed", error);
         } finally {
             stream = null;
@@ -166,6 +170,7 @@ public class FishingMinigameRoutine extends DelayedTask {
     }
 
     private void defer(int minutes, String reason) {
+        leaveOpenMinigameQuietly();
         logInfo(reason + "; next check in " + minutes + " minutes. No premium spending authorized.");
         reschedule(LocalDateTime.now().plusMinutes(minutes));
     }
@@ -175,6 +180,7 @@ public class FishingMinigameRoutine extends DelayedTask {
     }
 
     private void deferUnplayable(String reason) {
+        leaveOpenMinigameQuietly();
         consecutiveUnplayableMisses++;
         LocalDateTime now = LocalDateTime.now();
         LocalDateTime retryAt = FishingPlayabilityRetryPolicy.retryAt(
@@ -526,6 +532,42 @@ public class FishingMinigameRoutine extends DelayedTask {
     private void suspendForRetry() throws java.io.IOException, InterruptedException {
         FishingRetryNavigator.suspend(retryPort());
         logInfo("Fishing short-haul retry reserved=" + restartsUsed + "/" + maxRestarts + "; existing bait only");
+    }
+
+    private void leaveOpenMinigameQuietly() {
+        try {
+            if (realtimeInput != null) {
+                realtimeInput.endSteering();
+            }
+        } catch (Exception ignored) {
+            // Best-effort release before Pause/Exit recovery.
+        }
+        stream = null;
+        observation = null;
+        if (FishingMinigameExit.tryExit(new FishingMinigameExit.Host() {
+            @Override
+            public ImageSearchResultData locate(TemplatesEnum template, AreaData area) {
+                return templateSearchHelper.locatePattern(template,
+                        dev.frostguard.engine.helper.TemplateSearchHelper.SearchConfig.builder()
+                                .withArea(area)
+                                .withThreshold(90)
+                                .withMaxAttempts(1)
+                                .withDelay(0)
+                                .build());
+            }
+
+            @Override
+            public void tap(ImageSearchResultData hit) {
+                tapInside(hit);
+            }
+
+            @Override
+            public void waitMillis(long millis) {
+                sleepTask(millis);
+            }
+        })) {
+            logInfo("Left an open Fishing minigame with Pause then Exit.");
+        }
     }
 
     private FishingRetryNavigator.Port retryPort() {

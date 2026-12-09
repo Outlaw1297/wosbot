@@ -15,8 +15,10 @@ Experimental rewards-first workflow; not ready for unattended operation.
   event page; the title and bait-spending controls retain independent 90%
   verification.
 - The event remembers Club/leaderboard tabs under the same title. Verify the
-  overview's Ice Fishing control, selecting the first tournament tab once when
-  absent, before reading bait. Unverified navigation never authorizes a cast.
+  overview's Ice Fishing control with a fresh-frame wait after guide-reward
+  OCR, selecting the first tournament tab once when absent, before reading
+  bait. Do not gate that swipe on a stale observation. Unverified navigation
+  never authorizes a cast.
   A missing home shortcut, unverified title, or missing Ice Fishing control
   is three 5-minute retries, then rest until the next UTC daily reset. The
   fourth miss captures one diagnostic PNG (`logs/snapshot/fishing/<utc>-unplayable.png`)
@@ -28,7 +30,9 @@ Experimental rewards-first workflow; not ready for unattended operation.
   frames read `7/10`. Bait verification uses a four-second polling budget for two
   agreeing distinct fresh frames using one retained OCR engine. Malformed text
   resets agreement; never infer a missing slash or spend on one observation.
-- A real paid stage can be suspended through Pause -> Exit. Its locked
+-   A real paid stage can be suspended through Pause -> Exit. Abort and unknown-
+  screen recovery use the same Pause then Exit path so Initialize and home
+  navigation are not left toggling Pause with Android Back. Its locked
   overview offers Go Fish, which restarts the same stage without another bait.
   Practice Exit instead returns to an ordinary overview. Do not confuse these
   states or select replacement bait during recovery. Re-check recovery after

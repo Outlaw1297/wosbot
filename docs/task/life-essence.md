@@ -13,13 +13,18 @@ before an empty read can end the collection. A screen that never shows the
 header is retried and is not recorded as an empty island. A failed capture — device
 missing or offline, incomplete screencap, null frame, unsupported pixel depth,
 or an invalid pixel buffer — uses `LifeEssenceRetryPolicy` and keeps the
-failure count.
+failure count. A Daily sidebar scan that finds no Life Essence row parks for
+six hours; that is not a capture failure and must not climb the short retry
+ladder.
 
 A claim counts only after the tapped marker is absent from the next capture.
 The loop stops at three confirmed claims. Ignored taps remain inside the
 six-capture bound; exhausting that bound without a clean finish uses the same
 retry policy. The weekly scroll and the Like action run only after a clean
-finish.
+finish. The free scroll follows the Marketplace weekly cycle (`Refreshes In:
+Nd …`). A Marketplace page that shows that multi-day refresh banner and no
+free-scroll tile is already claimed for the week: persist the next Monday
+reset and do not climb the short unknown-offer retry ladder.
 
 Alliance Life Essence caring is a separate routine: it spends up to three
 daily assists on other members' islands, then schedules the reset. Before

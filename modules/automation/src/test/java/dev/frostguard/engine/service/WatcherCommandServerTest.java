@@ -58,6 +58,14 @@ class WatcherCommandServerTest {
                     .build(), HttpResponse.BodyHandlers.ofString());
             assertEquals(200, pid.statusCode());
             assertTrue(pid.body().contains("\"workspaceId\":\"" + workspaceId + "\""));
+            assertTrue(pid.body().contains("\"botRunning\""));
+
+            HttpResponse<String> statusDenied = client.send(HttpRequest.newBuilder()
+                    .uri(URI.create("http://127.0.0.1:" + port + "/api/v1/status?workspaceId=wrong"))
+                    .GET()
+                    .build(), HttpResponse.BodyHandlers.ofString());
+            assertEquals(409, statusDenied.statusCode());
+            assertTrue(statusDenied.body().contains("workspace mismatch"));
         } finally {
             if (server != null) {
                 server.stop();

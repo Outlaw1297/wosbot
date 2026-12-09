@@ -5,6 +5,7 @@ import dev.frostguard.api.configs.TpMessageSeverityEnum;
 import dev.frostguard.api.domain.AreaData;
 import dev.frostguard.api.domain.ImageSearchResultData;
 import dev.frostguard.api.domain.PointData;
+import dev.frostguard.api.domain.RawImageData;
 import dev.frostguard.api.domain.AccountDescriptor;
 import dev.frostguard.engine.emulator.EmulatorController;
 import dev.frostguard.engine.service.LoggingService;
@@ -81,14 +82,27 @@ public class TemplateSearchHelper {
     private ImageSearchResultData retrySearch(TemplatesEnum tpl, SearchConfig cfg,
                                               boolean mono, boolean multiScale) {
         ImageSearchResultData last = null;
+        RawImageData frame = null;
         for (int a = 1; a <= cfg.getMaxAttempts(); a++) {
             preemptionHook.run();
-            last = multiScale ? doSearchMultiScale(tpl, cfg) : mono ? doSearchGrey(tpl, cfg) : doSearch(tpl, cfg);
+            if (frame == null) {
+                frame = SettledFrameScope.currentOrCapture(emu, device);
+            }
+            last = multiScale ? doSearchMultiScale(tpl, cfg, frame)
+                    : mono ? doSearchGrey(tpl, cfg, frame)
+                    : doSearch(tpl, cfg, frame);
             if (last != null && last.isFound()) {
                 dbg(tpl.name() + (multiScale ? " (multi-scale)" : "") + " found @ attempt " + a);
                 return last;
             }
-            if (a < cfg.getMaxAttempts()) sleepWithPreemption(cfg.getDelayBetweenAttempts());
+            if (a < cfg.getMaxAttempts()) {
+                long delay = cfg.getDelayBetweenAttempts();
+                if (delay > 0L) {
+                    sleepWithPreemption(delay);
+                    frame = null;
+                    SettledFrameScope.invalidateCurrent();
+                }
+            }
         }
         dbg(tpl.name() + (multiScale ? " (multi-scale)" : "") + " not found after " + cfg.getMaxAttempts() + " attempts");
         return last;
@@ -97,14 +111,25 @@ public class TemplateSearchHelper {
     private List<ImageSearchResultData> retryMultiSearch(TemplatesEnum tpl, SearchConfig cfg,
                                                          boolean mono) {
         List<ImageSearchResultData> last = null;
+        RawImageData frame = null;
         for (int a = 1; a <= cfg.getMaxAttempts(); a++) {
             preemptionHook.run();
-            last = mono ? doMultiGrey(tpl, cfg) : doMulti(tpl, cfg);
+            if (frame == null) {
+                frame = SettledFrameScope.currentOrCapture(emu, device);
+            }
+            last = mono ? doMultiGrey(tpl, cfg, frame) : doMulti(tpl, cfg, frame);
             if (last != null && !last.isEmpty()) {
                 dbg(tpl.name() + ": " + last.size() + " matches");
                 return last;
             }
-            if (a < cfg.getMaxAttempts()) sleepWithPreemption(cfg.getDelayBetweenAttempts());
+            if (a < cfg.getMaxAttempts()) {
+                long delay = cfg.getDelayBetweenAttempts();
+                if (delay > 0L) {
+                    sleepWithPreemption(delay);
+                    frame = null;
+                    SettledFrameScope.invalidateCurrent();
+                }
+            }
         }
         dbg(tpl.name() + " multi not found after " + cfg.getMaxAttempts() + " attempts");
         return last;
@@ -112,35 +137,58 @@ public class TemplateSearchHelper {
 
     // ── single-shot delegates ────────────────────────────────────────
 
-    private ImageSearchResultData doSearch(TemplatesEnum tpl, SearchConfig c) {
-        if (c.hasArea())        return emu.locatePattern(device, tpl, c.getArea().topLeft(), c.getArea().bottomRight(), c.getThreshold());
-        if (c.hasCoordinates()) return emu.locatePattern(device, tpl, c.getStartPoint(), c.getEndPoint(), c.getThreshold());
-        return emu.locatePattern(device, tpl, c.getThreshold());
+    private ImageSearchResultData doSearch(TemplatesEnum tpl, SearchConfig c, RawImageData frame) {
+        if (c.hasArea()) {
+            return emu.locatePattern(device, frame, tpl, c.getArea().topLeft(), c.getArea().bottomRight(), c.getThreshold());
+        }
+        if (c.hasCoordinates()) {
+            return emu.locatePattern(device, frame, tpl, c.getStartPoint(), c.getEndPoint(), c.getThreshold());
+        }
+        return emu.locatePattern(device, frame, tpl, c.getThreshold());
     }
 
-    private ImageSearchResultData doSearchGrey(TemplatesEnum tpl, SearchConfig c) {
-        if (c.hasArea())        return emu.locatePatternMono(device, tpl, c.getArea().topLeft(), c.getArea().bottomRight(), c.getThreshold());
-        if (c.hasCoordinates()) return emu.locatePatternMono(device, tpl, c.getStartPoint(), c.getEndPoint(), c.getThreshold());
-        return emu.locatePatternMono(device, tpl, c.getThreshold());
+    private ImageSearchResultData doSearchGrey(TemplatesEnum tpl, SearchConfig c, RawImageData frame) {
+        if (c.hasArea()) {
+            return emu.locatePatternMono(device, frame, tpl, c.getArea().topLeft(), c.getArea().bottomRight(), c.getThreshold());
+        }
+        if (c.hasCoordinates()) {
+            return emu.locatePatternMono(device, frame, tpl, c.getStartPoint(), c.getEndPoint(), c.getThreshold());
+        }
+        return emu.locatePatternMono(device, frame, tpl, c.getThreshold());
     }
 
-    private ImageSearchResultData doSearchMultiScale(TemplatesEnum tpl, SearchConfig c) {
-        if (c.hasArea())        return emu.locatePatternMultiScale(device, tpl, c.getArea().topLeft(), c.getArea().bottomRight(), c.getThreshold());
-        if (c.hasCoordinates()) return emu.locatePatternMultiScale(device, tpl, c.getStartPoint(), c.getEndPoint(), c.getThreshold());
-        return emu.locatePatternMultiScale(device, tpl, c.getThreshold());
+    private ImageSearchResultData doSearchMultiScale(TemplatesEnum tpl, SearchConfig c, RawImageData frame) {
+        if (c.hasArea()) {
+            return emu.locatePatternMultiScale(device, frame, tpl, c.getArea().topLeft(), c.getArea().bottomRight(), c.getThreshold());
+        }
+        if (c.hasCoordinates()) {
+            return emu.locatePatternMultiScale(device, frame, tpl, c.getStartPoint(), c.getEndPoint(), c.getThreshold());
+        }
+        return emu.locatePatternMultiScale(device, frame, tpl, c.getThreshold());
     }
 
-    private List<ImageSearchResultData> doMulti(TemplatesEnum tpl, SearchConfig c) {
-        if (c.hasArea())        return emu.locateAllPatterns(device, tpl, c.getArea().topLeft(), c.getArea().bottomRight(), c.getThreshold(), c.getMaxResults());
-        if (c.hasCoordinates()) return emu.locateAllPatterns(device, tpl, c.getStartPoint(), c.getEndPoint(), c.getThreshold(), c.getMaxResults());
-        return emu.locateAllPatterns(device, tpl, c.getThreshold(), c.getMaxResults());
+    private List<ImageSearchResultData> doMulti(TemplatesEnum tpl, SearchConfig c, RawImageData frame) {
+        if (c.hasArea()) {
+            return emu.locateAllPatterns(device, frame, tpl, c.getArea().topLeft(), c.getArea().bottomRight(), c.getThreshold(), c.getMaxResults());
+        }
+        if (c.hasCoordinates()) {
+            return emu.locateAllPatterns(device, frame, tpl, c.getStartPoint(), c.getEndPoint(), c.getThreshold(), c.getMaxResults());
+        }
+        return emu.locateAllPatterns(device, frame, tpl, ORIGIN, FULL, c.getThreshold(), c.getMaxResults());
     }
 
-    private List<ImageSearchResultData> doMultiGrey(TemplatesEnum tpl, SearchConfig c) {
-        if (c.hasArea())        return emu.locateAllPatternsMono(device, tpl, c.getArea().topLeft(), c.getArea().bottomRight(), c.getThreshold(), c.getMaxResults());
-        if (c.hasCoordinates()) return emu.locateAllPatternsMono(device, tpl, c.getStartPoint(), c.getEndPoint(), c.getThreshold(), c.getMaxResults());
-        return emu.locateAllPatternsMono(device, tpl, c.getThreshold(), c.getMaxResults());
+    private List<ImageSearchResultData> doMultiGrey(TemplatesEnum tpl, SearchConfig c, RawImageData frame) {
+        if (c.hasArea()) {
+            return emu.locateAllPatternsMono(device, frame, tpl, c.getArea().topLeft(), c.getArea().bottomRight(), c.getThreshold(), c.getMaxResults());
+        }
+        if (c.hasCoordinates()) {
+            return emu.locateAllPatternsMono(device, frame, tpl, c.getStartPoint(), c.getEndPoint(), c.getThreshold(), c.getMaxResults());
+        }
+        return emu.locateAllPatternsMono(device, frame, tpl, ORIGIN, FULL, c.getThreshold(), c.getMaxResults());
     }
+
+    private static final PointData ORIGIN = new PointData(0, 0);
+    private static final PointData FULL = new PointData(720, 1280);
 
     // ── sleep / preemption ───────────────────────────────────────────
 

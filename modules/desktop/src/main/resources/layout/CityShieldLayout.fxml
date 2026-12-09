@@ -1,0 +1,90 @@
+<?xml version="1.0" encoding="UTF-8"?>
+
+<?import javafx.geometry.*?>
+<?import javafx.scene.control.*?>
+<?import javafx.scene.layout.*?>
+<?import dev.frostguard.app.shared.UtcDateTimeEditor?>
+
+<BorderPane maxHeight="Infinity" maxWidth="Infinity"
+            HBox.hgrow="ALWAYS" VBox.vgrow="ALWAYS"
+            xmlns="http://javafx.com/javafx/23.0.1" xmlns:fx="http://javafx.com/fxml/1">
+
+    <center>
+        <ScrollPane fitToWidth="true" hbarPolicy="NEVER" vbarPolicy="AS_NEEDED"
+                    styleClass="task-page-scroll">
+            <VBox spacing="16" styleClass="task-page-root" maxWidth="Infinity">
+
+                <VBox styleClass="content-card">
+                    <HBox maxWidth="Infinity" styleClass="header-yellow">
+                        <Label text="City Shield" />
+                    </HBox>
+                    <VBox spacing="10" styleClass="task-section-inner">
+                        <Label styleClass="task-card-description"
+                               text="Opens City Bonus → Wars, reads the active Shield timer, and uses a duration from inventory or optional gem buy when Owned is 0."
+                               wrapText="true" />
+                        <HBox alignment="CENTER_LEFT" spacing="12">
+                            <Label styleClass="task-field-label" text="Shield duration" minWidth="140" />
+                            <ComboBox fx:id="comboBoxShieldDuration" prefWidth="160.0" />
+                        </HBox>
+                        <Label styleClass="task-card-description"
+                               text="Shared by Maintain and Event. Choose 2h, 8h, 12h, 24h, or 72h. Applying a shield resets the on-screen timer to the used duration."
+                               wrapText="true" />
+                        <HBox alignment="CENTER_LEFT" spacing="12">
+                            <Label styleClass="task-field-label" text="Reapply minutes before expire" minWidth="200" />
+                            <TextField fx:id="textFieldReapplyMinutes" prefWidth="100.0" promptText="60" />
+                        </HBox>
+                        <Label styleClass="task-card-description"
+                               text="Default 60. Maintain re-applies when remaining cover is at or under this many minutes, including through expiry."
+                               wrapText="true" />
+                        <CheckBox fx:id="checkBoxPreferFree" mnemonicParsing="false"
+                                  text="Prefer free rechargeable Protection Shield when charges remain" />
+                        <Label styleClass="task-card-description"
+                               text="Uses the top catalog row first when its charge control is available. Falls back to the selected paid duration otherwise."
+                               wrapText="true" />
+                        <CheckBox fx:id="checkBoxBuyWithGems" mnemonicParsing="false"
+                                  text="Buy with gems when backpack Owned is 0" />
+                        <Label styleClass="task-card-description"
+                               text="If Use opens Obtain more, taps Buy &amp; Use then the gem Purchase confirm. After either path, verifies the Wars timer is active. Turn off to skip gem spend and retry later."
+                               wrapText="true" />
+                    </VBox>
+                </VBox>
+
+                <VBox styleClass="content-card">
+                    <HBox maxWidth="Infinity" styleClass="header-teal">
+                        <CheckBox fx:id="checkBoxEnableMaintain" mnemonicParsing="false"
+                                  style="-fx-font-size: 15px; -fx-font-weight: bold;"
+                                  text="Enable City Shield Maintain" />
+                    </HBox>
+                    <VBox spacing="8" styleClass="task-section-inner">
+                        <Label styleClass="task-card-description"
+                               text="Runs with the normal account queue. Re-applies when unprotected or when remaining cover is within the reapply minutes above. Near-expiry accounts take top slot priority so the shield can be refreshed before it drops."
+                               wrapText="true" />
+                    </VBox>
+                </VBox>
+
+                <VBox styleClass="content-card">
+                    <HBox maxWidth="Infinity" styleClass="header-blue">
+                        <CheckBox fx:id="checkBoxEnableEvent" mnemonicParsing="false"
+                                  style="-fx-font-size: 15px; -fx-font-weight: bold;"
+                                  text="Enable City Shield Event (SvS)" />
+                    </HBox>
+                    <VBox spacing="10" styleClass="task-section-inner">
+                        <Label styleClass="task-card-description"
+                               text="Holds cover from the UTC start through the next UTC midnight, then waits the cooldown before the next window. Enter the next SvS start in UTC, confirm the local preview, then click Apply — typing alone does not save. Incomplete UTC starts are not queued."
+                               wrapText="true" />
+                        <Label styleClass="task-field-label" text="Event start (UTC)" />
+                        <UtcDateTimeEditor fx:id="eventStartEditor" />
+                        <HBox alignment="CENTER_LEFT" spacing="12">
+                            <Label styleClass="task-field-label" text="Cooldown days" minWidth="140" />
+                            <TextField fx:id="textFieldCooldownDays" prefWidth="100.0" promptText="28" />
+                        </HBox>
+                        <Label styleClass="task-card-description"
+                               text="Default 28 days. After the window ends, the next start advances by this many days."
+                               wrapText="true" />
+                    </VBox>
+                </VBox>
+
+            </VBox>
+        </ScrollPane>
+    </center>
+</BorderPane>

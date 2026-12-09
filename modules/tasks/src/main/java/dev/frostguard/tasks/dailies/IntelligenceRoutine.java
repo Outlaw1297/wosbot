@@ -21,6 +21,9 @@ import dev.frostguard.engine.schedule.TaskQueue;
 import dev.frostguard.engine.service.StaminaService;
 import dev.frostguard.engine.service.StatisticsService;
 import dev.frostguard.engine.service.TaskManagementService;
+import dev.frostguard.tasks.diagnostics.TaskDiagnosticSnapshots;
+import dev.frostguard.tasks.lifecycle.FormationConfirmationDialog;
+import dev.frostguard.tasks.lifecycle.TrekExitHintClassifier;
 import dev.frostguard.vision.color.GameColors;
 import dev.frostguard.vision.convert.GameTimeUtils;
 import dev.frostguard.vision.convert.ImageConverter;
@@ -59,6 +62,24 @@ private static final long JOURNEY_RESULT_TIMEOUT_MILLIS = 30_000L;
 private static final long JOURNEY_INITIAL_RESULT_WAIT_MILLIS = 4_000L;
 
 private static final long JOURNEY_RESULT_POLL_MILLIS = 1_000L;
+
+/**
+ * Mission popups settle after the marker tap. A fixed two-second wait plus three
+ * short template retries often looked before View was drawn, or retapped an
+ * in-progress pin that never shows View again.
+ */
+private static final long INTEL_MARKER_TAP_SETTLE_MILLIS = 1_000L;
+
+private static final long INTEL_VIEW_POLL_TIMEOUT_MILLIS = 5_000L;
+
+private static final long INTEL_VIEW_POLL_MILLIS = 400L;
+
+private static final SearchConfig INTEL_MARKER_MULTI_SEARCH = SearchConfig.builder()
+		.withMaxAttempts(3)
+		.withDelay(200L)
+		.withThreshold(90)
+		.withMaxResults(10)
+		.build();
 
 private static final AreaData JOURNEY_VICTORY_CONTINUE_AREA = AreaData.of(400, 990, 658, 1038);
 
@@ -131,7 +152,11 @@ private int consecutiveNoProgressCycles;
 
 private final IntelPatternPreference intelPatternPreference = new IntelPatternPreference();
 
+private final IntelTriedMarkers triedMarkers = new IntelTriedMarkers();
+
 private final IntelCyclePolicy intelCyclePolicy = new IntelCyclePolicy();
+
+private boolean viewMissSnapshotTaken;
 
 // Changed by pernerch | Date: 2026-07-02 | Why: ensure gather and autojoin can be resumed after Intel priority handling.
 private boolean shouldRequeueGatherAfterIntel;
@@ -179,6 +204,8 @@ public IntelligenceRoutine(AccountDescriptor profile, TpDailyTaskEnum tpTask) {
 		survivorMissionsSincePause = 0;
 		consecutiveNoProgressCycles = 0;
 		intelPatternPreference.reset();
+		triedMarkers.reset();
+		viewMissSnapshotTaken = false;
 
 		try {
 
@@ -433,15 +460,25 @@ private boolean shouldProcessBeastsFlow() {
 
 private boolean seekAndProcessGrayscale(TemplatesEnum template, Consumer<ImageSearchResultData> processMethod) {
 		logDebug(routineLogIntelligenceLine("Scanning for grayscale template '" + template + "'"));
-		ImageSearchResultData result = locateIntelPatternMono(template, SearchConfigConstants.SINGLE_WITH_RETRIES);
-
-		if (result.isFound()) {
-			logInfo(routineLogIntelligenceLine("Grayscale template detected: " + template));
-			processMethod.accept(result);
-			return true;
+		List<ImageSearchResultData> hits = locateIntelPatternsMono(template, INTEL_MARKER_MULTI_SEARCH);
+		if (hits.isEmpty()) {
+			logDebug(routineLogIntelligenceLine("Grayscale template not detected: " + template));
+			return false;
 		}
-		logDebug(routineLogIntelligenceLine("Grayscale template not detected: " + template));
-		return false;
+
+		ImageSearchResultData result = triedMarkers.firstUntouched(hits);
+		if (result == null) {
+			logInfo(routineLogIntelligenceLine("All " + hits.size() + " " + template
+					+ " marker(s) were already tried this visit. Skipping retaps."));
+			return false;
+		}
+
+		logInfo(routineLogIntelligenceLine("Grayscale template detected: " + template
+				+ " @(" + result.getPoint().getX() + "," + result.getPoint().getY()
+				+ "); candidates=" + hits.size()));
+		triedMarkers.mark(result.getPoint());
+		processMethod.accept(result);
+		return true;
 	}
 
 private MarchesAvailable resolveMarchesAvailable() {
@@ -547,15 +584,36 @@ private IntelPass drainExecuteAndClaim() {
 		intelScreenHelper.ensureOnIntelScreen();
 		for (int pass = 1; pass <= INTEL_BUTTON_LOOP_LIMIT; pass++) {
 			ExecuteAllRead executeAll = readExecuteAll();
+			ClaimRead claimAll = readClaimAll();
+			if (claimAll == ClaimRead.UNKNOWN) {
+				logInfo(routineLogIntelligenceLine(
+						"Claim All color could not be read. Retrying Intel in 1 minute."));
+				reschedule(LocalDateTime.now().plusMinutes(1));
+				processingTask = false;
+				return IntelPass.STOP;
+			}
 			boolean markersVisible = executeAll.state() != ExecuteAllState.ACTIVE
 					&& hasVisibleIntelMissionFlow();
-			IntelDispatch dispatch = chooseIntelDispatch(executeAll.state(), markersVisible);
+			IntelDispatch dispatch = chooseIntelDispatch(
+					executeAll.state(), markersVisible, claimAll == ClaimRead.ACTIVE);
 			if (dispatch == IntelDispatch.REREAD) {
 				logInfo(routineLogIntelligenceLine(
 						"Execute All color could not be read. Retrying Intel in 1 minute."));
 				reschedule(LocalDateTime.now().plusMinutes(1));
 				processingTask = false;
 				return IntelPass.STOP;
+			}
+			if (dispatch == IntelDispatch.CLAIM) {
+				// Completed pins still match mission templates; Claim All first avoids
+				// tapping checked markers that only open Rewards and never show View.
+				logInfo(routineLogIntelligenceLine(
+						"Intel Claim All is green. Collecting completed missions before manual markers."));
+				if (redeemCompletedMissions() <= 0) {
+					logWarning(routineLogIntelligenceLine(
+							"Claim All looked green but no completed missions were collected."));
+					return IntelPass.FINISHED;
+				}
+				return IntelPass.CONTINUE;
 			}
 			if (dispatch == IntelDispatch.MANUAL) {
 				logInfo(routineLogIntelligenceLine(
@@ -579,7 +637,7 @@ private IntelPass drainExecuteAndClaim() {
 				logInfo(routineLogIntelligenceLine("Intel Execute All is grey."));
 			}
 
-			ClaimRead claimAll = readClaimAll();
+			claimAll = readClaimAll();
 			if (claimAll == ClaimRead.UNKNOWN) {
 				logInfo(routineLogIntelligenceLine(
 						"Claim All color could not be read. Retrying Intel in 1 minute."));
@@ -606,14 +664,19 @@ private IntelPass drainExecuteAndClaim() {
 	}
 
 /**
- * A blue Execute All is one tap. Markers still on the map mean Intel is
- * available even when that button is missing or not blue, which is how younger
- * accounts are processed one bubble at a time. A grey button with no markers
- * is the end of the visit. Anything else is reread.
+ * A blue Execute All is one tap. Green Claim All is collected before any
+ * manual marker work so completed pins are not tapped again. Markers still
+ * on the map mean Intel is available even when Execute All is missing or not
+ * blue, which is how younger accounts are processed one bubble at a time. A
+ * grey Execute All with no markers and nothing to claim ends the visit.
  */
-static IntelDispatch chooseIntelDispatch(ExecuteAllState color, boolean markersVisible) {
+static IntelDispatch chooseIntelDispatch(
+		ExecuteAllState color, boolean markersVisible, boolean claimActive) {
 		if (color == ExecuteAllState.ACTIVE) {
 			return IntelDispatch.EXECUTE_ALL;
+		}
+		if (claimActive) {
+			return IntelDispatch.CLAIM;
 		}
 		if (markersVisible) {
 			return IntelDispatch.MANUAL;
@@ -654,7 +717,7 @@ private enum IntelPass {
 	}
 
 enum IntelDispatch {
-		EXECUTE_ALL, MANUAL, FINISHED, REREAD
+		EXECUTE_ALL, CLAIM, MANUAL, FINISHED, REREAD
 	}
 
 private ExecuteAllRead readExecuteAll() {
@@ -1400,6 +1463,94 @@ private void manageRescheduling(boolean anyIntelProcessed, boolean nonBeastIntel
 		return result;
 	}
 
+	private List<ImageSearchResultData> locateIntelPatternsMono(TemplatesEnum template, SearchConfig config) {
+		List<ImageSearchResultData> hits = templateSearchHelper.locateAllPatternsMono(template, config);
+		if (hits == null || hits.isEmpty()) {
+			return List.of();
+		}
+		if (intelPatternPreference.recordMatch(template)) {
+			logInfo(routineLogIntelligenceLine("Fire Crystal Intel marker confirmed by " + template
+					+ ". Prioritizing Fire Crystal marker variants for the rest of this run."));
+		}
+		return hits;
+	}
+
+	private ImageSearchResultData locateIntelViewButton() {
+		long deadline = System.nanoTime() + INTEL_VIEW_POLL_TIMEOUT_MILLIS * 1_000_000L;
+		ImageSearchResultData view = ImageSearchResultData.miss();
+		boolean dismissedRewards = false;
+		while (System.nanoTime() < deadline) {
+			view = templateSearchHelper.locatePattern(
+					TemplatesEnum.INTEL_VIEW, SearchConfigConstants.DEFAULT_SINGLE);
+			if (view.isFound()) {
+				return view;
+			}
+			if (!dismissedRewards && dismissIntelRewardsOverlay()) {
+				dismissedRewards = true;
+				continue;
+			}
+			sleepTask(INTEL_VIEW_POLL_MILLIS);
+		}
+		return view;
+	}
+
+	/**
+	 * After Attack, Deploy may load slowly. Overnight misses used a single
+	 * 500ms settle; poll the Intel Deploy template for a few seconds.
+	 */
+	private ImageSearchResultData locateIntelDeployButton() {
+		long deadline = System.nanoTime() + 4_000L * 1_000_000L;
+		ImageSearchResultData deploy = ImageSearchResultData.miss();
+		while (System.nanoTime() < deadline) {
+			deploy = templateSearchHelper.locatePattern(
+					TemplatesEnum.DEPLOY_BUTTON, SearchConfigConstants.DEFAULT_SINGLE);
+			if (deploy.isFound()) {
+				return deploy;
+			}
+			sleepTask(400);
+		}
+		return deploy;
+	}
+
+	/**
+	 * Completed Intel missions can show a Rewards overlay ("Tap anywhere to exit")
+	 * that covers View. Dismiss once per poll cycle when that hint is present.
+	 */
+	private boolean dismissIntelRewardsOverlay() {
+		try {
+			String ocrText = emuManager.readText(
+					EMULATOR_NUMBER,
+					CommonGameAreas.STARTUP_EXIT_HINT_OCR_AREA.topLeft(),
+					CommonGameAreas.STARTUP_EXIT_HINT_OCR_AREA.bottomRight(),
+					CommonOCRSettings.STARTUP_EXIT_HINT_SETTINGS,
+					true);
+			if (!TrekExitHintClassifier.inspect(ocrText).detected()) {
+				return false;
+			}
+			logInfo(routineLogIntelligenceLine(
+					"Dismissing Intel Rewards overlay before looking for View."));
+			tapInside(CommonGameAreas.STARTUP_EXIT_HINT_TAP_AREA);
+			sleepTask(700);
+			return true;
+		} catch (Exception exception) {
+			return false;
+		}
+	}
+
+	private void missIntelView(String missionKind) {
+		String snapshot = "";
+		if (!viewMissSnapshotTaken) {
+			viewMissSnapshotTaken = true;
+			snapshot = "; " + TaskDiagnosticSnapshots.capture(
+					emuManager, EMULATOR_NUMBER, "intel", "view-missing-" + missionKind,
+					emuManager.peekLastFrame(EMULATOR_NUMBER));
+		}
+		logWarning(routineLogIntelligenceLine(
+				"Could not find the 'View' button for the " + missionKind
+						+ ". Skipping this marker for the rest of the visit" + snapshot + "."));
+		pressBack();
+	}
+
 	private boolean handleBeastIntel() {
 		intelScreenHelper.ensureOnIntelScreen();
 		boolean beastFound = false;
@@ -1432,12 +1583,11 @@ private void manageRescheduling(boolean anyIntelProcessed, boolean nonBeastIntel
 
 private void handleSurvivor(ImageSearchResultData result) {
 		tapInside(result);
-		sleepTask(2000);
+		sleepTask(INTEL_MARKER_TAP_SETTLE_MILLIS);
 
-		ImageSearchResultData view = templateSearchHelper.locatePattern(TemplatesEnum.INTEL_VIEW, SearchConfigConstants.SINGLE_WITH_RETRIES);
+		ImageSearchResultData view = locateIntelViewButton();
 		if (!view.isFound()) {
-			logWarning(routineLogIntelligenceLine("Could not find the 'View' button for the survivor. Going back."));
-			pressBack();
+			missIntelView("survivor");
 			return;
 		}
 
@@ -1463,12 +1613,11 @@ private void handleSurvivor(ImageSearchResultData result) {
 
 private void handleJourney(ImageSearchResultData result) {
 		tapInside(result);
-		sleepTask(2000);
+		sleepTask(INTEL_MARKER_TAP_SETTLE_MILLIS);
 
-		ImageSearchResultData view = templateSearchHelper.locatePattern(TemplatesEnum.INTEL_VIEW, SearchConfigConstants.SINGLE_WITH_RETRIES);
+		ImageSearchResultData view = locateIntelViewButton();
 		if (!view.isFound()) {
-			logWarning(routineLogIntelligenceLine("Could not find the 'View' button for the journey. Going back."));
-			pressBack();
+			missIntelView("journey");
 			return;
 		}
 
@@ -1527,12 +1676,11 @@ private void handleBeast(ImageSearchResultData beast) {
 		}
 
 		tapInside(beast);
-		sleepTask(2000);
+		sleepTask(INTEL_MARKER_TAP_SETTLE_MILLIS);
 
-		ImageSearchResultData view = templateSearchHelper.locatePattern(TemplatesEnum.INTEL_VIEW, SearchConfigConstants.SINGLE_WITH_RETRIES);
+		ImageSearchResultData view = locateIntelViewButton();
 		if (!view.isFound()) {
-			logWarning(routineLogIntelligenceLine("Could not find the 'View' button for the beast. Going back."));
-			pressBack();
+			missIntelView("beast");
 			return;
 		}
 		tapInside(view);
@@ -1547,7 +1695,8 @@ private void handleBeast(ImageSearchResultData beast) {
 			return;
 		}
 		tapInside(attack);
-		sleepTask(500);
+		// Deploy UI often arrives after Attack settle; 500ms was too short overnight.
+		sleepTask(1_500);
 		if (deploymentHelper.isMarchQueueFull()) {
 			logInfo(routineLogIntelligenceLine(
 					"March Queue popup confirmed that no slot is available. Retrying in 5 minutes."));
@@ -1557,12 +1706,22 @@ private void handleBeast(ImageSearchResultData beast) {
 			return;
 		}
 
-
-		ImageSearchResultData deployButton = templateSearchHelper.locatePattern(TemplatesEnum.DEPLOY_BUTTON,
-				SearchConfigConstants.SINGLE_WITH_RETRIES);
+		ImageSearchResultData deployButton = locateIntelDeployButton();
 		if (!deployButton.isFound()) {
+			FormationConfirmationDialog.Evidence formation =
+					FormationConfirmationDialog.inspect(emuManager.captureScreen(EMULATOR_NUMBER));
+			if (formation.detected()) {
+				logWarning(routineLogIntelligenceLine(
+						"Formation Confirmation after Attack instead of Deploy; tapping Exit. No march was sent."));
+				tapInside(formation.exit());
+				sleepTask(700);
+			}
+			String snapshot = TaskDiagnosticSnapshots.capture(
+					emuManager, EMULATOR_NUMBER, "intel", "deploy-missing-after-attack",
+					emuManager.peekLastFrame(EMULATOR_NUMBER));
 			logWarning(routineLogIntelligenceLine(
-					"Deploy screen was not confirmed after Attack. No march was sent; retrying in 5 minutes."));
+					"Deploy screen was not confirmed after Attack. No march was sent; retrying in 5 minutes"
+							+ (snapshot.isBlank() ? "" : "; " + snapshot)));
 			reschedule(LocalDateTime.now().plusMinutes(5));
 			processingTask = false;
 			return;

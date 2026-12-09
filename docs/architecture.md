@@ -125,7 +125,7 @@ Task-facing code should usually call `TemplateSearchHelper` or `BotOcrEngine` fr
 - `ScheduleService` starts/stops automation, loads profiles/configuration, restores schedules, and publishes bot/queue state.
 - `TaskDispatcher` owns per-profile `TaskQueue` instances and starts queue threads.
 - `TaskQueue` selects ready tasks, executes them, records task state, handles rescheduling, and manages preemption.
-  With another enabled profile, a visit ends when no queued task is due, or when the profile has held the emulator for the configured idle minutes. Due tasks stay due and run on the next turn. A short cooldown is pushed to that idle limit so the profile does not take the emulator back early. A longer cooldown keeps its time. The profile then goes to the back of the queue. A profile that has sat idle with no slot for the same limit joins the queue and is started on its turn. The emulator stays open when another profile on it has work due. A profile alone still uses the idle window. The max-active-time cap can still end a visit early.
+  With another enabled profile, a visit ends when no queued task is due, or when the profile has held the emulator for the configured idle minutes. Due tasks stay due and run on the next turn. A short cooldown is pushed to that idle limit so the profile does not take the emulator back early. A longer cooldown keeps its time. The profile then goes to the back of the queue. A profile that has sat idle with no slot for the same limit joins the queue and is started on its turn. Same-emulator character-switch handoff keeps the device only when no other emulator already needs the global `MAX_RUNNING_EMULATORS` lease — either as a queued waiter or as an enabled profile with due work that has not acquired yet; otherwise the donor releases that lease so those profiles can run. A profile with due work wakes into the global slot queue immediately instead of waiting out the idle-minute requeue first. A profile alone still uses the idle window. The max-active-time cap can still end a visit early.
 - `DelayedTask` is the base class for all Java automation tasks.
 - Helper classes such as `NavigationHelper`, `MarchHelper`, `StaminaHelper`, and `TemplateSearchHelper` provide reusable game operations.
 - Services such as `ProfileService`, `ConfigService`, `TaskManagementService`, `LoggingService`, and `StatisticsService` coordinate shared state.
@@ -134,7 +134,7 @@ Task-facing code should usually call `TemplateSearchHelper` or `BotOcrEngine` fr
 - `TaskFailureIncidentService` persists consecutive stable task-failure streaks,
   escalates them after a caller-owned retry budget, and recovers incidents after
   a successful execution.
-- `EmulatorController` is the gateway for ADB/device actions, screenshots, taps, swipes, process checks, and emulator lifecycle operations.
+- `EmulatorController` is the gateway for ADB/device actions, screenshots, taps, swipes, process checks, and emulator lifecycle operations. Optional staggered startup serializes profile bring-up so the next emulator does not launch until ADB reports the game package running on the previous starter (`STAGGERED_EMULATOR_STARTUP_BOOL`, with `EMULATOR_LAUNCH_DELAY_MS_INT` as the wait cap).
 
 ### Task Layer
 
@@ -174,6 +174,13 @@ IDE launches detected inside a repository use its ignored `.frostguard-dev/`
 workspace. SQLite, logs, custom tasks, diagnostic/cache output, and Telegram
 watcher configuration and locking belong to that selected workspace. The
 watcher passes the same workspace identity to any bot process it launches.
+Program and Task templates are workspace JSON under `config/program-templates/`
+and `config/task-templates/`. They copy allowlisted task/feature profile
+settings through a batched profile config write; identity fields and runtime
+progress keys are never part of a template apply.
+The desktop/headless process also opens a localhost control server on that
+workspace port (`/pid`, Telegram `/command`, and `/api/v1/*` fleet status /
+start-stop). See `docs/control-api.md`.
 
 ```mermaid
 sequenceDiagram

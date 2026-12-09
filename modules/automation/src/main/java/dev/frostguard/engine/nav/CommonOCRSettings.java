@@ -28,6 +28,11 @@ public final class CommonOCRSettings {
                     .allowedGlyphs(LATIN_LETTERS)
                     .build();
 
+    // Island Marketplace banner: "Refreshes In: 6d 00:05:56"
+    public static final OcrSettingsData MARKETPLACE_REFRESH_SETTINGS =
+            buildConfig("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789: ",
+                    true, 255, 255, 255, TextLayout.SINGLE_LINE);
+
     public static final OcrSettingsData SURVIVOR_STATUS_BUILDING_NAME_SETTINGS =
             OcrSettingsData.builder()
                     .textLayout(TextLayout.SINGLE_LINE)
@@ -62,6 +67,15 @@ public final class CommonOCRSettings {
     public static final OcrSettingsData MARCH_QUEUE_TIMER_SETTINGS =
             buildConfig("0123456789:d", true, 255, 255, 255, TextLayout.SINGLE_LINE);
 
+    // City Bonus Wars active shield bar: white "HH:MM:SS" on a green progress strip.
+    public static final OcrSettingsData CITY_SHIELD_TIMER_SETTINGS =
+            buildConfig("0123456789:", true, 255, 255, 255, TextLayout.SINGLE_LINE);
+
+    // Shield catalog titles such as "2h Shield" / "8h Shield".
+    public static final OcrSettingsData CITY_SHIELD_CATALOG_SETTINGS =
+            buildConfig("0123456789hShieldProtectsyouCityfromallenemyattacksandscoutingfor ",
+                    true, 40, 70, 110, TextLayout.SINGLE_LINE);
+
     public static final OcrSettingsData INTEL_COOLDOWN_SETTINGS =
             buildConfig("0123456789:", true, 255, 255, 255, TextLayout.SINGLE_LINE);
 
@@ -72,6 +86,11 @@ public final class CommonOCRSettings {
     // red cooldown clock, isolated from illustrated skill backgrounds
     public static final OcrSettingsData RED_DURATION_SETTINGS =
             buildConfig("0123456789:", true, 243, 59, 59, TextLayout.SINGLE_LINE);
+
+    // Select Pet power gate: red "Insufficient Power" / "N Pet Power required! Current: M"
+    public static final OcrSettingsData PET_POWER_HINT_SETTINGS =
+            buildConfig("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789,!:. ",
+                    true, 243, 59, 59, TextLayout.SPARSE);
 
     // Keep raw anti-aliased glyphs: colour isolation drops the slender "1" in wrapped "1d" timers.
     public static final OcrSettingsData RED_MULTILINE_DURATION_SETTINGS =

@@ -37,6 +37,7 @@ final class PetAdventureLaunch {
         STARTED,
         NOT_FOUND,
         NO_ATTEMPTS,
+        INSUFFICIENT_POWER,
         UNKNOWN
     }
 
@@ -68,6 +69,9 @@ final class PetAdventureLaunch {
         void subtractStamina(int amount);
 
         void info(String message);
+
+        /** OCR of the Select Pet power-requirement strip; empty when unavailable. */
+        String readPetPowerHint();
     }
 
     private PetAdventureLaunch() {
@@ -144,6 +148,10 @@ final class PetAdventureLaunch {
         ImageSearchResultData noAttempts = host.locate(TemplatesEnum.PETS_CHEST_ATTEMPT);
         if (noAttempts != null && noAttempts.isFound()) {
             return Result.of(Outcome.NO_ATTEMPTS);
+        }
+        if (PetAdventureDecisions.insufficientPetPower(host.readPetPowerHint())) {
+            host.info("Pet Adventure blocked: insufficient pet power for " + chestTemplate);
+            return Result.of(Outcome.INSUFFICIENT_POWER);
         }
         return Result.unknown(
                 "neither Start nor No Attempts was detected for " + chestTemplate, "start-status");

@@ -360,45 +360,53 @@ public final class SidebarNavigator {
 
         if (current.isEmpty()) {
             if (!initialState.rootScreen()) {
-                log.warn("Refusing to tap the sidebar trigger without a Home or World anchor");
-                return false;
-            }
-            collapseExpandedMarchPanelIfPresent();
-            int triggerTaps = 0;
-            while (current.isEmpty() && triggerTaps < MAX_TRIGGER_TAPS) {
-                triggerTaps++;
-                log.debug("Sidebar closed/unknown; trigger tap " + triggerTaps + "/" + MAX_TRIGGER_TAPS
-                        + " before selecting " + target);
-                taps.tapInside(CommonGameAreas.LEFT_MENU_TRIGGER, 1, SIDEBAR_OPEN_SETTLE_MS);
-
-                TransitionObservation observation = awaitSection(Optional::isPresent);
-                current = observation.section();
-                if (current.isPresent()) {
-                    if (observation.checks() > 1 || triggerTaps > 1) {
-                        log.debug("Sidebar open confirmed after triggerTaps=" + triggerTaps
-                                + " checks=" + observation.checks()
-                                + " observed=" + current.orElseThrow());
-                    }
-                    break;
-                }
-
-                ScreenState retryState = screenStates.read();
-                current = retryState.section();
-                if (current.isPresent()) {
-                    log.debug("Sidebar open confirmed on retry verification without another trigger: observed="
-                            + current.orElseThrow());
-                    break;
-                }
-                boolean rootScreen = retryState.rootScreen();
-                if (!shouldRetryTrigger(triggerTaps, observation, current, rootScreen)) {
-                    log.warn("Sidebar open not confirmed: triggerTaps=" + triggerTaps + "/"
-                            + MAX_TRIGGER_TAPS + " checks=" + observation.checks()
-                            + " interrupted=" + observation.interrupted()
-                            + " observed=closed/unknown rootScreen=" + rootScreen);
+                // Mid-animation frames after Back/furnace leave can hide Home/World
+                // briefly even though ensureCorrectScreenLocation already passed.
+                ScreenState settled = awaitRootAnchor();
+                current = settled.section();
+                if (current.isEmpty() && !settled.rootScreen()) {
+                    log.warn("Refusing to tap the sidebar trigger without a Home or World anchor");
                     return false;
                 }
-                log.debug("Sidebar still closed/unknown on a verified root screen after checks="
-                        + observation.checks() + "; retrying the trigger once");
+            }
+            if (current.isEmpty()) {
+                collapseExpandedMarchPanelIfPresent();
+                int triggerTaps = 0;
+                while (current.isEmpty() && triggerTaps < MAX_TRIGGER_TAPS) {
+                    triggerTaps++;
+                    log.debug("Sidebar closed/unknown; trigger tap " + triggerTaps + "/" + MAX_TRIGGER_TAPS
+                            + " before selecting " + target);
+                    taps.tapInside(CommonGameAreas.LEFT_MENU_TRIGGER, 1, SIDEBAR_OPEN_SETTLE_MS);
+
+                    TransitionObservation observation = awaitSection(Optional::isPresent);
+                    current = observation.section();
+                    if (current.isPresent()) {
+                        if (observation.checks() > 1 || triggerTaps > 1) {
+                            log.debug("Sidebar open confirmed after triggerTaps=" + triggerTaps
+                                    + " checks=" + observation.checks()
+                                    + " observed=" + current.orElseThrow());
+                        }
+                        break;
+                    }
+
+                    ScreenState retryState = screenStates.read();
+                    current = retryState.section();
+                    if (current.isPresent()) {
+                        log.debug("Sidebar open confirmed on retry verification without another trigger: observed="
+                                + current.orElseThrow());
+                        break;
+                    }
+                    boolean rootScreen = retryState.rootScreen();
+                    if (!shouldRetryTrigger(triggerTaps, observation, current, rootScreen)) {
+                        log.warn("Sidebar open not confirmed: triggerTaps=" + triggerTaps + "/"
+                                + MAX_TRIGGER_TAPS + " checks=" + observation.checks()
+                                + " interrupted=" + observation.interrupted()
+                                + " observed=closed/unknown rootScreen=" + rootScreen);
+                        return false;
+                    }
+                    log.debug("Sidebar still closed/unknown on a verified root screen after checks="
+                            + observation.checks() + "; retrying the trigger once");
+                }
             }
         }
 
@@ -422,7 +430,8 @@ public final class SidebarNavigator {
         return true;
     }
 
-    static AreaData rowActionAreaFor(ImageSearchResultData rowIcon) {
+    /** Action slot to the right of a located sidebar row icon (Go / Claim). */
+    public static AreaData rowActionAreaFor(ImageSearchResultData rowIcon) {
         PointData center = rowIcon.getPoint();
         if (center == null) {
             throw new IllegalArgumentException("A located row icon is required");
@@ -434,7 +443,7 @@ public final class SidebarNavigator {
                 new PointData(center.getX() + GO_RIGHT_OFFSET, bottom));
     }
 
-    static AreaData goButtonFor(ImageSearchResultData rowIcon) {
+    public static AreaData goButtonFor(ImageSearchResultData rowIcon) {
         return rowActionAreaFor(rowIcon);
     }
 
@@ -553,6 +562,24 @@ public final class SidebarNavigator {
 
     private Optional<SidebarSection> selectedSection(RawImageData frame) {
         return SidebarFrameClassifier.selectedSection(ImageConverter.toBufferedImage(frame));
+    }
+
+    /**
+     * Polls briefly for Home/World or an already-open sidebar after an overlay
+     * leave. Returns the last observed screen state.
+     */
+    private ScreenState awaitRootAnchor() {
+        ScreenState state = screenStates.read();
+        for (int check = 1; check <= TRANSITION_POLL_CHECKS; check++) {
+            if (state.section().isPresent() || state.rootScreen()) {
+                return state;
+            }
+            if (check == TRANSITION_POLL_CHECKS || !transitionWaiter.waitFor(TRANSITION_POLL_MS)) {
+                return state;
+            }
+            state = screenStates.read();
+        }
+        return state;
     }
 
     private TransitionObservation awaitSection(Predicate<Optional<SidebarSection>> accepted) {

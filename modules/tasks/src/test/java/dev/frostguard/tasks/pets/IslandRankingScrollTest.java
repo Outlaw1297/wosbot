@@ -89,5 +89,10 @@ class IslandRankingScrollTest {
         @Override
         public void info(String message) {
         }
+
+        @Override
+        public String readPetPowerHint() {
+            return "";
+        }
     }
 }

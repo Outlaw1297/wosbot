@@ -54,11 +54,24 @@ public final class CommonGameAreas {
     public static final AreaData PROFILE_AVATAR        = region(0, 1, 92, 78);
     // The can and stamina value remain in this HUD band in both City and World.
     public static final AreaData HUD_STAMINA_ENTRY     = region(8, 101, 105, 126);
+    // City Bonus entry under the Chief avatar on Home/World (720x1280).
+    public static final AreaData CITY_BONUS_ENTRY      = region(1, 110, 70, 175);
+    public static final AreaData CITY_BONUS_TITLE_AREA = region(70, 15, 320, 75);
+    public static final AreaData CITY_BONUS_WARS_TAB   = region(30, 95, 220, 155);
+    public static final AreaData CITY_SHIELD_ROW       = region(20, 175, 700, 320);
+    public static final AreaData CITY_SHIELD_TIMER_OCR = region(322, 266, 458, 300);
+    public static final AreaData CITY_SHIELD_CATALOG   = region(20, 200, 700, 1200);
+    // Obtain more / Purchase gem dialogs after tapping Use with Owned: 0.
+    public static final AreaData CITY_SHIELD_BUY_DIALOG_SEARCH = region(60, 250, 660, 980);
+    public static final AreaData CITY_SHIELD_OBTAIN_TITLE_OCR  = region(180, 250, 540, 330);
+    public static final AreaData CITY_SHIELD_PURCHASE_TITLE_OCR = region(180, 360, 540, 460);
     public static final AreaData STAMINA_OCR_AREA      = region(324, 255, 477, 289);
     public static final AreaData SPENT_STAMINA_OCR_AREA = region(540, 1215, 590, 1245);
     // English "Tap anywhere to exit" hints are rendered in this lower strip on result overlays.
     public static final AreaData STARTUP_EXIT_HINT_OCR_AREA = region(0, 1160, 719, 1279);
     public static final AreaData STARTUP_EXIT_HINT_TAP_AREA = region(180, 1160, 540, 1279);
+    /** Frontier / Tundra path signs on the trek hub (720×1280). */
+    public static final AreaData STARTUP_TREK_HUB_OCR_AREA = region(80, 320, 640, 720);
     // First-visit Alliance Championship overlay on 720x1280. The white
     // "Tap anywhere to exit" glyphs run about y=1143-1160 and x=232-486,
     // just above the result-overlay band, so that band misses this line.
@@ -97,7 +110,9 @@ public final class CommonGameAreas {
     public static final AreaData INTEL_CLAIM_BUTTON_FILL             = region(390, 1140, 660, 1235);
 
     // Furnace detail entry, distinct from the final building confirmation dialog.
-    public static final AreaData FURNACE_PANEL_TITLE = region(0, 650, 245, 760);
+    // Idle orange-Upgrade layouts put the title near y=706. Busy "Upgrading"
+    // panels put the same title near y=510, so the search starts at y=450.
+    public static final AreaData FURNACE_PANEL_TITLE = region(0, 450, 245, 760);
     public static final AreaData FURNACE_PANEL_UPGRADE = region(475, 650, 715, 760);
 
     // ── side panel navigation ────────────────────────────────────────
@@ -315,4 +330,14 @@ public final class CommonGameAreas {
     public static final int CHARACTER_NAME_ABOVE_FURNACE_BOTTOM_OFFSET_Y = 18;
     public static final int CHARACTER_NAME_ABOVE_FURNACE_X_START          = 210;
     public static final int CHARACTER_NAME_ABOVE_FURNACE_X_END            = 400;
+
+    // Server # header sits above the character card. Shared-state siblings
+    // reuse one header above the first card, so the search walks upward
+    // from the furnace until "Server #NNNN" is readable.
+    public static final int CHARACTER_ROSTER_SERVER_X_START = 70;
+    public static final int CHARACTER_ROSTER_SERVER_X_END = 360;
+    public static final int CHARACTER_ROSTER_SERVER_BAND_HEIGHT = 36;
+    public static final int CHARACTER_ROSTER_SERVER_SEARCH_MIN_OFFSET_Y = 90;
+    public static final int CHARACTER_ROSTER_SERVER_SEARCH_MAX_OFFSET_Y = 340;
+    public static final int CHARACTER_ROSTER_SERVER_SEARCH_STEP_Y = 30;
 }

@@ -106,6 +106,12 @@ protected void loadConfiguration() {
         if (hasMonday() && weeklyRFCTarget > 0) {
             WeeklyRFCResultShape result = handleWeeklyRFC();
 
+            if (result == WeeklyRFCResultShape.DAILY_REMAINING_EXHAUSTED) {
+                logInfo(routineLogCrystalLaboratoryLine(
+                        "Weekly RFC parked until daily reset; daily refine remaining is 0."));
+                reschedule(dailyResetTime());
+                return;
+            }
             if (result == WeeklyRFCResultShape.INSUFFICIENT_FC
                     || result == WeeklyRFCResultShape.OCR_FAILED
                     || result == WeeklyRFCResultShape.ACTION_FAILED) {
@@ -141,6 +147,7 @@ protected void loadConfiguration() {
 enum WeeklyRFCResultShape {
         REFINEMENTS_DONE,
         TARGET_REACHED,
+        DAILY_REMAINING_EXHAUSTED,
         INSUFFICIENT_FC,
         OCR_FAILED,
         ACTION_FAILED
@@ -215,6 +222,23 @@ boolean performBulkRefinementsFlow(int currentRFC) {
                     + "refinements; " + retainDiagnosticSnapshot("weekly-rfc-button-missing")));
             return false;
         }
+    }
+
+/**
+ * "Remaining today: 0" sits in the same lower strip as the weekly RFC readout.
+ * Overnight frames show a grey Refine with red 0; treat that as done for today.
+ */
+boolean dailyRefineRemainingExhausted() {
+        Integer remaining = extractNumberWithOCRFlow(
+                CURRENT_RFC_TOP_LEFT_VALUE,
+                CURRENT_RFC_BOTTOM_RIGHT_VALUE,
+                "daily refine remaining");
+        if (remaining != null && remaining == 0) {
+            logInfo(routineLogCrystalLaboratoryLine(
+                    "Crystal Laboratory daily refine remaining is 0. Waiting for the next game reset."));
+            return true;
+        }
+        return false;
     }
 
 boolean purchaseDiscountedRFCFlow() {
@@ -376,7 +400,13 @@ WeeklyRFCResultShape handleRFCRefinements(int currentFC, int currentRFC) {
             return WeeklyRFCResultShape.INSUFFICIENT_FC;
         }
 
+        if (dailyRefineRemainingExhausted()) {
+            return WeeklyRFCResultShape.DAILY_REMAINING_EXHAUSTED;
+        }
         if (!performBulkRefinementsFlow(currentRFC)) {
+            if (dailyRefineRemainingExhausted()) {
+                return WeeklyRFCResultShape.DAILY_REMAINING_EXHAUSTED;
+            }
             logWarning(routineLogCrystalLaboratoryLine("Weekly RFC refinement taps could not be sent; "
                     + retainDiagnosticSnapshot("weekly-rfc-tap-failed")));
             return WeeklyRFCResultShape.ACTION_FAILED;

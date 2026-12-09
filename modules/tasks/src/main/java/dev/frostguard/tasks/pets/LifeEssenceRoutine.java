@@ -22,6 +22,7 @@ import dev.frostguard.api.domain.RawImageData;
 import dev.frostguard.engine.schedule.DelayedTask;
 import dev.frostguard.engine.schedule.LaunchPoint;
 import dev.frostguard.engine.nav.SidebarDestination;
+import dev.frostguard.engine.nav.SidebarRowLookup;
 import dev.frostguard.engine.helper.TemplateSearchHelper.SearchConfig;
 import dev.frostguard.tasks.diagnostics.TaskDiagnosticSnapshots;
 
@@ -31,6 +32,10 @@ public class LifeEssenceRoutine extends DelayedTask {
 	// Navigation coordinates
 	private static final PointData SHOP_TAB_BUTTON = new PointData(670, 195);
 	private static final PointData EXIT_BUTTON = new PointData(40, 30);
+	/** Marketplace "Refreshes In: Nd HH:MM:SS" sits under the Marketplace/Recycle tabs. */
+	private static final AreaData MARKETPLACE_REFRESH_AREA = new AreaData(
+			new PointData(120, 175),
+			new PointData(600, 255));
 
 	// Default configuration values
 	private static final int DEFAULT_OFFSET_MINUTES = Integer.parseInt(
@@ -54,8 +59,12 @@ public class LifeEssenceRoutine extends DelayedTask {
 
 		loadFailureState();
 
-		// Navigate to Life Essence menu
-		if (!navigateToLifeEssenceMenu()) {
+		// Navigate to Life Essence menu. null means the absent-row park already ran.
+		Boolean reached = navigateToLifeEssenceMenu();
+		if (reached == null) {
+			return;
+		}
+		if (!reached) {
 			handleNavigationFailure();
 			return;
 		}
@@ -132,12 +141,27 @@ public class LifeEssenceRoutine extends DelayedTask {
 	 * 
 	 * Navigation flow:
 	 * Uses the shared sidebar navigator to select Daily, locate the Life Essence row,
-	 * and tap the Go control associated with that detected row.
+	 * and tap the Go control associated with that detected row. A genuine absent row
+	 * parks for six hours instead of climbing the short capture-retry ladder.
 	 * 
-	 * @return true if navigation successful, false otherwise
+	 * @return {@code true} when the island opened, {@code false} for a transient open
+	 *         failure, or {@code null} when the absent-row park already rescheduled
 	 */
-	private boolean navigateToLifeEssenceMenu() {
+	private Boolean navigateToLifeEssenceMenu() {
 		logInfo("Navigating to Life Essence menu");
+		SidebarRowLookup row = navigationHelper.findSidebarDestinationRowWithStatus(
+				SidebarDestination.LIFE_ESSENCE);
+		if (row.status() == SidebarRowLookup.Status.DESTINATION_ABSENT) {
+			LocalDateTime retryAt = LifeEssenceSchedule.absentRowPark(LocalDateTime.now());
+			String snapshot = TaskDiagnosticSnapshots.capture(
+					emuManager, EMULATOR_NUMBER, "lifeessence", "row-absent");
+			logInfo("Life Essence row is absent from the Daily sidebar. Next check at "
+					+ retryAt
+					+ (snapshot.isBlank() ? "" : "; " + snapshot) + ".");
+			reschedule(retryAt);
+			navigationHelper.closeSidebar();
+			return null;
+		}
 		return navigationHelper.navigateToSidebarDestination(SidebarDestination.LIFE_ESSENCE);
 	}
 
@@ -275,6 +299,26 @@ public class LifeEssenceRoutine extends DelayedTask {
 				SearchConfig.builder().build());
 
 		if (!scrollOffer.isFound()) {
+			String refreshText = stringHelper.attemptRecognition(
+					MARKETPLACE_REFRESH_AREA.topLeft(),
+					MARKETPLACE_REFRESH_AREA.bottomRight(),
+					2,
+					200L,
+					dev.frostguard.engine.nav.CommonOCRSettings.MARKETPLACE_REFRESH_SETTINGS,
+					LifeEssenceRoutine::marketplaceShowsWeeklyRefresh,
+					text -> text);
+			if (marketplaceShowsWeeklyRefresh(refreshText)) {
+				LocalDateTime nextScrollTime = nextMondayReset(ZonedDateTime.now(ZoneOffset.UTC));
+				writeProfileSetting(ConfigurationKeyEnum.LIFE_ESSENCE_NEXT_SCROLL_TIME_STRING,
+						nextScrollTime.toString());
+				logInfo("Weekly free scroll is absent while Marketplace shows '" + refreshText.trim()
+						+ "'. Treating the offer as already claimed this week. Next check at: "
+						+ nextScrollTime);
+				tapNear(EXIT_BUTTON);
+				sleepTask(500);
+				return true;
+			}
+
 			logWarning("Weekly free scroll offer was not detected; availability is unknown. "
 					+ TaskDiagnosticSnapshots.capture(emuManager, EMULATOR_NUMBER, "lifeessence", "weekly-scroll-offer"));
 
@@ -327,6 +371,25 @@ public class LifeEssenceRoutine extends DelayedTask {
 
 	static boolean countsAsCompletedRun(boolean weeklyScrollUnresolved) {
 		return !weeklyScrollUnresolved;
+	}
+
+	/**
+	 * Marketplace refresh banner for the weekly shop cycle, e.g. {@code Refreshes In: 6d 00:05:56}.
+	 * Present with no free-scroll tile means the weekly offer is already gone, not unknown.
+	 */
+	static boolean marketplaceShowsWeeklyRefresh(String ocrText) {
+		if (ocrText == null || ocrText.isBlank()) {
+			return false;
+		}
+		String normalized = ocrText.toLowerCase(java.util.Locale.ROOT)
+				.replaceAll("[^a-z0-9]+", " ")
+				.trim()
+				.replaceAll("\\s+", " ");
+		String compact = normalized.replace(" ", "");
+		boolean refresh = normalized.contains("refresh") || compact.contains("refresh");
+		boolean daySpan = compact.matches(".*\\d+d.*")
+				|| normalized.contains("day");
+		return refresh && daySpan;
 	}
 
 	static LocalDateTime nextMondayReset(ZonedDateTime nowUtc) {

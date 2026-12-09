@@ -41,4 +41,9 @@ class CityUpgradeScheduleTest {
     void aShortConstructionSlotKeepsItsFullMinutes() {
         assertEquals(NOW.plusMinutes(4), CityUpgradeSchedule.constructionRetry(NOW, 4));
     }
+
+    @Test
+    void resourceShortfallParksForSixHours() {
+        assertEquals(NOW.plusHours(6), CityUpgradeSchedule.resourceShortfallPark(NOW));
+    }
 }

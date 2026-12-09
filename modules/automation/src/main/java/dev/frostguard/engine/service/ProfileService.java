@@ -1,13 +1,18 @@
 package dev.frostguard.engine.service;
 
+import java.util.Collection;
 import java.util.HashMap;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
+import java.util.Optional;
 import java.util.concurrent.CopyOnWriteArrayList;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 import dev.frostguard.api.configs.ConfigurationKeyEnum;
+import dev.frostguard.api.configs.ProfileConfigTemplateKeys;
 import dev.frostguard.api.domain.AccountDescriptor;
 import dev.frostguard.api.domain.ProfileStatusData;
 import dev.frostguard.api.domain.ProfileTagData;
@@ -128,20 +133,51 @@ public class ProfileService implements ProfileServiceInterface {
 		if (accounts == null || accounts.isEmpty()) {
 			return false;
 		}
-
-		boolean complete = true;
-		for (AccountDescriptor account : accounts) {
+		LinkedHashMap<ConfigurationKeyEnum, String> configs = new LinkedHashMap<>();
+		if (template.getConfigs() != null) {
 			for (var setting : template.getConfigs()) {
 				try {
 					ConfigurationKeyEnum key = ConfigurationKeyEnum.valueOf(setting.getConfigurationName());
-					if (!ConfigService.obtain().writeAccountSetting(account, key, setting.getValue())) {
-						complete = false;
-						LOG.warn("Bulk profile config update failed for {} key={}", account.getName(), key.name());
-					}
+					configs.put(key, setting.getValue());
 				} catch (IllegalArgumentException ex) {
+					LOG.warn("Bulk profile update skipped unknown key {}", setting.getConfigurationName());
+				}
+			}
+		}
+		List<Long> ids = accounts.stream().map(AccountDescriptor::getId).filter(id -> id != null).toList();
+		return applyConfigTemplate(ids, configs, Optional.empty());
+	}
+
+	@Override
+	public boolean applyConfigTemplate(Collection<Long> targetProfileIds,
+			Map<ConfigurationKeyEnum, String> configs,
+			Optional<Boolean> profileEnabled) {
+		if (targetProfileIds == null || targetProfileIds.isEmpty()) {
+			return false;
+		}
+		Map<ConfigurationKeyEnum, String> filtered = ProfileConfigTemplateKeys.filterKeys(configs);
+		boolean complete = true;
+		for (Long profileId : targetProfileIds) {
+			if (profileId == null) {
+				complete = false;
+				continue;
+			}
+			if (!filtered.isEmpty()) {
+				if (!ConfigService.obtain().writeAccountSettings(profileId, filtered)) {
 					complete = false;
-					LOG.warn("Bulk profile update skipped unknown key {} for {}",
-							setting.getConfigurationName(), account.getName());
+					LOG.warn("Config template apply failed for profileId={}", profileId);
+				}
+			}
+			if (profileEnabled != null && profileEnabled.isPresent()) {
+				AccountDescriptor account = profiles.getAccountWithSettingsById(profileId);
+				if (account == null) {
+					complete = false;
+					continue;
+				}
+				account.setEnabled(profileEnabled.get());
+				if (!persistAccount(account)) {
+					complete = false;
+					LOG.warn("Config template enabled-flag update failed for profileId={}", profileId);
 				}
 			}
 		}

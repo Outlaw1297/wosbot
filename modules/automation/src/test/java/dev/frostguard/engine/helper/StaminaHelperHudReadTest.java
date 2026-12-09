@@ -29,13 +29,30 @@ class StaminaHelperHudReadTest {
 
         helper.updateStaminaFromHud();
 
-        assertEquals(List.of("open-hud", "read", "cleanup"), ui.events);
+        assertEquals(List.of("open-hud", "dialog-open", "read", "cleanup"), ui.events);
         assertEquals(1, ui.dialogOpenCount);
         assertEquals(1, ui.ocrCount);
         assertEquals(5, ui.ocrAttempts);
         assertEquals(200L, ui.ocrRetryMs);
         assertEquals(1, ui.cleanupCount);
         assertEquals(42, service.findCurrentStamina(9301L).orElseThrow());
+    }
+
+    @Test
+    void closedDialogTriggersBackAndRetapBeforeOcr() {
+        StaminaService service = StaminaService.getServices();
+        RecordingHudUi ui = new RecordingHudUi(55);
+        ui.openOnAttempt = 2;
+        StaminaHelper helper = new StaminaHelper(service, 9305L, ui);
+
+        helper.updateStaminaFromHud();
+
+        assertEquals(List.of(
+                "open-hud", "dialog-closed", "cleanup",
+                "open-hud", "dialog-open", "read", "cleanup"), ui.events);
+        assertEquals(2, ui.dialogOpenCount);
+        assertEquals(2, ui.cleanupCount);
+        assertEquals(55, service.findCurrentStamina(9305L).orElseThrow());
     }
 
     @Test
@@ -47,7 +64,7 @@ class StaminaHelperHudReadTest {
         helper.updateStaminaFromHud();
 
         assertTrue(service.findCurrentStamina(9302L).isEmpty());
-        assertEquals(List.of("open-hud", "read", "snapshot", "cleanup"), ui.events);
+        assertEquals(List.of("open-hud", "dialog-open", "read", "snapshot", "cleanup"), ui.events);
         assertEquals(1, ui.cleanupCount);
         assertEquals(1, helper.captureCount);
         assertTrue(helper.snapshotResult.startsWith("snapshot=logs/snapshot/stamina/"));
@@ -69,7 +86,7 @@ class StaminaHelperHudReadTest {
         helper.updateStaminaFromHud();
 
         assertTrue(service.findCurrentStamina(9303L).isEmpty());
-        assertEquals(List.of("open-hud", "read", "cleanup"), ui.events);
+        assertEquals(List.of("open-hud", "dialog-open", "read", "cleanup"), ui.events);
         assertEquals(0, helper.captureCount);
         assertEquals(1, ui.cleanupCount);
         assertEquals("snapshot=disabled", helper.snapshotResult);
@@ -86,13 +103,14 @@ class StaminaHelperHudReadTest {
         helper.updateStaminaFromHud();
 
         assertTrue(service.findCurrentStamina(9304L).isEmpty());
-        assertEquals(List.of("open-hud", "read", "cleanup"), ui.events);
+        assertEquals(List.of("open-hud", "dialog-open", "read", "cleanup"), ui.events);
         assertEquals(1, ui.cleanupCount);
     }
 
     private static final class RecordingHudUi implements StaminaHelper.HudStaminaUi {
         private final Integer reading;
         private boolean failRead;
+        private int openOnAttempt = 1;
         private final List<String> events = new ArrayList<>();
         private int dialogOpenCount;
         private int ocrCount;
@@ -108,6 +126,13 @@ class StaminaHelperHudReadTest {
         public void openStaminaDialog(int settleMs) {
             events.add("open-hud");
             dialogOpenCount++;
+        }
+
+        @Override
+        public boolean isStaminaDialogOpen() {
+            boolean open = dialogOpenCount >= openOnAttempt;
+            events.add(open ? "dialog-open" : "dialog-closed");
+            return open;
         }
 
         @Override

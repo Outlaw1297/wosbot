@@ -46,6 +46,8 @@ Auto-join disable leaves Intel through Back, so the button color is read only
 after Intel is open again. Markers still on that map mean the visit is not
 finished: a blue Execute All is tapped, and a missing or non-blue Execute All
 is processed one marker at a time for accounts that do not have the button.
+Green Claim All is collected before that manual path. Completed pins still
+match mission templates; tapping them only opens Rewards and never shows View.
 
 Hero's Journey is complete only after the exploration victory template is
 visible. Live logs show the victory state settling several seconds after Fight,
@@ -60,6 +62,9 @@ cooldown because the Intel map may change while the task waits.
 Intel Beast deployment follows these constraints:
 
 - attempt deployment without a March Queue pre-scan;
+- after Attack, settle about 1.5 seconds then poll the Deploy template for
+  several seconds before recording a miss; keep a
+  `intel/deploy-missing-after-attack` snapshot on that miss;
 - treat the shared deployment signals for no troops, red stamina cost, a full
   March Queue, same-target rejection, or missing deploy confirmation as a
   failed attempt without deducting stamina;
@@ -74,6 +79,16 @@ Intel Beast deployment follows these constraints:
 Two complete Intel scans without progress stop the current run and schedule a
 later retry. This bound prevents a visible but unsupported or untappable marker
 from creating a hot loop.
+
+Manual marker processing remembers each tapped pin for the visit. After a
+successful deploy, or when View never appears, that pin is not selected again.
+`locateAll` prefers an untried hit over the same strongest grayscale match, so
+an in-progress Beast that still sits on the map cannot burn the visit in a View
+miss loop. View itself is polled for several seconds after the marker tap; the
+first miss in a visit keeps one diagnostic snapshot under `logs/snapshot/intel/`.
+A completed-mission Rewards overlay (`Tap anywhere to exit` in the lower band)
+can cover View after the marker tap. That hint is dismissed once during the
+View poll before the miss is recorded.
 
 Intel marker era is detected automatically and is not a profile setting. Each
 run starts with normal Beast, Survivor, and Journey marker patterns, then tries

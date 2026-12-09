@@ -39,6 +39,14 @@ class BuildingQueueIdleFrameTest {
         assertFalse(busyRow.isFound(), busyRow.toString());
     }
 
+    @Test
+    void prioritiseFurnaceSharesTheCityUpgradeIdleBounds() throws IOException {
+        byte[] frame = resource("/city/building-queue-idle-20261110.png");
+        var idle = OpenCvPatternLocator.locatePattern(frame, TemplatesEnum.MARCH_QUEUE_STATUS_IDLE,
+                new PointData(95, 370), new PointData(358, 407), 88);
+        assertTrue(idle.isFound(), idle.toString());
+    }
+
     private static byte[] resource(String path) throws IOException {
         try (var input = Objects.requireNonNull(BuildingQueueIdleFrameTest.class.getResourceAsStream(path))) {
             return input.readAllBytes();

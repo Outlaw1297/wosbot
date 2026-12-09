@@ -60,8 +60,10 @@ public class SkipTutorialRoutine extends DelayedTask {
     protected void execute() {
 
         // Ensure emulator and game are running since InitializeRoutine might have been skipped
-        ensureEmulatorRunning();
-        ensureGameRunning();
+        emuManager.runStaggeredStartup(EMULATOR_NUMBER, () -> {
+            ensureEmulatorRunning();
+            ensureGameRunning();
+        });
 
         PointData clickBoxTopLeft = new PointData(588, 73);
         PointData clickBoxBottomRight = new PointData(677, 113);

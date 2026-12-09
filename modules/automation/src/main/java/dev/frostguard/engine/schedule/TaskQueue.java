@@ -12,6 +12,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
+import java.util.Set;
 import java.util.concurrent.PriorityBlockingQueue;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicLong;
@@ -32,6 +33,8 @@ import dev.frostguard.api.domain.ProfileStatusData;
 import dev.frostguard.api.domain.TaskQueueStatusData;
 import dev.frostguard.api.domain.TaskStateData;
 import dev.frostguard.engine.emulator.EmulatorController;
+import dev.frostguard.engine.emulator.EmulatorSlotFairness;
+import dev.frostguard.engine.emulator.ProfileRosterCache;
 import dev.frostguard.engine.emulator.QueuePositionListener;
 import dev.frostguard.engine.error.ADBConnectionException;
 import dev.frostguard.engine.error.ActionRequiredContext;
@@ -190,6 +193,37 @@ public class TaskQueue {
                 .limit(limit)
                 .map(DelayedTask::getTpTask)
                 .toList();
+    }
+
+    /**
+     * One synchronized peek for Telegram/control-API status. Avoids scanning every
+     * {@link TpDailyTaskEnum} with per-task queue locks.
+     */
+    public synchronized FleetTaskPeek peekFleetTasks() {
+        TpDailyTaskEnum executing = null;
+        ExecutionContext ctx = runningContext;
+        if (ctx != null && ctx.getTask() != null) {
+            executing = ctx.getTask().getTpTask();
+        }
+        Comparator<DelayedTask> priorityOrder = Comparator
+                .comparingInt(rankingStrategy::getPriority)
+                .reversed();
+        DelayedTask next = taskBacklog.stream()
+                .sorted(Comparator
+                        .comparing(DelayedTask::getScheduled, Comparator.nullsLast(Comparator.naturalOrder()))
+                        .thenComparing(priorityOrder))
+                .findFirst()
+                .orElse(null);
+        TpDailyTaskEnum nextType = next == null ? null : next.getTpTask();
+        LocalDateTime nextAt = next == null ? null : next.getScheduled();
+        return new FleetTaskPeek(executing, nextType, nextAt, taskBacklog.size());
+    }
+
+    public record FleetTaskPeek(
+            TpDailyTaskEnum executing,
+            TpDailyTaskEnum next,
+            LocalDateTime nextExecutionTime,
+            int queuedCount) {
     }
 
     public synchronized boolean scheduleOrRescheduleQueuedTask(
@@ -454,7 +488,7 @@ public class TaskQueue {
 
     void runSchedulerTick() {
         statusModel.loopStarted();
-        profile = ProfileService.obtain().fetchAllAccounts().stream()
+        profile = ProfileRosterCache.accounts().stream()
                 .filter(p -> p.getId().equals(profile.getId())).findFirst().orElse(profile);
 
         if (statusModel.isPaused()) {
@@ -518,9 +552,12 @@ public class TaskQueue {
         LocalDateTime nextRun = Optional.ofNullable(taskBacklog.peek())
                 .map(DelayedTask::getScheduled)
                 .orElse(statusModel.getDelayUntil());
+        boolean dueNow = hasDueWork();
         boolean taskApproaching = nextRun != null
                 && !LocalDateTime.now().plusMinutes(1).isBefore(nextRun);
-        if (!taskApproaching) {
+        // Due work must join the global slot queue immediately. Waiting for the
+        // idle-minute requeue left starved profiles invisible to fairness checks.
+        if (!taskApproaching && !dueNow) {
             if (requeueIdleProfile()) {
                 int limit = resolvePositiveIdleLimit();
                 deferNextTaskForTurn(limit, LocalDateTime.now());
@@ -659,7 +696,7 @@ public class TaskQueue {
         }
 
         java.util.Set<String> running = new java.util.LinkedHashSet<>();
-        for (AccountDescriptor account : ProfileService.obtain().fetchAllAccounts()) {
+        for (AccountDescriptor account : ProfileRosterCache.accounts()) {
             if (account == null || !Boolean.TRUE.equals(account.getEnabled())) {
                 continue;
             }
@@ -676,13 +713,18 @@ public class TaskQueue {
             }
         }
         int idleMinutes = resolvePositiveIdleLimit();
+        int maxRunning = deviceBridge.getMaxRunningEmulators();
+        Set<String> slotted = deviceBridge.slottedDeviceIndexes();
+        Set<String> reserved = deviceBridge.reservedHandoffDeviceIndexes();
         for (String emulator : UNOWNED_EMULATORS.selectForClose(
-                running, deviceBridge.slottedDeviceIndexes(), now, idleMinutes * 60_000L)) {
+                running, slotted, reserved, now, idleMinutes * 60_000L, maxRunning)) {
             try {
                 deviceBridge.closeEmulator(emulator);
-                emitInfo("Closed emulator " + emulator
-                        + " after it stayed running without an active profile for "
-                        + idleMinutes + " minutes.");
+                String reason = running.size() > maxRunning
+                        ? ("because running emulators exceeded max " + maxRunning)
+                        : ("after it stayed running without an active profile for "
+                                + idleMinutes + " minutes");
+                emitInfo("Closed emulator " + emulator + " " + reason + ".");
             } catch (RuntimeException ex) {
                 emitWarn("Could not close idle emulator " + emulator + ": " + ex.getMessage());
             }
@@ -1171,18 +1213,22 @@ public class TaskQueue {
             boolean keep = Boolean.TRUE.equals(profile.getConfig(ConfigurationKeyEnum.KEEP_EMULATOR_OPEN_BOOL, Boolean.class));
             if (keep) { emitInfo("Idle exceeded - keeping device open per config"); markIdleUntilNextTurn(); return; }
 
-            // Same-emulator siblings get an explicit handover when overdue; otherwise
-            // always free the global max-running slot so other emulator profiles can run.
-            if (hasEnabledSiblingOnSameEmulator()) {
-                Optional<PeerSwitchCandidate> peerCandidate = findBestOverduePeerOnSameEmulator();
-                if (peerCandidate.isPresent()) {
-                    handoverSlotToPeer(peerCandidate.get());
-                    markIdleUntilNextTurn();
-                    return;
-                }
+            // Same-emulator siblings keep the device only for an overdue handoff
+            // when no other emulator is already waiting for the global lease.
+            if (trySameEmulatorHandoff()) {
+                markIdleUntilNextTurn();
+                return;
             }
 
-            suspendDevice(statusModel.getDelayUntil(), releaseGlobalSlotOnIdleSuspend());
+            if (resolveIdleBehavior().involvesOsSleep()) {
+                suspendDevice(statusModel.getDelayUntil(), releaseGlobalSlotOnIdleSuspend());
+            } else {
+                emitInfo("Idle exceeded. Closing this emulator and releasing the slot.");
+                releaseSlotAndQuitEmulator();
+                broadcastStatus("Idle till "
+                        + DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss")
+                        .format(statusModel.getDelayUntil()));
+            }
             markIdleUntilNextTurn();
         }
     }
@@ -1195,11 +1241,7 @@ public class TaskQueue {
     private boolean yieldCompletedVisit() {
         if (statusModel.isIdleTimeExceeded()) return false;
         if (!ProfilePassPolicy.yieldSlot(false, hasDueWork(), anotherEnabledProfile())) return false;
-        Optional<PeerSwitchCandidate> peer = hasEnabledSiblingOnSameEmulator()
-                ? findBestOverduePeerOnSameEmulator() : Optional.empty();
-        if (peer.isPresent()) {
-            handoverSlotToPeer(peer.get());
-        } else {
+        if (!trySameEmulatorHandoff()) {
             emitInfo("Profile pass complete. Closing this emulator and releasing the slot.");
             releaseSlotAndQuitEmulator();
             noteFinishedPass();
@@ -1231,16 +1273,43 @@ public class TaskQueue {
     }
 
     private boolean handOffVisit() {
-        Optional<PeerSwitchCandidate> peer = hasEnabledSiblingOnSameEmulator()
-                ? findBestOverduePeerOnSameEmulator() : Optional.empty();
-        if (peer.isPresent()) {
-            handoverSlotToPeer(peer.get());
-        } else {
+        if (!trySameEmulatorHandoff()) {
             emitInfo("Closing this emulator and releasing the slot.");
             releaseSlotAndQuitEmulator();
             noteFinishedPass();
         }
         markIdleUntilNextTurn();
+        return true;
+    }
+
+    /**
+     * Hands the device to an overdue same-emulator sibling only when no other
+     * emulator already needs the global lease. Demand includes queued waiters
+     * and profiles with due work that have not acquired a slot yet. Otherwise
+     * the donor must free {@code MAX_RUNNING} capacity so those profiles can run.
+     */
+    private boolean trySameEmulatorHandoff() {
+        if (!hasEnabledSiblingOnSameEmulator()) {
+            return false;
+        }
+        Optional<PeerSwitchCandidate> peerCandidate = findBestOverduePeerOnSameEmulator();
+        boolean otherEmulatorWaiters = deviceBridge.hasWaitingProfilesOnOtherEmulators(
+                profile.getEmulatorNumber());
+        boolean dueWorkOnOtherEmulators = otherEmulatorsHaveDueWork();
+        boolean otherEmulatorDemand = EmulatorSlotFairness.otherEmulatorDemand(
+                otherEmulatorWaiters, dueWorkOnOtherEmulators);
+        if (!EmulatorSlotFairness.allowSameEmulatorHandoff(
+                peerCandidate.isPresent(), otherEmulatorDemand)) {
+            if (peerCandidate.isPresent() && otherEmulatorDemand) {
+                String reason = otherEmulatorWaiters
+                        ? "waiting profiles on other emulators"
+                        : "due work on other emulators";
+                emitInfo("Idle exceeded - releasing the global slot for " + reason
+                        + " instead of handing off to '" + peerCandidate.get().account().getName() + "'.");
+            }
+            return false;
+        }
+        handoverSlotToPeer(peerCandidate.get());
         return true;
     }
 
@@ -1328,7 +1397,7 @@ public class TaskQueue {
             return java.util.Set.of();
         }
         java.util.Set<Long> due = new java.util.HashSet<>();
-        for (AccountDescriptor other : ProfileService.obtain().fetchAllAccounts()) {
+        for (AccountDescriptor other : ProfileRosterCache.accounts()) {
             if (other == null || other.getId() == null || other.getId().equals(profile.getId())) {
                 continue;
             }
@@ -1349,9 +1418,43 @@ public class TaskQueue {
         return due;
     }
 
+    /**
+     * True when an enabled profile on a different emulator still has due work
+     * (or an open pass). Used so same-emulator handoff yields even before that
+     * profile has joined the global wait queue.
+     */
+    private boolean otherEmulatorsHaveDueWork() {
+        if (profile == null || profile.getEmulatorNumber() == null || profile.getEmulatorNumber().isBlank()) {
+            return false;
+        }
+        TaskDispatcher coordinator = ScheduleService.obtain().getCoordinator();
+        if (coordinator == null) {
+            return false;
+        }
+        for (AccountDescriptor other : ProfileRosterCache.accounts()) {
+            if (other == null || other.getId() == null || other.getId().equals(profile.getId())) {
+                continue;
+            }
+            if (!Boolean.TRUE.equals(other.getEnabled())) {
+                continue;
+            }
+            if (profile.getEmulatorNumber().equals(other.getEmulatorNumber())) {
+                continue;
+            }
+            TaskQueue queue = coordinator.getQueue(other.getId());
+            if (queue == null || !queue.isActive()) {
+                continue;
+            }
+            if (queue.passStillOpen()) {
+                return true;
+            }
+        }
+        return false;
+    }
+
     private boolean anotherEnabledProfile() {
         if (profile == null || profile.getId() == null) return false;
-        return ProfileService.obtain().fetchAllAccounts().stream()
+        return ProfileRosterCache.accounts().stream()
                 .filter(other -> other != null && Boolean.TRUE.equals(other.getEnabled()))
                 .anyMatch(other -> other.getId() != null && !other.getId().equals(profile.getId()));
     }
@@ -1375,7 +1478,7 @@ public class TaskQueue {
             return Optional.empty();
         }
 
-        return ProfileService.obtain().fetchAllAccounts().stream()
+        return ProfileRosterCache.accounts().stream()
                 .filter(other -> other != null && other.getId() != null && !other.getId().equals(profile.getId()))
                 .filter(other -> Boolean.TRUE.equals(other.getEnabled()))
                 .filter(other -> profile.getEmulatorNumber().equals(other.getEmulatorNumber()))
@@ -1401,15 +1504,23 @@ public class TaskQueue {
             return false;
         }
 
-        return ProfileService.obtain().fetchAllAccounts().stream()
+        return ProfileRosterCache.accounts().stream()
                 .filter(other -> other != null && other.getId() != null && !other.getId().equals(profile.getId()))
                 .filter(other -> Boolean.TRUE.equals(other.getEnabled()))
                 .anyMatch(other -> profile.getEmulatorNumber().equals(other.getEmulatorNumber()));
     }
 
     private void handoverSlotToPeer(PeerSwitchCandidate candidate) {
+        String emulator = profile != null ? profile.getEmulatorNumber() : null;
+        Long peerId = candidate.account() != null ? candidate.account().getId() : null;
         if (profile != null && profile.getId() != null) {
-            EmulatorRotations.forEmulator(profile.getEmulatorNumber()).finishedPass(profile.getId());
+            ProfileRotation rotation = EmulatorRotations.forEmulator(emulator);
+            rotation.finishedPass(profile.getId());
+            if (peerId != null) {
+                // Peer may already be marked finished from an earlier pass on this
+                // emulator. Reopen so the donor keeps waiting until that peer runs.
+                rotation.reopenPass(peerId);
+            }
             reportedTurnWait = false;
         }
         OverdueRunnableSnapshot overdue = candidate.overdue();
@@ -1422,13 +1533,21 @@ public class TaskQueue {
                 overdue.overdueSeconds()));
 
         try {
-            releaseActiveSlotLease();
+            // Reserve before release so the freed lease cannot launch another emulator.
+            deviceBridge.reserveHandoff(emulator, peerId);
+            releaseEmulatorSlotLeaseWithoutCooldown();
+            sessionOrigin = null;
         } catch (Exception ex) {
+            deviceBridge.clearHandoffReservation(emulator);
             emitWarn("Slot handover warning: " + ex.getMessage());
         }
 
         candidate.queue().runNow(TpDailyTaskEnum.INITIALIZE, false);
         candidate.queue().resume();
+    }
+
+    protected void releaseEmulatorSlotLeaseWithoutCooldown() {
+        deviceBridge.releaseEmulatorSlot(profile, false);
     }
 
     private record PeerSwitchCandidate(AccountDescriptor account,
@@ -1471,7 +1590,7 @@ public class TaskQueue {
                 .map(c -> c.get(ConfigurationKeyEnum.PROFILE_MAX_ACTIVE_TIME_ENABLED_BOOL.name()))
                 .orElse(ConfigurationKeyEnum.PROFILE_MAX_ACTIVE_TIME_ENABLED_BOOL.getDefaultValue()));
         if (!on) return false;
-        long active = ProfileService.obtain().fetchAllAccounts().stream().filter(p -> Boolean.TRUE.equals(p.getEnabled())).count();
+        long active = ProfileRosterCache.accounts().stream().filter(p -> Boolean.TRUE.equals(p.getEnabled())).count();
         if (active <= 1) return false;
         int cap = Math.max(1, Optional.ofNullable(cfg)
                 .map(c -> c.get(ConfigurationKeyEnum.PROFILE_MAX_ACTIVE_TIME_MINUTES_INT.name())).map(Integer::parseInt)
@@ -1515,7 +1634,11 @@ public class TaskQueue {
             QueuePositionListener cb = (t, pos) -> broadcastStatus("Queue position: " + pos);
             deviceBridge.adquireEmulatorSlot(profile, cb);
             markSlotAcquired();
-        } catch (InterruptedException ie) { emitError("Interrupted waiting for slot"); Thread.currentThread().interrupt(); }
+        } catch (InterruptedException ie) {
+            // Normal when the queue stops or shuts down while blocked on the slot.
+            emitInfo("Interrupted waiting for slot");
+            Thread.currentThread().interrupt();
+        }
     }
 
     protected final void markSlotAcquired() {

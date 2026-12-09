@@ -48,6 +48,9 @@ the release notes for recent changes.
 
 - Multiple profiles with independent configuration and priorities
 - Search, filtering, tags, saved views, import, export, and bulk updates
+- Program templates: named fleet task programs (Load/Create/Remove) that apply the same task enables/settings and profile enabled flag to every account without changing Edit Profile identity fields
+- Task templates: named task-config sets applied to one profile (including optionally when creating a profile)
+- Bulk task edit: host the same setup panel used for one account and apply it across user-selected profiles
 - Independent Stable, Nightly, and development workspaces
 - Priority-aware scheduling for time-sensitive events
 - Queue pausing, resuming, and controlled task injection
@@ -66,7 +69,9 @@ the release notes for recent changes.
 Frostguard controls supported Android emulators through their command-line
 interfaces and ADB. It observes the visible game UI using OCR and image
 recognition and performs configured screen interactions through the emulator.
-It does not modify the game client.
+It does not modify the game client. Optional staggered startup keeps the next
+emulator from launching until ADB reports the game package running on the
+previous starter.
 
 For required emulator and game settings, see the
 [installation guide](installation.md). For implementation boundaries and

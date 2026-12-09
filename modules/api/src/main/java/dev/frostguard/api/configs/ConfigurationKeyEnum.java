@@ -89,6 +89,14 @@ public enum ConfigurationKeyEnum {
     CITY_UPGRADE_RESERVE_PRODUCTION_BOOL        ("true",    Boolean.class,  ConfigCategory.CITY),
     CITY_UPGRADE_CONSTRUCTION_LOCK_STRING       ("",        String.class,   ConfigCategory.CITY),
     CITY_UPGRADE_PRIORITISE_FURNACE_BOOL        ("false",   Boolean.class,  ConfigCategory.CITY),
+    CITY_SHIELD_MAINTAIN_BOOL                   ("false",   Boolean.class,  ConfigCategory.CITY),
+    CITY_SHIELD_EVENT_BOOL                      ("false",   Boolean.class,  ConfigCategory.CITY),
+    CITY_SHIELD_DURATION_STRING                 ("8h",      String.class,   ConfigCategory.CITY),
+    CITY_SHIELD_PREFER_FREE_BOOL                ("true",    Boolean.class,  ConfigCategory.CITY),
+    CITY_SHIELD_REAPPLY_MINUTES_INT             ("60",      Integer.class,  ConfigCategory.CITY),
+    CITY_SHIELD_BUY_WITH_GEMS_BOOL              ("true",    Boolean.class,  ConfigCategory.CITY),
+    CITY_SHIELD_EVENT_START_DATETIME_STRING     ("",        LocalDateTime.class, ConfigCategory.CITY),
+    CITY_SHIELD_EVENT_COOLDOWN_DAYS_INT         ("28",      Integer.class,  ConfigCategory.CITY),
     RESEARCH_BATTLE_BOOL                        ("false",   Boolean.class,  ConfigCategory.CITY),
     RESEARCH_ECONOMY_BOOL                       ("false",   Boolean.class,  ConfigCategory.CITY),
     RESEARCH_ENABLED_BOOL                       ("false",   Boolean.class,  ConfigCategory.CITY),
@@ -309,6 +317,9 @@ public enum ConfigurationKeyEnum {
     // Added by Shederator | Why: serialize concurrent emulator boots to avoid host freezes when
     // launching 3+ instances at once. Delay (ms) enforced between consecutive emulator launches.
     EMULATOR_LAUNCH_DELAY_MS_INT        ("30000",       Integer.class,  ConfigCategory.SYSTEM),
+    // When true, the next emulator may not cold-start until ADB sees the game package
+    // running on the previous starter. EMULATOR_LAUNCH_DELAY_MS_INT is the max wait.
+    STAGGERED_EMULATOR_STARTUP_BOOL     ("true",        Boolean.class,  ConfigCategory.SYSTEM),
     MEMU_PATH_STRING                    ("",            String.class,   ConfigCategory.SYSTEM),
     MUMU_PATH_STRING                    ("C:\\Program Files\\Netease\\MuMuPlayer\\nx_main", String.class, ConfigCategory.SYSTEM),
     PROFILE_SWITCH_COOLDOWN_MS_INT      ("10000",       Integer.class,  ConfigCategory.SYSTEM),
@@ -351,6 +362,14 @@ public enum ConfigurationKeyEnum {
     TRAIN_MINISTRY_APPOINTMENT_BOOL     ("false",   Boolean.class,  ConfigCategory.TRAINING),
     TRAIN_MINISTRY_APPOINTMENT_TIME_LONG("0",       Long.class,     ConfigCategory.TRAINING),
     TRAIN_PRIORITIZE_PROMOTION_BOOL     ("false",   Boolean.class,  ConfigCategory.TRAINING),
+
+    HEAL_TROOPS_BOOL                    ("false",   Boolean.class,  ConfigCategory.TRAINING),
+    HEAL_TROOPS_INTERVAL_MINUTES_INT    ("60",      Integer.class,  ConfigCategory.TRAINING),
+    HEAL_TROOPS_IDLE_HOURS_INT          ("8",       Integer.class,  ConfigCategory.TRAINING),
+
+    ENLISTMENT_BOOL                     ("false",   Boolean.class,  ConfigCategory.TRAINING),
+    ENLISTMENT_INTERVAL_MINUTES_INT     ("60",      Integer.class,  ConfigCategory.TRAINING),
+    ENLISTMENT_IDLE_HOURS_INT           ("8",       Integer.class,  ConfigCategory.TRAINING),
 
     /* ─────────── debug ─────────── */
 

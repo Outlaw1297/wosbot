@@ -3,9 +3,12 @@ package dev.frostguard.tasks.city;
 import dev.frostguard.api.configs.TemplatesEnum;
 import dev.frostguard.api.configs.TpDailyTaskEnum;
 import dev.frostguard.api.domain.AccountDescriptor;
+import dev.frostguard.api.domain.AreaData;
 import dev.frostguard.api.domain.ImageSearchResultData;
 import dev.frostguard.api.domain.PointData;
 import dev.frostguard.api.domain.OcrSettingsData;
+import dev.frostguard.engine.helper.SidebarNavigator;
+import dev.frostguard.engine.helper.TemplateSearchHelper;
 import dev.frostguard.engine.nav.SearchConfigConstants;
 import dev.frostguard.engine.schedule.DelayedTask;
 import dev.frostguard.engine.schedule.LaunchPoint;
@@ -192,21 +195,7 @@ private boolean openUpRedeemSection() {
 private boolean reachWarAcademy() {
         logInfo(routineLogWarAcademyLine("Moving to War Academy."));
 
-        marchHelper.openLeftMenuCitySection(true);
-
-
-        logDebug(routineLogWarAcademyLine("Swiping to reveal Research Centers"));
-        // War Academy is below the first City viewport. A short swipe leaves only one Research Center.
-        swipe(new PointData(240, 760), new PointData(240, 280), 800);
-        sleepTask(400);
-        swipe(new PointData(240, 760), new PointData(240, 280), 800);
-        sleepTask(500);
-
-
-        List<ImageSearchResultData> researchCenters = templateSearchHelper.locateAllPatterns(
-                TemplatesEnum.GAME_HOME_SHORTCUTS_RESEARCH_CENTER,
-                SearchConfigConstants.MULTIPLE_RESULTS);
-
+        List<ImageSearchResultData> researchCenters = locateResearchCenterRows();
         if (researchCenters.size() < MIN_RESEARCH_CENTERS_REQUIRED_FLOOR) {
             logError(routineLogWarAcademyLine(String.format("Only detected %d Research Centers, need at least %d.",
                     researchCenters.size(), MIN_RESEARCH_CENTERS_REQUIRED_FLOOR)));
@@ -215,27 +204,83 @@ private boolean reachWarAcademy() {
 
         logInfo(routineLogWarAcademyLine(String.format("Detected %d Research Centers.", researchCenters.size())));
 
+        // Bottommost first (War Academy), then any other Research Center row if Go
+        // on the first row still does not expose the Research building button.
+        List<ImageSearchResultData> candidates = researchCenters.stream()
+                .sorted(Comparator.comparingInt((ImageSearchResultData r) -> r.getPoint().getY()).reversed())
+                .toList();
 
-        ImageSearchResultData warAcademyCenter = researchCenters.stream()
-                .max(Comparator.comparingInt(r -> r.getPoint().getY()))
-                .orElseThrow(() -> new RuntimeException("No valid Research Center found"));
+        for (int index = 0; index < candidates.size(); index++) {
+            if (index > 0) {
+                pressBack();
+                sleepTask(500);
+                researchCenters = locateResearchCenterRows();
+                candidates = researchCenters.stream()
+                        .sorted(Comparator.comparingInt((ImageSearchResultData r) -> r.getPoint().getY()).reversed())
+                        .toList();
+                if (index >= candidates.size()) {
+                    break;
+                }
+            }
+            ImageSearchResultData row = candidates.get(index);
+            logInfo(routineLogWarAcademyLine(String.format(
+                    "Opening Research Center row %d/%d at y=%d via Go.",
+                    index + 1, candidates.size(), row.getPoint().getY())));
+            if (enterWarAcademyFromResearchRow(row)) {
+                return true;
+            }
+        }
 
-        logDebug(routineLogWarAcademyLine("Pressing War Academy (bottommost Research Center)"));
-        tapInside(warAcademyCenter);
-        sleepTask(1000);
+        String snapshot = TaskDiagnosticSnapshots.capture(
+                emuManager, EMULATOR_NUMBER, "waracademy", "research-button-missing");
+        logError(routineLogWarAcademyLine("Research button not detected after Go on Research Center rows. "
+                + snapshot));
+        return false;
+    }
 
+    private List<ImageSearchResultData> locateResearchCenterRows() {
+        marchHelper.openLeftMenuCitySection(true);
 
-        logDebug(routineLogWarAcademyLine("Pressing building center to enter"));
-        tapInside(BUILDING_TAP_CENTER_VALUE, BUILDING_TAP_CENTER_VALUE, BUILDING_TAP_COUNT_VALUE, BUILDING_TAP_DELAY_MS);
-        sleepTask(1000);
+        logDebug(routineLogWarAcademyLine("Swiping to reveal Research Centers"));
+        // War Academy is below the first City viewport. A short swipe leaves only one Research Center.
+        swipe(new PointData(240, 760), new PointData(240, 280), 800);
+        sleepTask(400);
+        swipe(new PointData(240, 760), new PointData(240, 280), 800);
+        sleepTask(500);
 
+        return templateSearchHelper.locateAllPatterns(
+                TemplatesEnum.GAME_HOME_SHORTCUTS_RESEARCH_CENTER,
+                SearchConfigConstants.MULTIPLE_RESULTS);
+    }
+
+    /**
+     * Research rows open through the blue Go control, not the left icon. Tapping
+     * the icon left the camera on the wrong building and never showed Research.
+     */
+    private boolean enterWarAcademyFromResearchRow(ImageSearchResultData researchRow) {
+        if (!tapResearchRowGo(researchRow)) {
+            logWarning(routineLogWarAcademyLine(
+                    "Go control missing on Research Center row; falling back to icon + building taps."));
+            tapInside(researchRow);
+            sleepTask(1000);
+            tapInside(BUILDING_TAP_CENTER_VALUE, BUILDING_TAP_CENTER_VALUE,
+                    BUILDING_TAP_COUNT_VALUE, BUILDING_TAP_DELAY_MS);
+            sleepTask(1000);
+        }
 
         ImageSearchResultData researchButton = templateSearchHelper.locatePattern(
                 TemplatesEnum.BUILDING_BUTTON_RESEARCH,
-                SearchConfigConstants.DEFAULT_SINGLE);
-
+                SearchConfigConstants.SINGLE_WITH_RETRIES);
         if (!researchButton.isFound()) {
-            logError(routineLogWarAcademyLine("Research button not detected."));
+            logDebug(routineLogWarAcademyLine(
+                    "Research button missing after Go; retrying one building-center tap."));
+            tapInside(BUILDING_TAP_CENTER_VALUE, BUILDING_TAP_CENTER_VALUE, 1, BUILDING_TAP_DELAY_MS);
+            sleepTask(800);
+            researchButton = templateSearchHelper.locatePattern(
+                    TemplatesEnum.BUILDING_BUTTON_RESEARCH,
+                    SearchConfigConstants.SINGLE_WITH_RETRIES);
+        }
+        if (!researchButton.isFound()) {
             return false;
         }
 
@@ -243,17 +288,38 @@ private boolean reachWarAcademy() {
         tapInside(researchButton);
         sleepTask(500);
 
-
         ImageSearchResultData warAcademyUI = templateSearchHelper.locatePattern(
                 TemplatesEnum.VALIDATION_WAR_ACADEMY_UI,
-                SearchConfigConstants.DEFAULT_SINGLE);
-
+                SearchConfigConstants.SINGLE_WITH_RETRIES);
         if (!warAcademyUI.isFound()) {
-            logError(routineLogWarAcademyLine("War Academy UI validation did not complete."));
+            logWarning(routineLogWarAcademyLine("War Academy UI validation did not complete for this row."));
             return false;
         }
 
         logInfo(routineLogWarAcademyLine("Successfully navigated to War Academy."));
+        return true;
+    }
+
+    private boolean tapResearchRowGo(ImageSearchResultData researchRow) {
+        AreaData goArea = SidebarNavigator.rowActionAreaFor(researchRow);
+        TemplateSearchHelper.SearchConfig goSearch = TemplateSearchHelper.SearchConfig.builder()
+                .withArea(goArea)
+                .withMaxAttempts(2)
+                .withThreshold(88)
+                .withDelay(200L)
+                .build();
+
+        ImageSearchResultData go = templateSearchHelper.locatePattern(
+                TemplatesEnum.SIDEBAR_GO_ACTION, goSearch);
+        if (!go.isFound()) {
+            go = templateSearchHelper.locatePattern(
+                    TemplatesEnum.SIDEBAR_GO_ACTION_NOTIFICATION, goSearch);
+        }
+        if (!go.isFound()) {
+            return false;
+        }
+        tapInside(go);
+        sleepTask(2000);
         return true;
     }
 

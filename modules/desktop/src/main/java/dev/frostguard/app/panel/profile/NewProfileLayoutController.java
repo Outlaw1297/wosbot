@@ -1,18 +1,23 @@
 package dev.frostguard.app.panel.profile;
 
+import java.util.ArrayList;
 import java.util.List;
 import java.util.function.UnaryOperator;
 
+import dev.frostguard.api.configs.ConfigTemplateDocument;
 import dev.frostguard.api.domain.AccountDescriptor;
 import dev.frostguard.app.shared.FieldValidationPresenter;
 import dev.frostguard.app.shared.SettingValidator;
 import dev.frostguard.app.shared.SettingValidators;
 import dev.frostguard.app.shared.ValidationResult;
+import dev.frostguard.engine.service.ConfigTemplateStore;
 import javafx.beans.value.ChangeListener;
+import javafx.collections.FXCollections;
 import javafx.event.ActionEvent;
 import javafx.fxml.FXML;
 import javafx.scene.control.Button;
 import javafx.scene.control.CheckBox;
+import javafx.scene.control.ComboBox;
 import javafx.scene.control.Label;
 import javafx.scene.control.Slider;
 import javafx.scene.control.TextField;
@@ -49,6 +54,9 @@ public class NewProfileLayoutController {
 
 	@FXML
 	private CheckBox checkboxEnabled;
+
+	@FXML
+	private ComboBox<String> comboTaskTemplate;
 
 	@FXML
 	private Slider sliderPriority;
@@ -102,7 +110,25 @@ public class NewProfileLayoutController {
 		reconnectionTimePresenter = new FieldValidationPresenter(textfieldReconnectionTime, labelReconnectionTimeError);
 		linkPriorityLabelToSlider();
 		registerFieldValidationWatchers();
+		loadTaskTemplateChoices();
 		buttonSaveProfile.setDisable(!isFormValid());
+	}
+
+	private void loadTaskTemplateChoices() {
+		List<String> names = new ArrayList<>();
+		names.add("None");
+		try {
+			ConfigTemplateStore store = new ConfigTemplateStore(ConfigTemplateDocument.Kind.task);
+			for (ConfigTemplateDocument document : store.list()) {
+				if (document.getName() != null && !document.getName().isBlank()) {
+					names.add(document.getName());
+				}
+			}
+		} catch (Exception ignored) {
+			// Combo stays usable with None only.
+		}
+		comboTaskTemplate.setItems(FXCollections.observableArrayList(names));
+		comboTaskTemplate.getSelectionModel().selectFirst();
 	}
 
 	/* ────────────────────────────────────────────────
@@ -188,7 +214,14 @@ public class NewProfileLayoutController {
 		if (!validateForm(true)) {
 			return;
 		}
-		profileManagerActionController.addProfile(assembleDescriptor());
+		AccountDescriptor created = assembleDescriptor();
+		boolean saved = profileManagerActionController.addProfile(created);
+		if (saved) {
+			String templateName = comboTaskTemplate.getSelectionModel().getSelectedItem();
+			if (templateName != null && !"None".equalsIgnoreCase(templateName)) {
+				profileManagerActionController.applyTaskTemplateToProfile(created, templateName);
+			}
+		}
 		profileManagerActionController.closeNewProfileDialog();
 	}
 

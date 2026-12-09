@@ -33,4 +33,34 @@ class UnownedEmulatorWatchTest {
         assertTrue(watch.selectForClose(Set.of("18"), Set.of("18"), 120_000L, 60_000L).isEmpty());
         assertTrue(watch.selectForClose(Set.of("18"), Set.of(), 120_000L, 60_000L).isEmpty());
     }
+
+    @Test
+    void overCapacityClosesUnownedImmediately() {
+        UnownedEmulatorWatch watch = new UnownedEmulatorWatch();
+
+        List<String> close = watch.selectForClose(
+                Set.of("1", "2", "3", "4", "5", "6"),
+                Set.of("1", "2", "3", "4", "5"),
+                Set.of(),
+                5_000L,
+                60_000L,
+                5);
+
+        assertEquals(List.of("6"), close);
+    }
+
+    @Test
+    void reservedHandoffIsNotClosedForOverCapacity() {
+        UnownedEmulatorWatch watch = new UnownedEmulatorWatch();
+
+        List<String> close = watch.selectForClose(
+                Set.of("1", "2", "3", "4", "5", "6"),
+                Set.of("1", "2", "3", "4", "5"),
+                Set.of("6"),
+                5_000L,
+                60_000L,
+                5);
+
+        assertTrue(close.isEmpty());
+    }
 }

@@ -69,6 +69,9 @@ private static final int UPGRADE_CONFIRMATION_THRESHOLD = 90;
 
 private final CityUpgradeDiagnostics diagnostics = new CityUpgradeDiagnostics();
 
+/** Set when Obtain more shows grey Replenish All; parks instead of unresolved failure. */
+private boolean resourceShortfallParked;
+
 private static final int TEMPLATE_TAP_RADIUS = 8;
 
 private static final int MAX_RESOURCE_REPLENISHMENTS = 4;
@@ -154,6 +157,16 @@ private void executeQueues() {
                     logInfo(routineLogUpgradeBuildingsLine("Processing queue " + result.queueNumber + " (Status: " + result.state.status + ")"));
                     QueueHandlingResult handlingResult = handleQueue(result);
 
+                    if (handlingResult.resourceShortfallPark() != null) {
+                        LocalDateTime parkUntil = handlingResult.resourceShortfallPark();
+                        logWarning(routineLogUpgradeBuildingsLine(
+                                "Obtain more shows grey Replenish All. Not spending gems. Next city upgrade at "
+                                        + parkUntil + "."));
+                        this.reschedule(parkUntil);
+                        recoverLocation(LaunchPoint.HOME);
+                        marchHelper.closeLeftMenu();
+                        return;
+                    }
                     if (handlingResult.constructionAttempted()) {
                         attemptedQueues.add(result.queueNumber());
                     }
@@ -254,14 +267,33 @@ private record ProductionBlocker(Set<ConstructionBlockerRegistry.Consumer> consu
         int constructionQueue, LocalDateTime completionTime) {
     }
 
-private record QueueHandlingResult(boolean constructionAttempted, ProductionBlocker blocker) {
+private record QueueHandlingResult(boolean constructionAttempted, ProductionBlocker blocker,
+        LocalDateTime resourceShortfallPark) {
+    static QueueHandlingResult constructionStarted() {
+        return new QueueHandlingResult(true, null, null);
     }
+
+    static QueueHandlingResult productionBlocked(ProductionBlocker blocker) {
+        return new QueueHandlingResult(false, blocker, null);
+    }
+
+    static QueueHandlingResult resourceShortfall(LocalDateTime parkUntil) {
+        return new QueueHandlingResult(false, null, parkUntil);
+    }
+}
 
 private String routineLogUpgradeBuildingsLine(String note) {
         return "UpgradeBuildingsRoutine | " + note;
     }
 
-private boolean refillResourcesIfNeededFlow() {
+private enum RefillOutcome {
+        READY,
+        RESOURCE_SHORTFALL,
+        FAILED
+    }
+
+private RefillOutcome refillResourcesIfNeededFlow() {
+        resourceShortfallParked = false;
         var result = RepeatedResourceReplenishmentFlow.run(
                 new RepeatedResourceReplenishmentFlow.Ui() {
                     @Override
@@ -290,6 +322,12 @@ private boolean refillResourcesIfNeededFlow() {
                         tapNear(REPLENISH_CONFIRM_POINT);
                         sleepTask(1000);
                     }
+
+                    @Override
+                    public ReplenishAllButton.State classifyReplenishAll() {
+                        return ReplenishAllButton.classify(
+                                ImageConverter.toBufferedImage(emuManager.captureScreen(EMULATOR_NUMBER)));
+                    }
                 },
                 MAX_RESOURCE_REPLENISHMENTS);
 
@@ -298,13 +336,22 @@ private boolean refillResourcesIfNeededFlow() {
                 logInfo(routineLogUpgradeBuildingsLine(
                         "Replenished " + result.replenishedResources() + " missing resource(s)."));
             }
-            return true;
+            return RefillOutcome.READY;
+        }
+
+        if (result.resourceShortfall()) {
+            resourceShortfallParked = true;
+            retainDiagnostic("resources-shortfall-parked", true);
+            logWarning(routineLogUpgradeBuildingsLine(
+                    "Replenish All is grey on Obtain more. Owned items cannot cover the shortfall; "
+                            + "gem purchases were not used."));
+            return RefillOutcome.RESOURCE_SHORTFALL;
         }
 
         logWarning(routineLogUpgradeBuildingsLine(
                 "Resource replenishment did not finish (" + result.outcome()
                         + "). Skipping the building confirmation."));
-        return false;
+        return RefillOutcome.FAILED;
     }
 
 private PointData foundPoint(ImageSearchResultData result) {
@@ -334,7 +381,11 @@ private FailureReason handleSurvivorBuilding() {
         tapInside(survivorUpgrade.getPoint(), survivorUpgrade.getPoint(), 1, 1000);
 
 
-        if (!refillResourcesIfNeededFlow()) {
+        RefillOutcome refill = refillResourcesIfNeededFlow();
+        if (refill == RefillOutcome.RESOURCE_SHORTFALL) {
+            return FailureReason.RESOURCES_NOT_OBTAINED;
+        }
+        if (refill != RefillOutcome.READY) {
             return FailureReason.RESOURCES_NOT_OBTAINED;
         }
 
@@ -714,7 +765,8 @@ private FailureReason startBuildingAction(String actionName, ImageSearchResultDa
         sleepTask(1000);
 
         diagnostics.stage("replenish-resources");
-        if (!refillResourcesIfNeededFlow()) {
+        RefillOutcome refill = refillResourcesIfNeededFlow();
+        if (refill != RefillOutcome.READY) {
             return FailureReason.RESOURCES_NOT_OBTAINED;
         }
 
@@ -998,6 +1050,9 @@ private boolean tapAllianceHelp() {
     }
 
 private void reachCityView() {
+        // Furnace busy panels and other overlays can leave the visit without a
+        // Home/World anchor; recover that first so the City sidebar tap is allowed.
+        navigationHelper.ensureCorrectScreenLocation(LaunchPoint.HOME);
         if (!navigationHelper.openSidebarSection(SidebarSection.CITY)) {
             throw new IllegalStateException("Could not open the City sidebar section");
         }
@@ -1062,13 +1117,13 @@ private Attempt<QueueHandlingResult> handleQueueAttempt(QueueReadout queueResult
         }
         ProductionBlocker training = readBusyTrainingCamp(queueResult.queueNumber());
         if (training != null) {
-            return Attempt.completed(new QueueHandlingResult(false, training));
+            return Attempt.completed(QueueHandlingResult.productionBlocked(training));
         }
         diagnostics.stage("production-blocker");
         ProductionBlocker blocker = handleProductionBlocker(queueResult.queueNumber());
         return blocker == null
                 ? Attempt.unresolved(FailureReason.CONTROL_NOT_RECOGNIZED)
-                : Attempt.completed(new QueueHandlingResult(false, blocker));
+                : Attempt.completed(QueueHandlingResult.productionBlocked(blocker));
     }
 
 // Poll without tapping: claiming completed production may leave no building selected.
@@ -1171,7 +1226,7 @@ private Attempt<QueueHandlingResult> busySelectedBuilding(int queueNumber, Strin
                     "Busy building countdown '" + clock + "'. Next visit at " + retryAt
                             + ". Construction was not started."));
         }
-        return Attempt.completed(new QueueHandlingResult(false,
+        return Attempt.completed(QueueHandlingResult.productionBlocked(
                 new ProductionBlocker(Set.of(), queueNumber, retryAt)));
     }
 
@@ -1192,8 +1247,14 @@ private String readClockQuietly(AreaData area) {
     }
 
 private Attempt<QueueHandlingResult> buildingAttempt(FailureReason failure) {
-        return failure == null ? Attempt.completed(new QueueHandlingResult(true, null))
-                : Attempt.unresolved(failure);
+        if (failure == null) {
+            return Attempt.completed(QueueHandlingResult.constructionStarted());
+        }
+        if (failure == FailureReason.RESOURCES_NOT_OBTAINED && resourceShortfallParked) {
+            return Attempt.completed(QueueHandlingResult.resourceShortfall(
+                    CityUpgradeSchedule.resourceShortfallPark(LocalDateTime.now())));
+        }
+        return Attempt.unresolved(failure);
     }
 
 private ImageSearchResultData locateOnFrame(RawImageData frame, TemplatesEnum template, AreaData area, int threshold) {

@@ -12,6 +12,7 @@ import java.time.LocalDateTime;
 import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class NotificationCenterControllerTest {
 
@@ -47,12 +48,36 @@ class NotificationCenterControllerTest {
                 workspace, incident("active", null)));
     }
 
+    @Test
+    void resolvesEvidenceScreenshotWhenFileExists() throws Exception {
+        WorkspacePaths workspace = new WorkspacePaths(tempDirectory, RuntimeChannel.DEVELOPMENT);
+        String relative = "logs/snapshot/20260921T143012.483Z-initialize-play-store-redirect.png";
+        Path file = workspace.root().resolve(relative);
+        Files.createDirectories(file.getParent());
+        Files.writeString(file, "png");
+
+        assertEquals(file.normalize(), NotificationCenterController.resolveEvidenceFile(
+                workspace, incident("active", null)).orElseThrow());
+        assertTrue(NotificationCenterController.resolveEvidenceFile(
+                workspace, incidentWithoutEvidence("missing")).isEmpty());
+    }
+
     private static ActionRequiredIncidentData incident(String id, LocalDateTime recoveredAt) {
         return incident(id, null, recoveredAt);
     }
 
     private static ActionRequiredIncidentData incident(
             String id, LocalDateTime acknowledgedAt, LocalDateTime recoveredAt) {
+        return incident(id, acknowledgedAt, recoveredAt,
+                "logs/snapshot/20260921T143012.483Z-initialize-play-store-redirect.png");
+    }
+
+    private static ActionRequiredIncidentData incidentWithoutEvidence(String id) {
+        return incident(id, null, null, "");
+    }
+
+    private static ActionRequiredIncidentData incident(
+            String id, LocalDateTime acknowledgedAt, LocalDateTime recoveredAt, String evidencePath) {
         LocalDateTime now = LocalDateTime.of(2026, 8, 20, 23, 38);
         return new ActionRequiredIncidentData(
                 id, 7L, "Dave", "INITIALIZE", "Initialize",
@@ -62,7 +87,7 @@ class NotificationCenterControllerTest {
                 "Google Play foreground package after the in-game update action",
                 "Tapped verified Update and captured a fresh frame", "Pause and retry",
                 "gameStopped=true; slotReleased=true",
-                "logs/snapshot/20260921T143012.483Z-initialize-play-store-redirect.png",
+                evidencePath,
                 "bounded log", now.plusHours(1), now.minusMinutes(8), now, 2,
                 acknowledgedAt, recoveredAt);
     }

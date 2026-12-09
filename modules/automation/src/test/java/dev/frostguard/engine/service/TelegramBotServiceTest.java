@@ -37,4 +37,21 @@ class TelegramBotServiceTest {
             }
         }
     }
+
+    @Test
+    void keywordMatchingDoesNotConfuseStatusAndStats() {
+        assertTrue(TelegramBotService.textContainsKeyword("status", "status"));
+        assertTrue(TelegramBotService.textContainsKeyword("📈 status", "status"));
+        assertTrue(TelegramBotService.textContainsKeyword("stats", "stats"));
+        assertFalse(TelegramBotService.textContainsKeyword("/stats", "status"));
+        assertFalse(TelegramBotService.textContainsKeyword("status", "stats"));
+        assertTrue(TelegramBotService.textContainsKeyword("/status", "status"));
+    }
+
+    @Test
+    void normalizeIncomingCommandStripsBotUsernameSuffix() {
+        assertEquals("/status", TelegramBotService.normalizeIncomingCommand("/status@FrostguardBot"));
+        assertEquals("/status extra", TelegramBotService.normalizeIncomingCommand("/status@FrostguardBot extra"));
+        assertEquals("ℹ️ status", TelegramBotService.normalizeIncomingCommand("ℹ️ STATUS"));
+    }
 }

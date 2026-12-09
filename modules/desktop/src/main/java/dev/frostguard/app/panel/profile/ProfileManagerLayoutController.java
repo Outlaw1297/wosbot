@@ -755,6 +755,23 @@ public class ProfileManagerLayoutController implements IProfileChangeObserver {
 		profileManagerActionController.showBulkUpdateDialog(loadedProfileId, profiles, btnBulkUpdate);
 	}
 
+	/** Opens Program/Task templates from the launcher sidebar. */
+	public void openTemplatesDialog() {
+		Node owner = tableviewLogMessages != null ? tableviewLogMessages : btnBulkUpdate;
+		profileManagerActionController.showTemplatesManagerDialog(loadedProfileId, profiles, owner);
+	}
+
+	/** Opens bulk task edit with in-dialog profile picking (sidebar entry). */
+	public void openBulkTaskEditDialog() {
+		Node owner = tableviewLogMessages != null ? tableviewLogMessages : btnBulkUpdate;
+		profileManagerActionController.showBulkTaskEditDialog(
+				selectedProfiles(),
+				loadedProfileId,
+				profiles,
+				owner,
+				true);
+	}
+
 	@FXML
 	private void handleExportProfiles(ActionEvent event) {
 		List<ProfileAux> selected = selectedProfiles();

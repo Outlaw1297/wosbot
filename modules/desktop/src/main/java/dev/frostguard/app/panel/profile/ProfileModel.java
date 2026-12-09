@@ -1,6 +1,9 @@
 package dev.frostguard.app.panel.profile;
 
+import java.util.Collection;
 import java.util.List;
+import java.util.Map;
+import java.util.Optional;
 import java.util.function.Function;
 
 import dev.frostguard.api.configs.ConfigurationKeyEnum;
@@ -58,6 +61,14 @@ public class ProfileModel implements IProfileModel {
 	@Override
 	public boolean bulkUpdateProfiles(AccountDescriptor templateProfile) {
 		return withProfileService(service -> service.applyBulkUpdate(templateProfile));
+	}
+
+	@Override
+	public boolean applyConfigTemplate(Collection<Long> targetProfileIds,
+			Map<ConfigurationKeyEnum, String> configs,
+			Optional<Boolean> profileEnabled) {
+		return withProfileService(service ->
+				service.applyConfigTemplate(targetProfileIds, configs, profileEnabled));
 	}
 
 	@Override

@@ -340,6 +340,18 @@ public class PetAdventureChestRoutine extends DelayedTask {
 				rescheduleToGameReset();
 				return ChestStartResult.NO_ATTEMPTS;
 			}
+			case INSUFFICIENT_POWER -> {
+				LocalDateTime retryAt = LocalDateTime.now().plusHours(6);
+				String snapshot = TaskDiagnosticSnapshots.capture(
+						emuManager, EMULATOR_NUMBER, "petadventurechest", "insufficient-power");
+				logInfo("Pet Adventure requires more pet power. Next check at "
+						+ retryAt.format(DATETIME_FORMATTER)
+						+ (snapshot.isBlank() ? "" : "; " + snapshot));
+				reschedule(retryAt);
+				pressBack();
+				sleepTask(500);
+				return ChestStartResult.NO_ATTEMPTS;
+			}
 			case UNKNOWN -> {
 				if (result.unverified()) {
 					markObserveOnly();
@@ -400,6 +412,20 @@ public class PetAdventureChestRoutine extends DelayedTask {
 			@Override
 			public void info(String message) {
 				logInfo(message);
+			}
+
+			@Override
+			public String readPetPowerHint() {
+				try {
+					return emuManager.readText(
+							EMULATOR_NUMBER,
+							new PointData(80, 980),
+							new PointData(640, 1040),
+							dev.frostguard.engine.nav.CommonOCRSettings.PET_POWER_HINT_SETTINGS,
+							true);
+				} catch (Exception exception) {
+					return "";
+				}
 			}
 		};
 	}

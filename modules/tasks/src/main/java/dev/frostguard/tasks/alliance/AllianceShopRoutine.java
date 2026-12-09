@@ -91,6 +91,9 @@ private static final int QUANTITY_HEIGHT_VALUE = 35;
 
 private static final int THRESHOLD_SHOP_BUTTON_VALUE = 90;
 
+/** Wiki icon crops vs framed shop art; multi-scale search uses this floor. */
+private static final int THRESHOLD_ITEM_ICON_VALUE = 82;
+
 private static final int DISCOUNT_TOLERANCE_VALUE = 4;
 
 private static final int RETRIES_SHOP_BUTTON_VALUE = 5;
@@ -100,6 +103,15 @@ private static final int RETRIES_SOLD_OUT_VALUE = 1;
 private static final int RETRIES_ITEM_SEARCH_VALUE = 1;
 
 private static final int RETRIES_OCR_VALUE = 5;
+
+/** Upper icon band where VIP packs paint the 10 / 100 denomination. */
+private static final int DENOMINATION_OFFSET_X_VALUE = 55;
+
+private static final int DENOMINATION_OFFSET_Y_VALUE = 35;
+
+private static final int DENOMINATION_WIDTH_VALUE = 105;
+
+private static final int DENOMINATION_HEIGHT_VALUE = 55;
 
 private Integer currentCoins;
 
@@ -432,12 +444,14 @@ private AreaData resolveQuantityArea(int cardNumber) {
 
 private TemplatesEnum resolveItemTemplate(AllianceShopItemEnum item) {
         return switch (item) {
-            case VIP_XP_100 -> ALLIANCE_SHOP_100_VIP_XP;
-            case VIP_XP_10 -> ALLIANCE_SHOP_10_VIP_XP;
+            case VIP_XP_100, VIP_XP_10 -> ALLIANCE_SHOP_VIP_XP;
             case MARCH_RECALL -> ALLIANCE_SHOP_RECALL_MARCH;
             case ADVANCED_TELEPORT -> ALLIANCE_SHOP_ADVANCED_TELEPORT;
             case TERRITORY_TELEPORT -> ALLIANCE_SHOP_TERRITORY_TELEPORT;
-            default -> null;
+            case TRANSFER_PASS -> ALLIANCE_SHOP_TRANSFER_PASS;
+            case MYTHIC_HERO_SHARDS -> ALLIANCE_SHOP_MYTHIC_HERO_SHARD;
+            case PET_CHEST -> ALLIANCE_SHOP_PET_CHEST;
+            case PET_FOOD -> ALLIANCE_SHOP_PET_FOOD;
         };
     }
 
@@ -527,22 +541,15 @@ private AreaData resolvePriceArea(int cardNumber) {
 
 private Integer resolveCardIndex(AllianceShopItemEnum item) {
         TemplatesEnum template = resolveItemTemplate(item);
-
-        if (template != null) {
-            Integer foundIndex = seekForItemCard(template);
-            if (foundIndex != null) {
-                return foundIndex;
-            }
+        Integer hint = AllianceShopCardLocator.preferredCardHint(item);
+        Integer foundIndex = seekForItemCard(item, template, hint);
+        if (foundIndex == null) {
+            logDebug(routineLogAllianceShopLine("No verified card for " + item.getDisplayName()
+                    + " (template=" + template.name()
+                    + (hint != null ? ", hint=" + hint : "")
+                    + ")"));
         }
-
-
-        return switch (item) {
-            case MYTHIC_HERO_SHARDS -> 1;
-            case PET_FOOD -> 2;
-            case PET_CHEST -> 3;
-            case TRANSFER_PASS -> 4;
-            default -> null;
-        };
+        return foundIndex;
     }
 
 private void switchToTabFlow(AllianceShopItemEnum.Availability tab) {
@@ -559,26 +566,65 @@ private void switchToTabFlow(AllianceShopItemEnum.Availability tab) {
 
     }
 
-private Integer seekForItemCard(TemplatesEnum template) {
-        for (int i = 1; i <= MAX_CARD_POSITIONS_LIMIT; i++) {
-            AreaData area = resolveItemArea(i);
-
-            ImageSearchResultData searchResult = templateSearchHelper.locatePattern(
-                    template,
-                    SearchConfig.builder()
-                            .withMaxAttempts(RETRIES_ITEM_SEARCH_VALUE)
-                            .withDelay(200L)
-                            .withArea(area)
-                            .build());
-
-            if (searchResult.isFound()) {
-                logDebug(routineLogAllianceShopLine("Detected " + template.name() + " at card position " + i));
-                return i;
+private Integer seekForItemCard(
+            AllianceShopItemEnum item,
+            TemplatesEnum template,
+            Integer preferredHint) {
+        for (int cardIndex : AllianceShopCardLocator.cardSearchOrder(preferredHint, MAX_CARD_POSITIONS_LIMIT)) {
+            if (!cardMatchesTemplate(cardIndex, template)) {
+                continue;
             }
+            if (AllianceShopCardLocator.requiresVipDenomination(item)
+                    && !vipDenominationConfirmed(cardIndex, item)) {
+                logDebug(routineLogAllianceShopLine("VIP icon matched at card " + cardIndex
+                        + " but denomination does not match " + item.getDisplayName()));
+                continue;
+            }
+            logDebug(routineLogAllianceShopLine("Verified " + item.getDisplayName()
+                    + " at card position " + cardIndex
+                    + (preferredHint != null && preferredHint == cardIndex ? " (hint)" : "")));
+            return cardIndex;
         }
-
-        logDebug(routineLogAllianceShopLine("Template " + template.name() + " not detected in any card position"));
         return null;
+    }
+
+private boolean cardMatchesTemplate(int cardIndex, TemplatesEnum template) {
+        AreaData area = resolveItemArea(cardIndex);
+        ImageSearchResultData searchResult = templateSearchHelper.locatePatternMultiScale(
+                template,
+                SearchConfig.builder()
+                        .withMaxAttempts(RETRIES_ITEM_SEARCH_VALUE)
+                        .withDelay(200L)
+                        .withThreshold(THRESHOLD_ITEM_ICON_VALUE)
+                        .withArea(area)
+                        .build());
+        return searchResult.isFound();
+    }
+
+private boolean vipDenominationConfirmed(int cardIndex, AllianceShopItemEnum item) {
+        Integer denomination = scanVipDenomination(cardIndex);
+        return AllianceShopCardLocator.vipDenominationMatches(denomination, item);
+    }
+
+private Integer scanVipDenomination(int cardIndex) {
+        AreaData denominationArea = resolveCardArea(
+                cardIndex,
+                DENOMINATION_OFFSET_X_VALUE,
+                DENOMINATION_OFFSET_Y_VALUE,
+                DENOMINATION_WIDTH_VALUE,
+                DENOMINATION_HEIGHT_VALUE);
+
+        return integerHelper.attemptRecognition(
+                denominationArea.topLeft(),
+                denominationArea.bottomRight(),
+                RETRIES_OCR_VALUE,
+                200L,
+                OcrSettingsData.assembler()
+                        .charWhitelist("0123456789")
+                        .textLayout(OcrSettingsData.TextLayout.SINGLE_LINE)
+                        .build(),
+                text -> RegexNumberParser.conformsTo(text, Pattern.compile(".*?(\\d{2,3}).*")),
+                text -> RegexNumberParser.extractByPattern(text, Pattern.compile(".*?(\\d{2,3}).*")));
     }
 
 private AreaData resolveItemArea(int cardNumber) {

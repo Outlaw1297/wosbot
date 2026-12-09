@@ -1,0 +1,53 @@
+<?xml version="1.0" encoding="UTF-8"?>
+
+<?import javafx.scene.control.*?>
+<?import javafx.scene.layout.*?>
+
+<StackPane maxHeight="Infinity" maxWidth="Infinity"
+           HBox.hgrow="ALWAYS" VBox.vgrow="ALWAYS"
+           xmlns="http://javafx.com/javafx/23.0.1" xmlns:fx="http://javafx.com/fxml/1">
+
+    <ScrollPane fitToWidth="true" hbarPolicy="NEVER" vbarPolicy="AS_NEEDED"
+                styleClass="task-page-scroll">
+        <VBox spacing="14" styleClass="task-page-root" maxWidth="Infinity">
+
+            <VBox styleClass="content-card">
+                <HBox alignment="CENTER_LEFT" maxWidth="Infinity" styleClass="header-green">
+                    <Label text="Enable Heal Troops" />
+                    <Region HBox.hgrow="ALWAYS" />
+                </HBox>
+                <VBox spacing="10" styleClass="task-section-inner">
+                    <Label styleClass="task-card-description"
+                           text="Opens the Infirmary from Research Center centering and heals wounded troops. Uses the free-speedup path only; gem-paid heal is not enabled yet."
+                           wrapText="true" />
+                    <Separator style="-fx-opacity: 0.25;" />
+                    <CheckBox fx:id="checkBoxEnableHealTroops" mnemonicParsing="false"
+                              text="Enable Heal Troops" />
+                </VBox>
+            </VBox>
+
+            <VBox styleClass="content-card">
+                <HBox alignment="CENTER_LEFT" maxWidth="Infinity" styleClass="header-blue">
+                    <Label text="Scheduling" />
+                </HBox>
+                <VBox spacing="10" styleClass="task-section-inner">
+                    <HBox alignment="CENTER_LEFT" spacing="12">
+                        <Label styleClass="task-field-label" text="Interval minutes after heal" minWidth="220" />
+                        <TextField fx:id="textFieldIntervalMinutes" prefWidth="100.0" promptText="60" />
+                    </HBox>
+                    <Label styleClass="task-card-description"
+                           text="Default 60. Used when a heal action was dispatched."
+                           wrapText="true" />
+                    <HBox alignment="CENTER_LEFT" spacing="12">
+                        <Label styleClass="task-field-label" text="Idle hours when nothing to heal" minWidth="220" />
+                        <TextField fx:id="textFieldIdleHours" prefWidth="100.0" promptText="8" />
+                    </HBox>
+                    <Label styleClass="task-card-description"
+                           text="Default 8. Used when the Infirmary reports no wounded troops."
+                           wrapText="true" />
+                </VBox>
+            </VBox>
+
+        </VBox>
+    </ScrollPane>
+</StackPane>

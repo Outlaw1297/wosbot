@@ -17,6 +17,22 @@ public final class TaskDiagnosticSnapshots {
         return capture(() -> emulator.captureScreen(emulatorNumber), activity, type);
     }
 
+    /**
+     * Writes a diagnostic from an already-held frame so failure paths do not
+     * pay an extra ADB screencap.
+     */
+    public static String capture(RawImageData frame, String activity, String type) {
+        return capture(() -> frame, activity, type);
+    }
+
+    public static String capture(EmulatorController emulator, String emulatorNumber,
+            String activity, String type, RawImageData existingFrame) {
+        if (existingFrame != null) {
+            return capture(existingFrame, activity, type);
+        }
+        return capture(emulator, emulatorNumber, activity, type);
+    }
+
     static String capture(Supplier<RawImageData> takeFrame, String activity, String type) {
         return capture(takeFrame, activity, type, DiagnosticSnapshotStore.forCurrentWorkspace());
     }
