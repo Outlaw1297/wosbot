@@ -27,11 +27,28 @@ jobs:
         uses: actions/checkout@v4
         with:
           fetch-depth: 0
+          # Checkout only sees this fork's tags. Stable vX.Y.Z refs are
+          # fetched from upstream in the next step.
+          fetch-tags: true
           # Binaries are ordinary blobs; do not fetch Git LFS.
           lfs: false
 
       - name: Verify shipped binaries are real files
         run: build-support/verification/check_lfs_assets.sh
+
+      - name: Fetch upstream Stable tags
+        run: |
+          # This fork never received Shederator's Stable tag refs. The tagged
+          # commits are already ancestors of this history. The baseline check
+          # compares the Maven revision with the latest reachable vX.Y.Z tag.
+          git fetch --force https://github.com/Shederator/wosbot.git \
+            'refs/tags/v*:refs/tags/v*'
+          echo "Local v* tags after fetch:"
+          git tag --list 'v*'
+          if ! git tag --list 'v*' | grep -Eq '^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$'; then
+            echo "::error::No Stable vX.Y.Z tag after fetching upstream tags"
+            exit 1
+          fi
 
       - name: Set up JDK 21
         uses: actions/setup-java@v4

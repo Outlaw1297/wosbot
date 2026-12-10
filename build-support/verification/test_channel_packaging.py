@@ -32,6 +32,12 @@ class ChannelPackagingTest(unittest.TestCase):
         self.assertIn("  contents: read", ci)
         self.assertIn("Build and test Maven reactor", ci)
         self.assertIn("fetch-depth: 0", ci)
+        self.assertIn("fetch-tags: true", ci)
+        self.assertIn("https://github.com/Shederator/wosbot.git", ci)
+        self.assertIn("refs/tags/v*:refs/tags/v*", ci)
+        self.assertLess(
+            ci.index("Fetch upstream Stable tags"),
+            ci.index("verify_development_version.py"))
         self.assertIn("verify_development_version.py", ci)
         self.assertNotIn("contents: write", ci)
 
@@ -42,6 +48,11 @@ class ChannelPackagingTest(unittest.TestCase):
         self.assertNotIn("\n  push:\n", nightly)
         self.assertIn("      contents: write", nightly)
         self.assertIn("--expected-stable $env:VERSION", nightly)
+        self.assertIn("fetch-tags: true", nightly)
+        self.assertIn("https://github.com/Shederator/wosbot.git", nightly)
+        self.assertLess(
+            nightly.index("Fetch upstream Stable tags"),
+            nightly.index("verify_development_version.py"))
 
         self.assertFalse((workflows / "daily-windows-bundle.yml").exists())
         self.assertFalse((workflows / "stable-windows-release.yml").exists())
