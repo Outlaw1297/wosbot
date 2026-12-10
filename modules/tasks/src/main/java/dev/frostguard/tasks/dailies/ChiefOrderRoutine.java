@@ -1,8 +1,11 @@
 package dev.frostguard.tasks.dailies;
 
 import java.awt.image.BufferedImage;
+import java.time.Duration;
 import java.time.LocalDateTime;
 import java.util.Objects;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
 import dev.frostguard.api.configs.TemplatesEnum;
 import dev.frostguard.api.configs.TpDailyTaskEnum;
@@ -16,6 +19,7 @@ import dev.frostguard.engine.nav.SearchConfigConstants;
 import dev.frostguard.engine.schedule.DelayedTask;
 import dev.frostguard.engine.schedule.LaunchPoint;
 import dev.frostguard.tasks.diagnostics.TaskControlSignals;
+import dev.frostguard.vision.convert.GameTimeUtils;
 import dev.frostguard.vision.convert.ImageConverter;
 
 public class ChiefOrderRoutine extends DelayedTask {
@@ -321,8 +325,48 @@ private EnactResult enactOrderFlow() {
 			return EnactResult.BLOCKED;
 		}
 
-		logError(routineLogChiefOrderLine("Chief Order Enact button not detected"));
+		Duration remainingCooldown = readActiveCooldown();
+		if (remainingCooldown != null && !remainingCooldown.isNegative() && !remainingCooldown.isZero()) {
+			pressBack();
+			sleepTask(1000);
+			LocalDateTime nextCheck = currentTime().plus(remainingCooldown).plusMinutes(1);
+			reschedule(nextCheck);
+			logInfo(routineLogChiefOrderLine(chiefOrderType.getDescription()
+					+ " is on cooldown (" + remainingCooldown.toHours() + "h "
+					+ remainingCooldown.toMinutesPart() + "m). Next check at " + nextCheck));
+			return EnactResult.BLOCKED;
+		}
+
+		String snapshot = dev.frostguard.tasks.diagnostics.TaskDiagnosticSnapshots.capture(
+				emuManager, EMULATOR_NUMBER, "chieforder", "enact-missing");
+		logError(routineLogChiefOrderLine("Chief Order Enact button not detected"
+				+ (snapshot.isBlank() ? "" : "; " + snapshot)));
 		return EnactResult.FAILED;
+	}
+
+	private static final Pattern COOLDOWN_DURATION_PATTERN =
+			Pattern.compile("(?:\\d+d\\s*)?\\d{1,2}:\\d{2}:\\d{2}");
+
+	Duration readActiveCooldown() {
+		String text = stringHelper.attemptRecognition(
+				new PointData(180, 880), new PointData(560, 965), 1, 0L,
+				OcrSettingsData.builder()
+						.textLayout(TextLayout.SINGLE_LINE)
+						.allowedGlyphs("0123456789:dD Oncldw")
+						.build(),
+				Objects::nonNull, value -> value);
+		if (text == null || text.isBlank()) {
+			return null;
+		}
+		Matcher m = COOLDOWN_DURATION_PATTERN.matcher(text.trim());
+		if (!m.find()) {
+			return null;
+		}
+		try {
+			return GameTimeUtils.parseDuration(m.group());
+		} catch (RuntimeException ignored) {
+			return null;
+		}
 	}
 
 private void leaveOrderUnused(String status) {

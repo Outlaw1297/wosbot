@@ -2,6 +2,7 @@ package dev.frostguard.tasks.combat;
 
 import java.time.LocalDateTime;
 import java.time.temporal.ChronoUnit;
+import java.util.List;
 
 import dev.frostguard.api.configs.ConfigurationKeyEnum;
 import dev.frostguard.api.configs.TemplatesEnum;
@@ -14,6 +15,7 @@ import dev.frostguard.data.repository.DailyTaskRepository;
 import dev.frostguard.engine.schedule.DelayedTask;
 import dev.frostguard.engine.schedule.LaunchPoint;
 import dev.frostguard.engine.helper.DeploymentHelper;
+import dev.frostguard.api.domain.MarchSlotState;
 import dev.frostguard.engine.helper.TemplateSearchHelper.SearchConfig;
 import dev.frostguard.engine.nav.SearchConfigConstants;
 import dev.frostguard.engine.service.StatisticsService;
@@ -78,6 +80,13 @@ public class BeastSlayRoutine extends DelayedTask {
 
 		// Fill available queues with beast attacks, never dipping below the reserve
 		while (currentStamina > staminaReserve && attacksDone < maxQueues) {
+			List<MarchSlotState> marchQueue = marchHelper.readMarchQueue();
+			if (!marchQueue.isEmpty() && marchQueue.stream().noneMatch(MarchSlotState::isIdle)) {
+				logInfo("No idle march queue available for Beast Hunting after " + attacksDone
+						+ " attacks. Retrying in 5 min.");
+				updateReschedule(LocalDateTime.now().plusMinutes(5));
+				break;
+			}
 
 			sleepTask(6000);
 			// Open the creature search menu

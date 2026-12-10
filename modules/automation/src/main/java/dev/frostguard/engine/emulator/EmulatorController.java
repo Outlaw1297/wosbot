@@ -48,6 +48,8 @@ public class EmulatorController {
     private final Map<String,String> dev2profile  = new ConcurrentHashMap<>();
     private final Map<String,Long>   cooldowns    = new HashMap<>();
     private final Map<Long, Long>    slotTurn     = new ConcurrentHashMap<>();
+    /** Devices currently booting or loading into the game (skip background monitor polling). */
+    private final Set<String>        startingDevices = ConcurrentHashMap.newKeySet();
     /**
      * Device indexes reserved for an in-flight same-emulator peer handoff.
      * A reservation keeps counting against {@link #maxSlots} after the donor
@@ -185,6 +187,12 @@ public class EmulatorController {
      */
     private static final long WARM_LAUNCH_SETTLE_CAP_MS = 2_000L;
     private static final long STAGGER_POLL_MS = 1_000L;
+    private static final long STAGGER_MIN_GAME_WAIT_MS = 60_000L;
+
+    /** Device indexes currently inside emulator/game startup (excluded from GlobalMonitor polling). */
+    public Set<String> startingDeviceIndexes() {
+        return Set.copyOf(startingDevices);
+    }
 
     /**
      * Runs emulator/game bring-up exclusively when staggered startup is enabled so the
@@ -192,25 +200,53 @@ public class EmulatorController {
      */
     public void runStaggeredStartup(String deviceIndex, Runnable startup) {
         Objects.requireNonNull(startup, "startup");
-        if (!isStaggeredStartupEnabled()) {
+        runStaggeredStartup(deviceIndex, () -> {
             startup.run();
-            return;
+            long waitMs = Math.max(readLaunchDelayMs(), STAGGER_MIN_GAME_WAIT_MS);
+            boolean ready = waitUntilGamePackageRunning(deviceIndex, waitMs);
+            if (ready) {
+                LOG.info("{} staggered startup: game package running on ADB (dev {})",
+                        label(deviceIndex), deviceIndex);
+            } else {
+                LOG.warn("{} staggered startup: timed out waiting for game package on ADB after {} ms (dev {}); "
+                                + "releasing launch lock so other profiles can continue",
+                        label(deviceIndex), waitMs, deviceIndex);
+            }
+            return ready;
+        });
+    }
+
+    /**
+     * Runs caller-verified startup bring-up (such as boot + game launch + home screen
+     * verification) exclusively when staggered startup is enabled, returning the
+     * supplier's result. The next emulator cannot begin booting until this startup
+     * reaches in-game readiness or exits on a bounded blocker.
+     */
+    public boolean runStaggeredStartup(String deviceIndex, java.util.function.BooleanSupplier startup) {
+        Objects.requireNonNull(startup, "startup");
+        boolean addedStarting = deviceIndex != null && !deviceIndex.isBlank()
+                && startingDevices.add(deviceIndex);
+        if (!isStaggeredStartupEnabled()) {
+            try {
+                return startup.getAsBoolean();
+            } finally {
+                if (addedStarting) {
+                    startingDevices.remove(deviceIndex);
+                }
+            }
         }
         requireBackend();
         emulatorLaunchLock.lock();
         try {
             LOG.info("{} staggered startup begin (dev {})", label(deviceIndex), deviceIndex);
-            startup.run();
-            boolean ready = waitUntilGamePackageRunning(deviceIndex, readLaunchDelayMs());
-            if (ready) {
-                LOG.info("{} staggered startup: game package running on ADB (dev {})",
-                        label(deviceIndex), deviceIndex);
-            } else {
-                LOG.warn("{} staggered startup: timed out waiting for game package on ADB (dev {}); "
-                                + "releasing launch lock so other profiles can continue",
-                        label(deviceIndex), deviceIndex);
-            }
+            boolean ready = startup.getAsBoolean();
+            LOG.info("{} staggered startup completed (ready={}, dev {})",
+                    label(deviceIndex), ready, deviceIndex);
+            return ready;
         } finally {
+            if (addedStarting) {
+                startingDevices.remove(deviceIndex);
+            }
             emulatorLaunchLock.unlock();
             LOG.info("{} staggered startup end (dev {})", label(deviceIndex), deviceIndex);
         }
@@ -220,6 +256,7 @@ public class EmulatorController {
         requireBackend();
         emulatorLaunchLock.lock();
         boolean nestedUnderStagger = emulatorLaunchLock.getHoldCount() > 1;
+        boolean addedStarting = i != null && !i.isBlank() && startingDevices.add(i);
         try {
             LOG.info("{} acquired emulator launch lock (dev {})", label(i), i);
             boolean alreadyRunning = backend.isRunning(i);
@@ -249,6 +286,9 @@ public class EmulatorController {
             Thread.currentThread().interrupt();
             LOG.warn("Emulator launch wait interrupted for dev {}", i);
         } finally {
+            if (addedStarting) {
+                startingDevices.remove(i);
+            }
             emulatorLaunchLock.unlock();
             LOG.info("{} released emulator launch lock (dev {})", label(i), i);
         }

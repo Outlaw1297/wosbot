@@ -6,6 +6,7 @@ import dev.frostguard.api.configs.ConfigurationKeyEnum;
 import dev.frostguard.api.configs.TpDailyTaskEnum;
 import dev.frostguard.api.domain.AccountDescriptor;
 import dev.frostguard.api.domain.AreaData;
+import dev.frostguard.api.domain.OcrSettingsData;
 import dev.frostguard.api.domain.PointData;
 import dev.frostguard.engine.nav.CommonOCRSettings;
 import dev.frostguard.engine.nav.SidebarDestination;
@@ -20,7 +21,9 @@ import dev.frostguard.vision.ocr.OcrException;
  */
 public class HealTroopsRoutine extends DelayedTask {
 
-    private static final AreaData INFIRMARY_TAP_AREA = AreaData.of(430, 388, 442, 400);
+    // Matches the Infirmary roof/body to the upper-right of the centered Research Center
+    // (confirmed on 2026-12-09 heal-control-miss frames and shared with ExpertsRomulusTagRoutine).
+    private static final AreaData INFIRMARY_TAP_AREA = AreaData.of(488, 410, 550, 450);
     private static final AreaData HEAL_LABEL_PRIMARY = AreaData.of(432, 895, 536, 931);
     private static final AreaData HEAL_LABEL_ALTERNATE = AreaData.of(377, 918, 456, 957);
     private static final PointData HEAL_TAP_PRIMARY = new PointData(477, 845);
@@ -31,7 +34,10 @@ public class HealTroopsRoutine extends DelayedTask {
     private static final PointData CONFIRM_HEAL_TAP = new PointData(617, 1187);
     private static final PointData POST_CONFIRM_TAP = new PointData(356, 571);
 
-    private static final long BUILDING_SETTLE_MS = 1_200L;
+    private static final long CAMERA_MOVE_SETTLE_MS = 1_500L;
+    private static final long BUILDING_SETTLE_MS = 2_500L;
+    private static final long HEAL_PANEL_POLL_DELAY_MS = 1_000L;
+    private static final int MAX_HEAL_PANEL_ATTEMPTS = 3;
     private static final long ACTION_SETTLE_MS = 700L;
     private static final int UNKNOWN_RETRY_MINUTES = 5;
     private static final int DEFAULT_INTERVAL_MINUTES = 60;
@@ -59,17 +65,17 @@ public class HealTroopsRoutine extends DelayedTask {
             return MilitaryBuildingSchedule.VisitOutcome.UNKNOWN;
         }
 
-        tapInside(INFIRMARY_TAP_AREA);
-        sleepTask(BUILDING_SETTLE_MS);
+        // Wait for the sidebar camera flight to finish centering Research Center before tapping Infirmary.
+        sleepTask(CAMERA_MOVE_SETTLE_MS);
 
-        if (!openHealPanel()) {
+        if (!openInfirmaryAndHealPanel()) {
             logWarning("Heal Troops could not confirm a Heal control on the Infirmary.");
             capture("heal-control-miss");
             return MilitaryBuildingSchedule.VisitOutcome.UNKNOWN;
         }
         sleepTask(ACTION_SETTLE_MS);
 
-        String wounded = readOcr(WOUNDED_COUNT_OCR);
+        String wounded = readOcr(WOUNDED_COUNT_OCR, CommonOCRSettings.COUNT_TEXT_SETTINGS);
         if (MilitaryBuildingSchedule.startsWithZero(wounded)) {
             logInfo("Heal Troops found no wounded troops (OCR '" + safe(wounded) + "').");
             pressBack();
@@ -84,7 +90,7 @@ public class HealTroopsRoutine extends DelayedTask {
             return MilitaryBuildingSchedule.VisitOutcome.UNKNOWN;
         }
 
-        String freeSpeedup = readOcr(FREE_SPEEDUP_OCR);
+        String freeSpeedup = readOcr(FREE_SPEEDUP_OCR, CommonOCRSettings.COUNT_TEXT_SETTINGS);
         if (MilitaryBuildingSchedule.startsWithParenZero(freeSpeedup)) {
             logInfo("Heal Troops free-speedup slot empty; tapping free path.");
             tapNear(FREE_SPEEDUP_TAP, 3);
@@ -101,13 +107,32 @@ public class HealTroopsRoutine extends DelayedTask {
         return MilitaryBuildingSchedule.VisitOutcome.ACTION_DISPATCHED;
     }
 
+    private boolean openInfirmaryAndHealPanel() {
+        tapInside(INFIRMARY_TAP_AREA);
+        sleepTask(BUILDING_SETTLE_MS);
+
+        for (int attempt = 1; attempt <= MAX_HEAL_PANEL_ATTEMPTS; attempt++) {
+            if (openHealPanel()) {
+                return true;
+            }
+            if (attempt == 1) {
+                // First tap can be absorbed dismissing the Research Center selection/hint hand.
+                tapInside(INFIRMARY_TAP_AREA);
+                sleepTask(BUILDING_SETTLE_MS);
+            } else if (attempt < MAX_HEAL_PANEL_ATTEMPTS) {
+                sleepTask(HEAL_PANEL_POLL_DELAY_MS);
+            }
+        }
+        return false;
+    }
+
     private boolean openHealPanel() {
-        String primary = readOcr(HEAL_LABEL_PRIMARY);
+        String primary = readOcr(HEAL_LABEL_PRIMARY, CommonOCRSettings.BUTTON_LABEL_SETTINGS);
         if (MilitaryBuildingSchedule.containsIgnoreCase(primary, "heal")) {
             tapNear(HEAL_TAP_PRIMARY, 3);
             return true;
         }
-        String alternate = readOcr(HEAL_LABEL_ALTERNATE);
+        String alternate = readOcr(HEAL_LABEL_ALTERNATE, CommonOCRSettings.BUTTON_LABEL_SETTINGS);
         if (MilitaryBuildingSchedule.containsIgnoreCase(alternate, "heal")) {
             tapNear(HEAL_TAP_ALTERNATE, 3);
             return true;
@@ -135,14 +160,14 @@ public class HealTroopsRoutine extends DelayedTask {
         }
     }
 
-    private String readOcr(AreaData area) {
+    private String readOcr(AreaData area, OcrSettingsData settings) {
         try {
             return emuManager.readText(
                     EMULATOR_NUMBER,
                     area.topLeft(),
                     area.bottomRight(),
-                    CommonOCRSettings.STARTUP_EXIT_HINT_SETTINGS,
-                    true);
+                    settings,
+                    false);
         } catch (OcrException | java.io.IOException | RuntimeException exception) {
             logDebug("Heal Troops OCR unavailable: " + exception.getMessage());
             return "";

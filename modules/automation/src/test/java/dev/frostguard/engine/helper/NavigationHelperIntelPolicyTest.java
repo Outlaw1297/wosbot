@@ -109,12 +109,26 @@ class NavigationHelperIntelPolicyTest {
         assertEquals(1, navigation.screenChecks);
     }
 
+    @Test
+    void delayedIntelTransitionVerifiedOnNextPassWhenShortcutDisappears() {
+        RecordingNavigation navigation = new RecordingNavigation();
+        navigation.shortcutFoundOnPass = new boolean[] { true, false, false };
+        navigation.intelVerifiedOnCheck = new boolean[] { false, true };
+
+        assertTrue(navigation.openIntelFromWilderness());
+        assertEquals(2, navigation.shortcutSearches);
+        assertEquals(1, navigation.shortcutTaps);
+        assertEquals(2, navigation.screenChecks);
+    }
+
     private static final class RecordingNavigation extends NavigationHelper {
         private SidebarRowLookup lookup = SidebarRowLookup.fromRow(
                 ImageSearchResultData.hit(46, 832, 99, 44, 44));
         private boolean sidebarClosed = true;
         private boolean intelVerified = true;
         private boolean shortcutFound = true;
+        private boolean[] shortcutFoundOnPass;
+        private boolean[] intelVerifiedOnCheck;
         private int rowLookups;
         private int sidebarCloses;
         private int intelOpens;
@@ -155,7 +169,10 @@ class NavigationHelperIntelPolicyTest {
         @Override
         ImageSearchResultData locateIntelShortcut() {
             shortcutSearches++;
-            return shortcutFound ? ImageSearchResultData.hit(663, 862, 99, 44, 44)
+            boolean found = shortcutFoundOnPass != null
+                    ? shortcutFoundOnPass[Math.min(shortcutSearches - 1, shortcutFoundOnPass.length - 1)]
+                    : shortcutFound;
+            return found ? ImageSearchResultData.hit(663, 862, 99, 44, 44)
                     : ImageSearchResultData.miss();
         }
 
@@ -168,6 +185,9 @@ class NavigationHelperIntelPolicyTest {
         @Override
         boolean isIntelScreenActive() {
             screenChecks++;
+            if (intelVerifiedOnCheck != null) {
+                return intelVerifiedOnCheck[Math.min(screenChecks - 1, intelVerifiedOnCheck.length - 1)];
+            }
             return intelVerified;
         }
 

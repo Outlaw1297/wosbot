@@ -658,11 +658,11 @@ protected void respondToMenu(EventMenuOpenResult opened) {
 
         // Monthly event: a missing tab is not a soft retry loop. Skip until next 00:00 UTC
         // so this profile yields the global emulator slot to the rest of the fleet.
+        // An absent tab is an expected inactive state, so it is logged without a snapshot.
         LocalDateTime nextCheck = GameTimeUtils.dailyResetTime();
         logInfo(routineLogAllianceMobilizationLine(
-                "Alliance Mobilization tab was not in view. Skipping until next UTC day at "
-                        + nextCheck.format(DATETIME_FORMATTER) + "; event was not completed; "
-                        + diagnosticSnapshot("event-navigation") + "."));
+                "Alliance Mobilization is not active; its tab was not on the Events strip after scrolling. "
+                        + "Next check at " + nextCheck.format(DATETIME_FORMATTER) + "."));
         reschedule(nextCheck);
     }
 

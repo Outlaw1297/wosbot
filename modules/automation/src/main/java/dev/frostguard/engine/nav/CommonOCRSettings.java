@@ -46,6 +46,20 @@ public final class CommonOCRSettings {
                     .allowedGlyphs(LATIN_LETTERS)
                     .build();
 
+    // Single-line caption such as "Heal" on a hex action button. The SPARSE layout above reads it as blank.
+    public static final OcrSettingsData BUTTON_LABEL_SETTINGS =
+            OcrSettingsData.builder()
+                    .textLayout(TextLayout.SINGLE_LINE)
+                    .allowedGlyphs(LATIN_LETTERS)
+                    .build();
+
+    // Count or bracketed number such as "1,234" or "(0)"; letter-only presets can never return digits.
+    public static final OcrSettingsData COUNT_TEXT_SETTINGS =
+            OcrSettingsData.builder()
+                    .textLayout(TextLayout.SINGLE_LINE)
+                    .allowedGlyphs("0123456789,.()/ ")
+                    .build();
+
     // stamina fraction: "123/500" style
     public static final OcrSettingsData STAMINA_FRACTION_SETTINGS =
             buildConfig("0123456789/", true, 255, 255, 255, TextLayout.SINGLE_LINE);

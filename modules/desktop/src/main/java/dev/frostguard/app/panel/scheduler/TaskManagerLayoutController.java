@@ -120,7 +120,15 @@ public class TaskManagerLayoutController implements ProfileDataChangeListener {
 		if (tabPaneProfiles == null) {
 			return;
 		}
-		tabPaneProfiles.getSelectionModel().selectedItemProperty().addListener((obs, prev, selected) -> refreshTabIcons());
+		tabPaneProfiles.getSelectionModel().selectedItemProperty().addListener((obs, prev, selected) -> {
+			refreshTabIcons();
+			if (selected != null && selected.getUserData() instanceof Long profileId) {
+				ObservableList<TaskManagerAux> activeList = tasks.get(profileId);
+				if (activeList != null) {
+					refreshCountdowns(activeList, LocalDateTime.now());
+				}
+			}
+		});
 	}
 
 	@FXML
@@ -212,6 +220,21 @@ public class TaskManagerLayoutController implements ProfileDataChangeListener {
 		Platform.runLater(() -> {
 			LocalDateTime now = LocalDateTime.now();
 			globalClock.set(now);
+			if (showingGanttView) {
+				tasks.values().forEach(dataList -> refreshCountdowns(dataList, now));
+				return;
+			}
+			if (tabPaneProfiles == null || !tabPaneProfiles.isVisible()) {
+				return;
+			}
+			Tab selectedTab = tabPaneProfiles.getSelectionModel().getSelectedItem();
+			if (selectedTab != null && selectedTab.getUserData() instanceof Long profileId) {
+				ObservableList<TaskManagerAux> activeList = tasks.get(profileId);
+				if (activeList != null) {
+					refreshCountdowns(activeList, now);
+				}
+				return;
+			}
 			tasks.values().forEach(dataList -> refreshCountdowns(dataList, now));
 		});
 	}

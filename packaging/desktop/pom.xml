@@ -273,6 +273,18 @@
                                             <arg value="--main-class" />
                                             <arg value="dev.frostguard.app.bootstrap.Main" />
                                             <arg value="--java-options" />
+                                            <arg value="-Xms256m" />
+                                            <arg value="--java-options" />
+                                            <arg value="-Xmx1536m" />
+                                            <arg value="--java-options" />
+                                            <arg value="-XX:+UseG1GC" />
+                                            <arg value="--java-options" />
+                                            <arg value="-XX:MaxGCPauseMillis=100" />
+                                            <arg value="--java-options" />
+                                            <arg value="-XX:+UseStringDeduplication" />
+                                            <arg value="--java-options" />
+                                            <arg value="-XX:G1PeriodicGCInterval=60000" />
+                                            <arg value="--java-options" />
                                             <arg value="--enable-native-access=ALL-UNNAMED" />
                                             <arg value="--java-options" />
                                             <arg value="-Djavax.net.ssl.trustStoreType=Windows-ROOT" />

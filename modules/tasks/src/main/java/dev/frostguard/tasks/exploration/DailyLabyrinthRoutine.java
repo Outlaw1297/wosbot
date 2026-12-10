@@ -320,8 +320,23 @@ public class DailyLabyrinthRoutine extends DelayedTask {
                 return false;
             }
 
+            // Equalize fills the squads to capacity first. Deploying with spare capacity
+            // raises a "Continue anyway?" Confirmation the routine does not answer.
+            logInfo("Equalizing labyrinth squads before Deploy.");
+            if (!deploymentHelper.tapEqualize()) {
+                logWarning("Labyrinth Equalize button was not found; deploying with the current squad sizes.");
+            }
+            sleepTask(MENU_NAVIGATION_DELAY);
+            ImageSearchResultData deployAfterEqualize = templateSearchHelper.locatePattern(
+                    TemplatesEnum.LABYRINTH_DEPLOY,
+                    SearchConfigConstants.DEFAULT_SINGLE);
+            if (!deployAfterEqualize.isFound()) {
+                logWarning("Labyrinth Deploy button disappeared after Equalize; area is not counted as completed.");
+                return false;
+            }
+
             logInfo("'Deploy' button found. Deploying troops for the open labyrinth area.");
-            tapInside(deployResult);
+            tapInside(deployAfterEqualize);
             sleepTask(BATTLE_COMPLETION_DELAY);
 
             // A missed Deploy tap leaves Land of Heroes open; Android Back does not leave it.
@@ -404,6 +419,11 @@ public class DailyLabyrinthRoutine extends DelayedTask {
             return true;
         }
         if (!confirmDeployLeft()) {
+            // Battle ended (e.g. defeat) and returned to Deploy; back out so the caller is not stranded on Deploy.
+            logInfo("Deploy screen reopened after battle skip; backing out to stage view.");
+            pressBack();
+            sleepTask(700);
+            dismissFormationConfirmationIfPresent();
             return false;
         }
         // Battle result path: Deploy gone, no Confirmation, no stage yet — one careful Back.

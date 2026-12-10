@@ -51,7 +51,21 @@ public class GlobalMonitorService {
             t.setDaemon(true);
             return t;
         });
-        ticker.scheduleWithFixedDelay(this::runCycle, 5, 5, TimeUnit.SECONDS);
+        ticker.schedule(this::runAndReschedule, 5, TimeUnit.SECONDS);
+    }
+
+    private void runAndReschedule() {
+        int activeDevices = 0;
+        try {
+            activeDevices = runCycle();
+        } catch (Throwable ex) {
+            log.warn("GlobalMonitor cycle error: {}", ex.getMessage());
+        } finally {
+            if (!ticker.isShutdown()) {
+                long delaySec = activeDevices >= 5 ? 8L : 5L;
+                ticker.schedule(this::runAndReschedule, delaySec, TimeUnit.SECONDS);
+            }
+        }
     }
 
     public static synchronized GlobalMonitorService getInstance() {
@@ -112,17 +126,20 @@ public class GlobalMonitorService {
     // ── monitoring loop ─────────────────────────────────────────────
 
     /** Reuse a task screencap when it is still fresh enough for preempt/inject rules. */
-    private static final long FRESH_FRAME_MAX_AGE_MS = 1_500L;
+    private static final long FRESH_FRAME_MAX_AGE_MS = 4_000L;
 
-    private void runCycle() {
+    private int runCycle() {
         var slotted = controller.slottedDeviceIndexes();
         var reserved = controller.reservedHandoffDeviceIndexes();
+        var starting = controller.startingDeviceIndexes();
+        int monitored = 0;
         for (MonitoredEntry entry : monitoredProfiles.values()) {
             try {
                 String devIdx = entry.profile.getEmulatorNumber();
-                if (!shouldMonitorDevice(devIdx, controller.isRunning(devIdx), slotted, reserved)) {
+                if (!shouldMonitorDevice(devIdx, controller.isRunning(devIdx), slotted, reserved, starting)) {
                     continue;
                 }
+                monitored++;
                 RawImageData frame = controller.captureScreenOrReuse(devIdx, FRESH_FRAME_MAX_AGE_MS);
                 processPreemptionRules(entry, frame);
                 processInjectionRules(entry, frame);
@@ -130,6 +147,7 @@ public class GlobalMonitorService {
                 log.warn("Monitor tick error [{}]: {}", entry.profile.getId(), ex.getMessage());
             }
         }
+        return monitored;
     }
 
     /** Package-visible for unit tests: only leased/reserved running devices are captured. */
@@ -138,7 +156,20 @@ public class GlobalMonitorService {
             boolean running,
             java.util.Set<String> slottedDevices,
             java.util.Set<String> reservedDevices) {
+        return shouldMonitorDevice(deviceIndex, running, slottedDevices, reservedDevices, java.util.Set.of());
+    }
+
+    /** Package-visible for unit tests: skips devices that are still booting or starting the game. */
+    static boolean shouldMonitorDevice(
+            String deviceIndex,
+            boolean running,
+            java.util.Set<String> slottedDevices,
+            java.util.Set<String> reservedDevices,
+            java.util.Set<String> startingDevices) {
         if (deviceIndex == null || deviceIndex.isBlank() || !running) {
+            return false;
+        }
+        if (startingDevices != null && startingDevices.contains(deviceIndex)) {
             return false;
         }
         return slottedDevices.contains(deviceIndex) || reservedDevices.contains(deviceIndex);

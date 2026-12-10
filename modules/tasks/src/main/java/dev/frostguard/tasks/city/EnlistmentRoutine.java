@@ -29,7 +29,8 @@ public class EnlistmentRoutine extends DelayedTask {
     private static final PointData FREE_SPEEDUP_TAP = new PointData(85, 1192);
     private static final PointData CONFIRM_ENLIST_TAP = new PointData(487, 1192);
 
-    private static final long BUILDING_SETTLE_MS = 1_200L;
+    private static final long CAMERA_MOVE_SETTLE_MS = 1_500L;
+    private static final long BUILDING_SETTLE_MS = 2_500L;
     private static final long ACTION_SETTLE_MS = 700L;
     private static final int UNKNOWN_RETRY_MINUTES = 5;
     private static final int DEFAULT_INTERVAL_MINUTES = 60;
@@ -57,10 +58,19 @@ public class EnlistmentRoutine extends DelayedTask {
             return MilitaryBuildingSchedule.VisitOutcome.UNKNOWN;
         }
 
+        // Wait for the sidebar camera flight to finish centering Research Center before tapping Enlistment Office.
+        sleepTask(CAMERA_MOVE_SETTLE_MS);
+
         tapInside(ENLISTMENT_OFFICE_TAP);
         sleepTask(BUILDING_SETTLE_MS);
 
         String available = readOcr(AVAILABLE_COUNT_OCR);
+        if (available == null || available.isBlank()) {
+            // First tap can be absorbed dismissing the Research Center selection/Speedup hand.
+            tapInside(ENLISTMENT_OFFICE_TAP);
+            sleepTask(BUILDING_SETTLE_MS);
+            available = readOcr(AVAILABLE_COUNT_OCR);
+        }
         if (MilitaryBuildingSchedule.startsWithZero(available)) {
             logInfo("Enlistment found nobody to enlist (OCR '" + safe(available) + "').");
             pressBack();
@@ -131,7 +141,7 @@ public class EnlistmentRoutine extends DelayedTask {
                     area.topLeft(),
                     area.bottomRight(),
                     CommonOCRSettings.STARTUP_EXIT_HINT_SETTINGS,
-                    true);
+                    false);
         } catch (OcrException | java.io.IOException | RuntimeException exception) {
             logDebug("Enlistment OCR unavailable: " + exception.getMessage());
             return "";

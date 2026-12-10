@@ -239,8 +239,6 @@
 .tb-canvas-container,
 .tb-flow-canvas { -fx-background-color: -vfx-surface-base; }
 
-.canvas-grid-dot { -fx-fill: rgba(255,255,255,0.15); }
-
 
 /* ── PROPERTIES DRAWER ─────────────────────────────────── */
 .tb-props-drawer {

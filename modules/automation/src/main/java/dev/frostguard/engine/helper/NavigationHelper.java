@@ -385,9 +385,15 @@ public class NavigationHelper {
      */
     public boolean openIntelFromWilderness() {
         ensureCorrectScreenLocation(LaunchPoint.WORLD);
+        boolean tappedShortcut = false;
         for (int pass = 1; pass <= MAX_INTEL_NAV_PASSES; pass++) {
             ImageSearchResultData button = locateIntelShortcut();
             if (button == null || !button.isFound()) {
+                if (tappedShortcut && isIntelScreenActive()) {
+                    broadcastInfo("Intel destination verified after delayed Wilderness transition, pass "
+                            + pass + "/" + MAX_INTEL_NAV_PASSES);
+                    return true;
+                }
                 broadcastWarn("Wilderness Intel shortcut absent, pass " + pass + "/"
                         + MAX_INTEL_NAV_PASSES);
                 if (!waitForIntelTransition(350)) {
@@ -399,7 +405,8 @@ public class NavigationHelper {
             broadcastInfo("Wilderness Intel shortcut found and tapped, pass " + pass + "/"
                     + MAX_INTEL_NAV_PASSES);
             tapIntelShortcut(button);
-            if (!waitForIntelTransition(800)) {
+            tappedShortcut = true;
+            if (!waitForIntelTransition(1200)) {
                 return false;
             }
             if (isIntelScreenActive()) {
@@ -450,7 +457,7 @@ public class NavigationHelper {
     }
 
     boolean isIntelScreenActive() {
-        for (int probe = 1; probe <= 2; probe++) {
+        for (int probe = 1; probe <= 3; probe++) {
             ImageSearchResultData screenOne = searcher.locatePattern(TemplatesEnum.INTEL_SCREEN_1,
                     SearchConfigConstants.DEFAULT_SINGLE);
             if (screenOne != null && screenOne.isFound()) {
@@ -461,8 +468,8 @@ public class NavigationHelper {
             if (screenTwo != null && screenTwo.isFound()) {
                 return true;
             }
-            if (probe == 1) {
-                if (!waitForIntelTransition(300)) {
+            if (probe < 3) {
+                if (!waitForIntelTransition(350)) {
                     return false;
                 }
             }
@@ -722,7 +729,7 @@ public class NavigationHelper {
 
         ImageSearchResultData tab = seekEventTabAcrossStrip(event, tpl);
         if (!tab.isFound()) {
-            broadcastWarn("Tab not found: " + event);
+            broadcastInfo("Event tab not present: " + event);
             return EventMenuOpenResult.TAB_ABSENT;
         }
 

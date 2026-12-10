@@ -373,7 +373,8 @@ public enum ConfigurationKeyEnum {
 
     /* ─────────── debug ─────────── */
 
-    DEBUG_BREAK_ON_ERROR_BOOL           ("false",   Boolean.class,  ConfigCategory.SYSTEM);
+    DEBUG_BREAK_ON_ERROR_BOOL           ("false",   Boolean.class,  ConfigCategory.SYSTEM),
+    SNAPSHOT_ON_WARNING_BOOL            ("false",   Boolean.class,  ConfigCategory.SYSTEM);
 
     /* ================================================================
      *  Functional groupings surfaced in the operator panel.

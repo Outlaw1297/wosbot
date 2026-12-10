@@ -125,6 +125,12 @@ public class EmuConfigLayoutController {
 	@FXML
 	private CheckBox checkboxDiagnosticSnapshots;
 
+	@FXML
+	private CheckBox checkboxSnapshotOnWarning;
+
+	@FXML
+	private CheckBox checkboxPauseOnWarning;
+
 	/* ── Internal state ── */
 
 	private final FileChooser fileChooser = new FileChooser();
@@ -490,6 +496,26 @@ public class EmuConfigLayoutController {
 		if (!diagnosticSnapshotsEnabled && desktopSnapshotsEnabled) {
 			ConfigService.obtain().writeGlobalSetting(
 					ConfigurationKeyEnum.DESKTOP_SNAPSHOT_ENABLED_BOOL, "false");
+		}
+
+		boolean snapshotOnWarning = Boolean.parseBoolean(cfg.getOrDefault(
+				ConfigurationKeyEnum.SNAPSHOT_ON_WARNING_BOOL.name(),
+				ConfigurationKeyEnum.SNAPSHOT_ON_WARNING_BOOL.getDefaultValue()));
+		if (checkboxSnapshotOnWarning != null) {
+			checkboxSnapshotOnWarning.setSelected(snapshotOnWarning);
+			checkboxSnapshotOnWarning.selectedProperty().addListener((obs, prev, now) ->
+					ConfigService.obtain().writeGlobalSetting(
+							ConfigurationKeyEnum.SNAPSHOT_ON_WARNING_BOOL, String.valueOf(now)));
+		}
+
+		boolean pauseOnWarning = Boolean.parseBoolean(cfg.getOrDefault(
+				ConfigurationKeyEnum.DEBUG_BREAK_ON_ERROR_BOOL.name(),
+				ConfigurationKeyEnum.DEBUG_BREAK_ON_ERROR_BOOL.getDefaultValue()));
+		if (checkboxPauseOnWarning != null) {
+			checkboxPauseOnWarning.setSelected(pauseOnWarning);
+			checkboxPauseOnWarning.selectedProperty().addListener((obs, prev, now) ->
+					ConfigService.obtain().writeGlobalSetting(
+							ConfigurationKeyEnum.DEBUG_BREAK_ON_ERROR_BOOL, String.valueOf(now)));
 		}
 	}
 

@@ -17,6 +17,7 @@ import dev.frostguard.api.domain.OcrSettingsData;
 import dev.frostguard.api.domain.RawImageData;
 import dev.frostguard.api.runtime.WorkspacePaths;
 import dev.frostguard.engine.diagnostics.DebugBreakSettings;
+import dev.frostguard.engine.diagnostics.WarningSnapshotSettings;
 import dev.frostguard.engine.diagnostics.DiagnosticSnapshotStore;
 import dev.frostguard.engine.input.TapInteractionService;
 import dev.frostguard.engine.input.TapJitterPolicy;
@@ -480,7 +481,7 @@ public abstract class DelayedTask implements Runnable, Delayed, StaminaWaitSched
 
     private void reportWarning(String message, boolean pauseQueue) {
         String line = pinpoint(message);
-        String snapshot = pauseQueue ? prepareDebugBreakSnapshot("warning") : "";
+        String snapshot = pauseQueue ? prepareDebugBreakSnapshot("warning", message) : "";
         if (!snapshot.isBlank()) {
             line = line + " " + snapshot;
         }
@@ -494,7 +495,7 @@ public abstract class DelayedTask implements Runnable, Delayed, StaminaWaitSched
 
     public void logError(String message) {
         String line = pinpoint(message);
-        String snapshot = prepareDebugBreakSnapshot("error");
+        String snapshot = prepareDebugBreakSnapshot("error", message);
         if (!snapshot.isBlank()) {
             line = line + " " + snapshot;
         }
@@ -506,7 +507,7 @@ public abstract class DelayedTask implements Runnable, Delayed, StaminaWaitSched
 
     public void logError(String message, Throwable t) {
         String line = pinpoint(message);
-        String snapshot = prepareDebugBreakSnapshot("error");
+        String snapshot = prepareDebugBreakSnapshot("error", message);
         if (!snapshot.isBlank()) {
             line = line + " " + snapshot;
         }
@@ -522,14 +523,20 @@ public abstract class DelayedTask implements Runnable, Delayed, StaminaWaitSched
     }
 
     /**
-     * Captures one debug-break frame before the failure line is emitted so the
-     * ERROR/WARN console row already carries a clickable {@code snapshot=} token.
+     * Captures one diagnostic frame before the failure line is emitted when either
+     * Pause-on-warnings or Snapshot-on-warnings is enabled, so the ERROR/WARN console
+     * row already carries a clickable {@code snapshot=} token.
      */
-    private String prepareDebugBreakSnapshot(String level) {
-        if (debugBreakHeld || !DebugBreakSettings.enabled()) {
+    private String prepareDebugBreakSnapshot(String level, String message) {
+        if (message != null && message.contains("snapshot=")) {
             return "";
         }
-        return captureDebugBreakFrame(level);
+        boolean debugBreak = !debugBreakHeld && DebugBreakSettings.enabled();
+        boolean warningSnapshot = WarningSnapshotSettings.enabled();
+        if (!debugBreak && !warningSnapshot) {
+            return "";
+        }
+        return captureDebugBreakFrame(debugBreak ? "debugbreak" : "warnings", level);
     }
 
     /**
@@ -543,7 +550,7 @@ public abstract class DelayedTask implements Runnable, Delayed, StaminaWaitSched
         }
         debugBreakHeld = true;
         String evidence = snapshot == null || snapshot.isBlank()
-                ? captureDebugBreakFrame(level)
+                ? captureDebugBreakFrame("debugbreak", level)
                 : snapshot;
         logInfo("DEBUG BREAK: queue paused after " + level + ". Screen left on the failure. "
                 + line + (evidence.isBlank() || line.contains(evidence) ? "" : " " + evidence));
@@ -553,7 +560,7 @@ public abstract class DelayedTask implements Runnable, Delayed, StaminaWaitSched
                 "Debug break after " + level);
     }
 
-    private String captureDebugBreakFrame(String level) {
+    private String captureDebugBreakFrame(String activity, String level) {
         try {
             if (emuManager == null || EMULATOR_NUMBER == null) {
                 return "snapshot=unavailable; reason=no-emulator";
@@ -563,7 +570,7 @@ public abstract class DelayedTask implements Runnable, Delayed, StaminaWaitSched
                 return "snapshot=unavailable; reason=no-frame";
             }
             return new DiagnosticSnapshotStore(WorkspacePaths.current().root())
-                    .write(frame, "debugbreak", level, Instant.now())
+                    .write(frame, activity, level, Instant.now())
                     .map(path -> "snapshot=" + path)
                     .orElse("snapshot=unavailable; reason=write-failed");
         } catch (RuntimeException failure) {

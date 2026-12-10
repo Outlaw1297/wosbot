@@ -36,6 +36,21 @@ final class PetAdventureDecisions {
         return overlay != null && overlay.isFound();
     }
 
+    /**
+     * Fallback OCR check for the "In Adventure" subtitle when an animated pet
+     * walks behind the text and occludes the background pixels of
+     * {@code PETS_CHEST_IN_ADVENTURE}.
+     */
+    static boolean inAdventureSubtitle(String ocrText) {
+        if (ocrText == null || ocrText.isBlank()) {
+            return false;
+        }
+        String normalized = ocrText.toLowerCase(Locale.ROOT)
+                .replaceAll("[^a-z]+", " ")
+                .trim();
+        return normalized.contains("in adventure");
+    }
+
     static boolean occupiedByTimer(PointData chest, List<ImageSearchResultData> timers) {
         if (chest == null || timers == null) {
             return false;

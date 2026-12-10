@@ -1,0 +1,12 @@
+{
+    "building_id":  "cave_of_monsters",
+    "notes":  "Prefer genuine in-game crops in crops/ as primary references; guide_reference.png is a secondary structural reference.",
+    "guide_source":  "crops/guide_reference.png",
+    "ingame_aliases":  "Cave of Monsters",
+    "canonical_resolution":  {
+                                 "height":  1280,
+                                 "width":  720
+                             },
+    "primary_source":  "crops/ingame_primary.png",
+    "building_name":  "Cave of Monsters"
+}

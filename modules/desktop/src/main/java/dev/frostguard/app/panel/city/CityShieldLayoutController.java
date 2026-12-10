@@ -2,6 +2,7 @@ package dev.frostguard.app.panel.city;
 
 import java.time.LocalDateTime;
 import java.util.Arrays;
+import java.util.Map;
 
 import dev.frostguard.api.configs.CityShieldDurationEnum;
 import dev.frostguard.api.configs.ConfigurationKeyEnum;
@@ -84,6 +85,16 @@ public class CityShieldLayoutController extends AbstractProfileController {
                 ? CityShieldDurationEnum.HOURS_8.label()
                 : CityShieldDurationEnum.fromConfig(durationRaw.toString()).label();
         comboBoxShieldDuration.setValue(duration);
+    }
+
+    @Override
+    public Map<ConfigurationKeyEnum, String> captureRegisteredValues() {
+        Map<ConfigurationKeyEnum, String> values = super.captureRegisteredValues();
+        LocalDateTime eventStart = eventStartEditor != null ? eventStartEditor.getDateTime() : null;
+        values.put(
+                ConfigurationKeyEnum.CITY_SHIELD_EVENT_START_DATETIME_STRING,
+                eventStart == null ? "" : UtcDateTimeValue.formatPersisted(eventStart));
+        return values;
     }
 
     private static LocalDateTime loadSavedEventStart(ProfileAux profile) {

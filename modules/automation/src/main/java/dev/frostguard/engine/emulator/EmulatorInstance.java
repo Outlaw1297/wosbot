@@ -110,7 +110,7 @@ public abstract class EmulatorInstance {
         if (d != null) return d;
 
         LOG.info("Device {} not in bridge, connecting", serial);
-        if (!adbConnect(serial)) { LOG.warn("Cannot reach {}", serial); return null; }
+        if (!adbConnect(serial)) { LOG.info("Cannot reach {} yet (emulator may still be booting)", serial); return null; }
         for (int i = 0; i < 5; i++) {
             d = scan(serial);
             if (d != null) { LOG.info("Connected {}", serial); return d; }
@@ -134,7 +134,7 @@ public abstract class EmulatorInstance {
                             .directory(new File(adbPath()).getParentFile()),
                     ADB_CONNECT_TIMEOUT);
             if (result.timedOut()) {
-                LOG.error("adb connect to {} did not respond within {} seconds; killed the subprocess",
+                LOG.info("adb connect to {} did not respond within {} seconds; killed the subprocess (will retry)",
                         ep, ADB_CONNECT_TIMEOUT.toSeconds());
                 return false;
             }
@@ -244,10 +244,19 @@ public abstract class EmulatorInstance {
 
     static final int SCREENCAP_COMMAND_TIMEOUT_MS = 4000;
 
+    private static final ThreadLocal<ExposedByteArrayOutputStream> SCREENCAP_BUFFER =
+            ThreadLocal.withInitial(() -> new ExposedByteArrayOutputStream(720 * 1280 * 4 + 64));
+
+    private static final class ExposedByteArrayOutputStream extends ByteArrayOutputStream {
+        ExposedByteArrayOutputStream(int size) { super(size); }
+        byte[] backingArray() { return buf; }
+    }
+
     public RawImageData captureScreenshot(String idx) {
         String serial = getDeviceSerial(idx);
         if (serial == null) throw new ADBConnectionException("No serial for dev " + idx);
-        ByteArrayOutputStream buf = new ByteArrayOutputStream(720 * 1280 * 4 + 64);
+        ExposedByteArrayOutputStream buf = SCREENCAP_BUFFER.get();
+        buf.reset();
         try {
             IDevice d = getCachedDevice(idx);
             if (d == null || !d.isOnline()) {
@@ -256,17 +265,17 @@ public abstract class EmulatorInstance {
             d.executeShellCommand("screencap", new CollectingOutputReceiver() {
                 @Override public void addOutput(byte[] data, int off, int len) { buf.write(data, off, len); }
             }, SCREENCAP_COMMAND_TIMEOUT_MS, TimeUnit.MILLISECONDS);
-            byte[] raw = buf.toByteArray();
-            if (raw.length < 12) throw new RuntimeException("screencap too small");
+            int totalLen = buf.size();
+            if (totalLen < 12) throw new RuntimeException("screencap too small");
+            byte[] raw = buf.backingArray();
             int w = le32(raw, 0), h = le32(raw, 4), fmt = le32(raw, 8);
             int bitsPerPixel = (fmt == 1) ? 32 : 16;
             int bytesPerPixel = bitsPerPixel / 8;
-            int headerLength = raw.length - (w * h * bytesPerPixel);
+            int headerLength = totalLen - (w * h * bytesPerPixel);
             if (headerLength < 12 || headerLength > 64) {
                 headerLength = 12;
             }
-            byte[] px = new byte[raw.length - headerLength];
-            System.arraycopy(raw, headerLength, px, 0, px.length);
+            byte[] px = Arrays.copyOfRange(raw, headerLength, totalLen);
             RawImageData frame = RawImageData.capture(px, w, h, bitsPerPixel);
             lastFrame.put(idx, frame);
             lastFrameCapturedAtMs.put(idx, System.currentTimeMillis());

@@ -81,11 +81,28 @@ public final class DataStore implements AutoCloseable {
 			return result;
 		} catch (Exception failure) {
 			safeRollback(tx);
-			LOG.error("Transaction failed: {}", failure.getMessage());
+			if (isInterruptionFailure(failure)) {
+				// Stopping a task interrupts its pending writes; that is an operator action, not a data fault.
+				LOG.info("Transaction cancelled by task interruption: {}", failure.getMessage());
+			} else {
+				LOG.error("Transaction failed: {}", failure.getMessage());
+			}
 			throw failure;
 		} finally {
 			em.close();
 		}
+	}
+
+	static boolean isInterruptionFailure(Throwable failure) {
+		if (Thread.currentThread().isInterrupted()) {
+			return true;
+		}
+		for (Throwable cause = failure; cause != null; cause = cause.getCause()) {
+			if (cause instanceof InterruptedException) {
+				return true;
+			}
+		}
+		return false;
 	}
 
 	public void runInTransaction(Consumer<EntityManager> work) {

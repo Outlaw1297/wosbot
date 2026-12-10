@@ -574,7 +574,12 @@ public class OpenCvPatternLocator {
 
             // Decode template
             MatOfByte templateMatOfByte = new MatOfByte(templateBytes);
-            Mat template = Imgcodecs.imdecode(templateMatOfByte, Imgcodecs.IMREAD_COLOR);
+            Mat template;
+            try {
+                template = Imgcodecs.imdecode(templateMatOfByte, Imgcodecs.IMREAD_COLOR);
+            } finally {
+                templateMatOfByte.release();
+            }
 
             if (!template.empty()) {
                 // Save to cache (clone to avoid modifications)
@@ -718,18 +723,7 @@ public class OpenCvPatternLocator {
         String spriteLabel = pathParts[pathParts.length - 1];
 
         try {
-            // Convert raw image data directly to OpenCV Mat
-            long conversionStartTime = System.currentTimeMillis();
-            frameMat = pixelsToMat(rawImageData, width, height, bpp);
-            long conversionEndTime = System.currentTimeMillis();
-            log.debug("Raw data to Mat conversion: {} ms", (conversionEndTime - conversionStartTime));
-
-            if (frameMat.empty()) {
-                log.error("Decoded frame is empty");
-                return new ImageSearchResultData(false, null, 0.0);
-            }
-
-            // Quick ROI validation
+            // Quick ROI validation before decoding pixels
             int clipX = upperLeft.getX();
             int clipY = upperLeft.getY();
             int clipW = lowerRight.getX() - upperLeft.getX();
@@ -740,9 +734,27 @@ public class OpenCvPatternLocator {
                 return new ImageSearchResultData(false, null, 0.0);
             }
 
-            // Load optimized template with cache
+            if (clipX < 0 || clipY < 0 || clipX + clipW > width || clipY + clipH > height) {
+                log.error(tagged("Clip region extends beyond frame bounds"));
+                return new ImageSearchResultData(false, null, 0.0);
+            }
+
+            Rect roi = new Rect(clipX, clipY, clipW, clipH);
+
+            // Decode only the clipped ROI to BGR (avoids full-frame RGBA->BGR conversion)
+            long conversionStartTime = System.currentTimeMillis();
+            roiSlice = decodePixelsToMat(rawImageData, width, height, bpp, roi);
+            long conversionEndTime = System.currentTimeMillis();
+            log.debug("Raw data to ROI Mat conversion: {} ms", (conversionEndTime - conversionStartTime));
+
+            if (roiSlice.empty()) {
+                log.error("Decoded frame is empty");
+                return new ImageSearchResultData(false, null, 0.0);
+            }
+
+            // Use read-only cached template reference (no clone/release churn per match)
             long templateLoadStartTime = System.currentTimeMillis();
-            template = fetchSprite(spritePath);
+            template = getReferenceMatrix(spritePath);
             long templateLoadEndTime = System.currentTimeMillis();
             log.debug("Reference loading: {} ms (from cache: {})",
                     (templateLoadEndTime - templateLoadStartTime),
@@ -759,21 +771,8 @@ public class OpenCvPatternLocator {
                 log.debug("Applying mask for reference: {}", spritePath);
             }
 
-            log.debug("Template size: {}x{}, Image size: {}x{}",
-                    template.cols(), template.rows(), frameMat.cols(), frameMat.rows());
-
-            // ROI vs image validation
-            if (clipX + clipW > frameMat.cols() || clipY + clipH > frameMat.rows()) {
-                log.error(tagged("Clip region extends beyond frame bounds"));
-                return new ImageSearchResultData(false, null, 0.0);
-            }
-
-            // Create ROI
-            long roiStartTime = System.currentTimeMillis();
-            Rect roi = new Rect(clipX, clipY, clipW, clipH);
-            roiSlice = new Mat(frameMat, roi);
-            long roiEndTime = System.currentTimeMillis();
-            log.debug("ROI creation: {} ms", (roiEndTime - roiStartTime));
+            log.debug("Template size: {}x{}, ROI size: {}x{}",
+                    template.cols(), template.rows(), roiSlice.cols(), roiSlice.rows());
 
             // Optimized size check
             int resultCols = roiSlice.cols() - template.cols() + 1;
@@ -844,11 +843,9 @@ public class OpenCvPatternLocator {
             log.error(tagged("Exception during pattern correlation"), e);
             return new ImageSearchResultData(false, null, 0.0);
         } finally {
-            // Explicit release of OpenCV memory
+            // Explicit release of OpenCV memory (template is a shared cached reference)
             if (frameMat != null)
                 frameMat.release();
-            if (template != null)
-                template.release();
             if (mask != null)
                 mask.release();
             if (roiSlice != null)
@@ -883,19 +880,55 @@ public class OpenCvPatternLocator {
      * @return BGR Mat (caller must release)
      */
     public static Mat decodePixelsToMat(byte[] rawData, int width, int height, int bpp) {
+        return decodePixelsToMat(rawData, width, height, bpp, null);
+    }
+
+    /**
+     * Decodes raw pixel bytes into a BGR OpenCV Mat, optionally cropping to {@code roi}
+     * before color conversion so localized template searches avoid full-frame cvtColor.
+     */
+    public static Mat decodePixelsToMat(byte[] rawData, int width, int height, int bpp, Rect roi) {
         if (rawData == null || rawData.length == 0 || width <= 0 || height <= 0) {
             log.warn("decodePixelsToMat: invalid input (data={}, {}x{}, {}bpp)",
                     rawData == null ? "null" : rawData.length, width, height, bpp);
             return new Mat();
         }
+        boolean hasRoi = roi != null
+                && roi.x >= 0 && roi.y >= 0
+                && roi.width > 0 && roi.height > 0
+                && roi.x + roi.width <= width
+                && roi.y + roi.height <= height
+                && (roi.x != 0 || roi.y != 0 || roi.width != width || roi.height != height);
         if (bpp == 32) {
-            // RGBA_8888 â†’ 4-channel bulk put, then native RGBAâ†’BGR
+            // RGBA_8888 -> 4-channel bulk put, then native RGBA->BGR
             int expectedSize = width * height * 4;
             if (rawData.length < expectedSize / 2) {
-                // Data is far too small â€” likely corrupted or wrong bpp
                 log.warn("decodePixelsToMat: data too small for 32bpp (got {} bytes, expected {})",
                         rawData.length, expectedSize);
                 return new Mat();
+            }
+            if (hasRoi && rawData.length >= expectedSize) {
+                int roiRowBytes = roi.width * 4;
+                int fullRowBytes = width * 4;
+                byte[] roiBytes = new byte[roi.height * roiRowBytes];
+                for (int row = 0; row < roi.height; row++) {
+                    int srcOff = ((roi.y + row) * fullRowBytes) + (roi.x * 4);
+                    System.arraycopy(rawData, srcOff, roiBytes, row * roiRowBytes, roiRowBytes);
+                }
+                Mat rgba = new Mat(roi.height, roi.width, CvType.CV_8UC4);
+                rgba.put(0, 0, roiBytes);
+                Mat bgr = new Mat();
+                try {
+                    Imgproc.cvtColor(rgba, bgr, Imgproc.COLOR_RGBA2BGR, 3);
+                } catch (Exception e) {
+                    log.warn("decodePixelsToMat(roi): cvtColor failed ({}x{} {}bpp): {}",
+                            roi.width, roi.height, bpp, e.getMessage());
+                    rgba.release();
+                    bgr.release();
+                    return new Mat();
+                }
+                rgba.release();
+                return bgr;
             }
             Mat rgba = new Mat(height, width, CvType.CV_8UC4);
             byte[] data = (rawData.length == expectedSize)
@@ -904,8 +937,7 @@ public class OpenCvPatternLocator {
             rgba.put(0, 0, data);
             Mat bgr = new Mat();
             try {
-                // Workaround for OpenCV 4.11.0 bug where dcn sometimes gets uninitialized
-                // memory
+                // Workaround for OpenCV 4.11.0 bug where dcn sometimes gets uninitialized memory
                 Imgproc.cvtColor(rgba, bgr, Imgproc.COLOR_RGBA2BGR, 3);
             } catch (Exception e) {
                 log.warn("decodePixelsToMat: cvtColor failed ({}x{} {}bpp, data={}): {}",
@@ -915,9 +947,30 @@ public class OpenCvPatternLocator {
                 return new Mat();
             }
             rgba.release();
+            if (hasRoi) {
+                Mat cropped = new Mat(bgr, roi).clone();
+                bgr.release();
+                return cropped;
+            }
             return bgr;
         } else {
-            // RGB565 â†’ decode to BGR byte array in tight loop, single put
+            // RGB565 -> decode to BGR byte array in tight loop, single put
+            if (hasRoi && rawData.length >= width * height * 2) {
+                byte[] bgrData = new byte[roi.width * roi.height * 3];
+                int d = 0;
+                for (int row = 0; row < roi.height; row++) {
+                    int s = ((roi.y + row) * width + roi.x) * 2;
+                    for (int col = 0; col < roi.width; col++, s += 2, d += 3) {
+                        int pixel = ((rawData[s + 1] & 0xFF) << 8) | (rawData[s] & 0xFF);
+                        bgrData[d] = (byte) ((pixel & 0x1F) << 3);
+                        bgrData[d + 1] = (byte) (((pixel >> 5) & 0x3F) << 2);
+                        bgrData[d + 2] = (byte) (((pixel >> 11) & 0x1F) << 3);
+                    }
+                }
+                Mat mat = new Mat(roi.height, roi.width, CvType.CV_8UC3);
+                mat.put(0, 0, bgrData);
+                return mat;
+            }
             int pixels = width * height;
             byte[] bgrData = new byte[pixels * 3];
             for (int i = 0, s = 0, d = 0; i < pixels; i++, s += 2, d += 3) {

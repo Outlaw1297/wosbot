@@ -27,6 +27,9 @@ public final class ProfileConfigTemplateKeys {
             ConfigurationKeyEnum.ConfigCategory.TESTING,
             ConfigurationKeyEnum.ConfigCategory.TRAINING);
 
+    private static final Set<ConfigurationKeyEnum> EXPLICIT_INCLUSIONS = EnumSet.of(
+            ConfigurationKeyEnum.CITY_SHIELD_EVENT_START_DATETIME_STRING);
+
     private static final Set<ConfigurationKeyEnum> EXPLICIT_EXCLUSIONS = EnumSet.of(
             ConfigurationKeyEnum.STATISTICS_JSON_STRING,
             ConfigurationKeyEnum.CITY_UPGRADE_CONSTRUCTION_LOCK_STRING,
@@ -115,6 +118,9 @@ public final class ProfileConfigTemplateKeys {
     static boolean isEligible(ConfigurationKeyEnum key) {
         if (key == null || key.isLegacyOnly()) {
             return false;
+        }
+        if (EXPLICIT_INCLUSIONS.contains(key)) {
+            return true;
         }
         if (EXPLICIT_EXCLUSIONS.contains(key)) {
             return false;

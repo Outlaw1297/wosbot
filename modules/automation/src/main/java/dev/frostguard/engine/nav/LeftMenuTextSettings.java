@@ -50,6 +50,7 @@ public final class LeftMenuTextSettings {
 
     private static OcrSettingsData numericPreset(String allowedChars) {
         return OcrSettingsData.builder()
+                .textLayout(OcrSettingsData.TextLayout.SINGLE_LINE)
                 .setRemoveBackground(true)
                 .setTextColor(new Color(255, 255, 255))
                 .setAllowedChars(allowedChars)

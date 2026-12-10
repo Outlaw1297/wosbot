@@ -16,7 +16,6 @@ import dev.frostguard.api.configs.ConfigurationKeyEnum;
 import dev.frostguard.api.configs.TpMessageSeverityEnum;
 import dev.frostguard.api.domain.AccountDescriptor;
 import dev.frostguard.api.domain.LogMessageData;
-import dev.frostguard.engine.diagnostics.DebugBreakSettings;
 import dev.frostguard.engine.listener.ProfileDataChangeListener;
 import dev.frostguard.engine.service.ConfigService;
 import dev.frostguard.engine.service.ProfileService;
@@ -37,8 +36,6 @@ import javafx.scene.control.TableColumn;
 import javafx.scene.control.TableView;
 import javafx.scene.control.TextField;
 import javafx.scene.control.Hyperlink;
-import javafx.scene.text.Text;
-import javafx.scene.text.TextFlow;
 import javafx.stage.Window;
 
 import org.slf4j.Logger;
@@ -60,9 +57,6 @@ public class ConsoleLogLayoutController implements ProfileDataChangeListener {
 
 	@FXML
 	private CheckBox checkboxDebug;
-
-	@FXML
-	private CheckBox checkboxPauseOnWarning;
 
 	@FXML
 	private ComboBox<String> comboBoxProfileFilter;
@@ -104,7 +98,6 @@ public class ConsoleLogLayoutController implements ProfileDataChangeListener {
 		filteredLogMessages = new FilteredList<>(logMessages);
 
 		configureDebugToggle();
-		configurePauseOnWarningToggle();
 		configureTableColumns();
 		configureFilters();
 		tableviewLogMessages.setItems(filteredLogMessages);
@@ -159,17 +152,6 @@ public class ConsoleLogLayoutController implements ProfileDataChangeListener {
 				String.valueOf(checkboxDebug.isSelected())));
 	}
 
-	private void configurePauseOnWarningToggle() {
-		if (checkboxPauseOnWarning == null) {
-			return;
-		}
-		boolean pauseOnWarning = DebugBreakSettings.enabled();
-		checkboxPauseOnWarning.setSelected(pauseOnWarning);
-		checkboxPauseOnWarning.setOnAction(event -> ScheduleService.obtain().persistEmulatorPath(
-				ConfigurationKeyEnum.DEBUG_BREAK_ON_ERROR_BOOL.name(),
-				String.valueOf(checkboxPauseOnWarning.isSelected())));
-	}
-
 	private void configureTableColumns() {
 		columnTimeStamp.setCellValueFactory(cellData -> cellData.getValue().timeStampProperty());
 		columnMessage.setCellValueFactory(cellData -> cellData.getValue().messageProperty());
@@ -185,29 +167,28 @@ public class ConsoleLogLayoutController implements ProfileDataChangeListener {
 
 	private TableCell<LogMessageAux, String> wrappingMessageCell() {
 		return new TableCell<>() {
-			private final TextFlow flow = new TextFlow();
+			private final javafx.scene.layout.HBox row = new javafx.scene.layout.HBox(8);
+			private final Label messageLabel = new Label();
+			private final Hyperlink snapshotLink = new Hyperlink("Snapshot");
 
 			{
-				// Text-only rows use setText and stay one line tall. Snapshot rows use
-				// TextFlow; bind width only after the cell has a real width so JavaFX
-				// does not treat width 0 as a wrap and inflate the row height.
-				widthProperty().addListener((obs, oldWidth, newWidth) -> {
-					double width = newWidth == null ? 0 : newWidth.doubleValue();
-					if (getGraphic() == flow && width > 1) {
-						flow.setPrefWidth(width);
-						flow.setMaxWidth(width);
-						requestLayout();
-					}
-				});
+				row.setAlignment(javafx.geometry.Pos.CENTER_LEFT);
+				messageLabel.setMaxWidth(Double.MAX_VALUE);
+				messageLabel.textFillProperty().bind(textFillProperty());
+				javafx.scene.layout.HBox.setHgrow(messageLabel, javafx.scene.layout.Priority.ALWAYS);
+				snapshotLink.setMinWidth(javafx.scene.layout.Region.USE_PREF_SIZE);
+				snapshotLink.setPadding(javafx.geometry.Insets.EMPTY);
+				snapshotLink.setBorder(javafx.scene.layout.Border.EMPTY);
+				row.getChildren().addAll(messageLabel, snapshotLink);
 			}
 
 			@Override
 			protected void updateItem(String item, boolean empty) {
 				super.updateItem(item, empty);
-				flow.getChildren().clear();
 				if (empty || item == null) {
 					setText(null);
 					setGraphic(null);
+					setTooltip(null);
 					return;
 				}
 				Optional<String> relative = DiagnosticSnapshotLinks.extractRelativePath(item);
@@ -215,37 +196,21 @@ public class ConsoleLogLayoutController implements ProfileDataChangeListener {
 					setGraphic(null);
 					setText(item);
 					setWrapText(false);
+					setTooltip(null);
 					return;
 				}
 				String path = relative.get();
-				int start = item.indexOf(path);
-				if (start < 0) {
-					setGraphic(null);
-					setText(item);
-					setWrapText(false);
-					return;
-				}
+				String cleaned = item.replace("snapshot=" + path, "")
+						.replace(path, "")
+						.replaceAll("\\s*;\\s*\\.?$", "")
+						.trim();
 				setText(null);
-				if (start > 0) {
-					Text before = new Text(item.substring(0, start));
-					before.fillProperty().bind(textFillProperty());
-					flow.getChildren().add(before);
-				}
-				Hyperlink link = new Hyperlink(path);
-				link.setOnAction(event -> openSnapshotPath(path));
-				flow.getChildren().add(link);
-				int end = start + path.length();
-				if (end < item.length()) {
-					Text after = new Text(item.substring(end));
-					after.fillProperty().bind(textFillProperty());
-					flow.getChildren().add(after);
-				}
-				double width = getWidth();
-				if (width > 1) {
-					flow.setPrefWidth(width);
-					flow.setMaxWidth(width);
-				}
-				setGraphic(flow);
+				setWrapText(false);
+				messageLabel.setText(cleaned.isEmpty() ? item : cleaned);
+				messageLabel.setTooltip(new javafx.scene.control.Tooltip(item));
+				snapshotLink.setTooltip(new javafx.scene.control.Tooltip(path));
+				snapshotLink.setOnAction(event -> openSnapshotPath(path));
+				setGraphic(row);
 			}
 		};
 	}

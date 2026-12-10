@@ -12,6 +12,8 @@ class ProfileConfigTemplateKeysTest {
         assertTrue(ProfileConfigTemplateKeys.isTemplateEligible(ConfigurationKeyEnum.INTEL_BOOL));
         assertTrue(ProfileConfigTemplateKeys.isTemplateEligible(ConfigurationKeyEnum.ALLIANCE_TECH_BOOL));
         assertTrue(ProfileConfigTemplateKeys.isTemplateEligible(ConfigurationKeyEnum.ALLIANCE_TECH_OFFSET_INT));
+        assertTrue(ProfileConfigTemplateKeys.isTemplateEligible(
+                ConfigurationKeyEnum.CITY_SHIELD_EVENT_START_DATETIME_STRING));
     }
 
     @Test

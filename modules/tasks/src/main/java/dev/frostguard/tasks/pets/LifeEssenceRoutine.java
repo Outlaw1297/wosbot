@@ -174,7 +174,9 @@ public class LifeEssenceRoutine extends DelayedTask {
 		for (int attempt = 1; attempt <= 8; attempt++) {
 			if (islandHeaderVisible()) {
 				logInfo("Life Essence island is on screen");
-				sleepTask(1500);
+				// The top HUD header appears before the 3D island buildings and floating
+				// Life Essence bubbles finish loading; wait for the scene to settle.
+				sleepTask(3500);
 				return true;
 			}
 			sleepTask(700);
@@ -214,7 +216,7 @@ public class LifeEssenceRoutine extends DelayedTask {
 					tapNear(step.tap());
 					sleepTask(500);
 				}
-				case WAIT -> sleepTask(500);
+				case WAIT -> sleepTask(1500);
 				case FINISH -> {
 					logInfo("Claimed " + step.confirmedClaims() + " Life Essence items");
 					return new ClaimRun(true, step.confirmedClaims());

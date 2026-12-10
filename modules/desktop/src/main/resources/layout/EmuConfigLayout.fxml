@@ -166,6 +166,18 @@
               <Label text="Available only when diagnostic snapshots are enabled. The image can include other windows. macOS is not tested."
                      styleClass="description-label" style="-fx-text-fill: #8b949e; -fx-font-size: 11;"
                      wrapText="true" />
+              <CheckBox fx:id="checkboxSnapshotOnWarning" mnemonicParsing="false" wrapText="true"
+                        maxWidth="Infinity"
+                        text="Snapshot on warnings" />
+              <Label text="Saves a diagnostic frame under logs/snapshot/warnings/ on task warnings and errors without pausing the queue."
+                     styleClass="description-label" style="-fx-text-fill: #8b949e; -fx-font-size: 11;"
+                     wrapText="true" />
+              <CheckBox fx:id="checkboxPauseOnWarning" mnemonicParsing="false" wrapText="true"
+                        maxWidth="Infinity"
+                        text="Pause on warnings" />
+              <Label text="Pauses the profile queue on the first task warning or error and saves a frame for inspection."
+                     styleClass="description-label" style="-fx-text-fill: #8b949e; -fx-font-size: 11;"
+                     wrapText="true" />
           </VBox>
       </VBox>
 

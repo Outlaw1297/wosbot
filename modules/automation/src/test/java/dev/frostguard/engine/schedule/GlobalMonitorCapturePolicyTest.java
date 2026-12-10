@@ -24,4 +24,14 @@ class GlobalMonitorCapturePolicyTest {
         assertFalse(GlobalMonitorService.shouldMonitorDevice(
                 null, true, Set.of(), Set.of()));
     }
+
+    @Test
+    void skipsDevicesCurrentlyStartingUp() {
+        assertFalse(GlobalMonitorService.shouldMonitorDevice(
+                "0", true, Set.of("0"), Set.of(), Set.of("0")));
+        assertFalse(GlobalMonitorService.shouldMonitorDevice(
+                "2", true, Set.of(), Set.of("2"), Set.of("2")));
+        assertTrue(GlobalMonitorService.shouldMonitorDevice(
+                "0", true, Set.of("0"), Set.of(), Set.of("1")));
+    }
 }

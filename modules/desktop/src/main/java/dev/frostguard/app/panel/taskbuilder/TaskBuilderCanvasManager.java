@@ -5,7 +5,6 @@ import javafx.scene.control.Label;
 import javafx.scene.input.ScrollEvent;
 import javafx.scene.layout.Pane;
 import javafx.scene.layout.StackPane;
-import javafx.scene.shape.Circle;
 import javafx.scene.shape.Rectangle;
 
 /**
@@ -121,20 +120,6 @@ public class TaskBuilderCanvasManager {
     // ========================================================================
     // Grid
     // ========================================================================
-
-    /**
-     * Draws the background dot grid on the canvas.
-     */
-    public void drawGrid() {
-        for (double x = -500; x < 5000; x += 25) {
-            for (double y = -500; y < 3500; y += 25) {
-                Circle dot = new Circle(x, y, 1.0);
-                dot.getStyleClass().add("canvas-grid-dot");
-                dot.setMouseTransparent(true);
-                flowCanvas.getChildren().add(dot);
-            }
-        }
-    }
 
     // ========================================================================
     // Zoom controls

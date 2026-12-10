@@ -34,6 +34,8 @@ import javafx.scene.Scene;
 import javafx.scene.control.*;
 import javafx.scene.image.Image;
 import javafx.scene.image.ImageView;
+import javafx.scene.image.PixelWriter;
+import javafx.scene.image.WritableImage;
 import javafx.scene.input.MouseEvent;
 import javafx.scene.input.ScrollEvent;
 import javafx.scene.layout.*;
@@ -854,15 +856,33 @@ public class TaskBuilderLayoutController {
 
     // ==================== CANVAS GRID & START NODE ====================
 
+    /**
+     * Paints the background dot grid as one tiled region. A dot node per cell (about 35k shapes)
+     * retained a large scene graph for the lifetime of the Task Builder.
+     */
     private void drawCanvasGrid() {
-        for (double x = -500; x < 5000; x += 25) {
-            for (double y = -500; y < 3500; y += 25) {
-                Circle dot = new Circle(x, y, 1.0);
-                dot.getStyleClass().add("canvas-grid-dot");
-                dot.setMouseTransparent(true);
-                flowCanvas.getChildren().add(dot);
+        final int gridStep = 25;
+        final int dotAlphaOpacity = 38; // ~0.15 opacity, matching the former canvas-grid-dot fill
+        WritableImage tile = new WritableImage(gridStep, gridStep);
+        PixelWriter writer = tile.getPixelWriter();
+        int dotArgb = (dotAlphaOpacity << 24) | 0xFFFFFF;
+        for (int dy = 0; dy < 2; dy++) {
+            for (int dx = 0; dx < 2; dx++) {
+                writer.setArgb(dx, dy, dotArgb);
             }
         }
+
+        Region grid = new Region();
+        grid.setBackground(new Background(new BackgroundImage(
+                tile, BackgroundRepeat.REPEAT, BackgroundRepeat.REPEAT,
+                BackgroundPosition.DEFAULT, BackgroundSize.DEFAULT)));
+        grid.setMouseTransparent(true);
+        grid.setLayoutX(-500);
+        grid.setLayoutY(-500);
+        grid.setMinSize(5500, 4000);
+        grid.setPrefSize(5500, 4000);
+        grid.setMaxSize(5500, 4000);
+        flowCanvas.getChildren().add(0, grid);
     }
 
     private void drawStartNode() {

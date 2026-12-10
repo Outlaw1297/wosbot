@@ -9,6 +9,9 @@ import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
+import java.util.concurrent.ArrayBlockingQueue;
+import java.util.concurrent.ConcurrentHashMap;
 
 import dev.frostguard.api.domain.OcrSettingsData;
 import dev.frostguard.api.domain.OcrSettingsData.TextLayout;
@@ -30,6 +33,21 @@ public final class TesseractOcrProvider implements OcrProvider {
     /** Lazily resolved, then reused for every subsequent call. */
     private static volatile String resolvedTessdataDir;
 
+    /**
+     * Bounded pool of retained native Tesseract handles per language so LSTM weights
+     * stay loaded across calls while allowing concurrent emulator threads to run OCR
+     * in parallel without global lock contention.
+     */
+    private static final int MAX_POOLED_ENGINES_PER_LANG =
+            Math.max(4, Math.min(8, Runtime.getRuntime().availableProcessors()));
+    private static final Map<String, ArrayBlockingQueue<PooledEngine>> ENGINE_POOLS =
+            new ConcurrentHashMap<>();
+
+    static {
+        Runtime.getRuntime().addShutdownHook(new Thread(TesseractOcrProvider::closePooledEngines,
+                "tesseract-pool-shutdown"));
+    }
+
     // =====================================================================
     //  Public entry points
     // =====================================================================
@@ -41,13 +59,8 @@ public final class TesseractOcrProvider implements OcrProvider {
 
         requireValidCapture(preparedImage);
 
-        long step = System.currentTimeMillis();
-        Tesseract engine = configureTesseract(lang);
-        log.debug("Engine config: {} ms", System.currentTimeMillis() - step);
-
-        step = System.currentTimeMillis();
-        String recognised = executeRecognition(engine, preparedImage);
-        log.debug("Engine execution: {} ms", System.currentTimeMillis() - step);
+        String effectiveLang = (lang == null || lang.isBlank()) ? "eng" : lang;
+        String recognised = recognizeWithPool(effectiveLang, preparedImage, 7, "");
 
         log.debug("=== Recognition Finished === elapsed={} ms, text='{}'",
                 System.currentTimeMillis() - t0, recognised);
@@ -61,52 +74,93 @@ public final class TesseractOcrProvider implements OcrProvider {
 
         requireValidCapture(preparedImage);
 
-        long step = System.currentTimeMillis();
-        Tesseract engine = configureTesseract(cfg);
-        log.debug("Engine config: {} ms", System.currentTimeMillis() - step);
-
-        step = System.currentTimeMillis();
-        String recognised = executeRecognition(engine, preparedImage);
-        log.debug("Engine execution: {} ms", System.currentTimeMillis() - step);
+        int psm = cfg.hasTextLayout() ? mapTextLayout(cfg.textLayout()) : 3;
+        String whitelist = cfg.hasAllowedChars() ? cfg.getAllowedChars() : "";
+        String recognised = recognizeWithPool("eng", preparedImage, psm, whitelist);
 
         log.debug("=== Recognition Finished === elapsed={} ms, text='{}'",
                 System.currentTimeMillis() - t0, recognised);
         return recognised;
     }
 
-    // =====================================================================
-    //  Tesseract factory
-    // =====================================================================
-
-    private static Tesseract configureTesseract(String lang) {
-        Tesseract t = new Tesseract();
-        t.setDatapath(locateTessdata());
-        t.setLanguage(lang);
-        configureQuietOutput(t);
-        t.setPageSegMode(7); // SINGLE_LINE, matching the established default path
-        t.setOcrEngineMode(1); // LSTM_ONLY
-        return t;
+    private static String recognizeWithPool(String lang, BufferedImage img, int psm, String whitelist)
+            throws OcrException {
+        ArrayBlockingQueue<PooledEngine> pool = ENGINE_POOLS.computeIfAbsent(
+                lang, ignored -> new ArrayBlockingQueue<>(MAX_POOLED_ENGINES_PER_LANG));
+        PooledEngine engine = pool.poll();
+        if (engine == null) {
+            engine = new PooledEngine(lang);
+        }
+        boolean healthy = true;
+        try {
+            return engine.read(img, psm, whitelist).replace("\n", "").replace("\r", "").trim();
+        } catch (TesseractException e) {
+            healthy = false;
+            throw new OcrException("Tesseract OCR failed", e);
+        } catch (RuntimeException e) {
+            healthy = false;
+            throw e;
+        } finally {
+            if (!healthy || !pool.offer(engine)) {
+                engine.close();
+            }
+        }
     }
 
-    /** Builds an engine whose behaviour is controlled by {@code cfg}. */
-    private static Tesseract configureTesseract(OcrSettingsData cfg) {
-        Tesseract t = new Tesseract();
-        t.setDatapath(locateTessdata());
-        t.setLanguage("eng");
-        configureQuietOutput(t);
+    private static void closePooledEngines() {
+        for (ArrayBlockingQueue<PooledEngine> pool : ENGINE_POOLS.values()) {
+            PooledEngine engine;
+            while ((engine = pool.poll()) != null) {
+                engine.close();
+            }
+        }
+    }
 
-        if (cfg.hasTextLayout()) {
-            t.setPageSegMode(mapTextLayout(cfg.textLayout()));
-        } else {
-            t.setPageSegMode(3); // AUTO
+    private static final class PooledEngine extends Tesseract {
+        private boolean initialized;
+        private boolean released;
+
+        PooledEngine(String lang) {
+            setDatapath(locateTessdata());
+            setLanguage(lang);
+            configureQuietOutput(this);
+            setOcrEngineMode(1); // LSTM_ONLY
+            setPageSegMode(7);
         }
 
-        t.setOcrEngineMode(1); // Default to LSTM_ONLY for our use cases
-
-        if (cfg.hasAllowedChars()) {
-            t.setVariable("tessedit_char_whitelist", cfg.getAllowedChars());
+        @Override
+        protected void init() {
+            if (released) {
+                throw new IllegalStateException("Native OCR engine released");
+            }
+            if (!initialized) {
+                super.init();
+                initialized = true;
+            }
         }
-        return t;
+
+        @Override
+        protected void dispose() {
+            // Keep LSTM models loaded; only clear per-image state after doOCR.
+            if (getAPI() != null && getHandle() != null) {
+                getAPI().TessBaseAPIClear(getHandle());
+            }
+        }
+
+        String read(BufferedImage image, int psm, String whitelist) throws TesseractException {
+            init();
+            getAPI().TessBaseAPISetPageSegMode(getHandle(), psm);
+            getAPI().TessBaseAPISetVariable(getHandle(), "tessedit_char_whitelist",
+                    whitelist == null ? "" : whitelist);
+            return doOCR(image);
+        }
+
+        void close() {
+            if (!released) {
+                released = true;
+                super.dispose();
+            }
+        }
     }
 
     static String quietConfigName(String osName) {

@@ -40,7 +40,7 @@ public class DoExplorationRoutine extends DelayedTask {
     private static final long RESULT_DETECTION_WINDOW_MS = 45_000L;
     private static final long RESULT_DETECTION_DELAY_MS = 1_000L;
     private static final long EXPLORATION_SCREEN_LOAD_DELAY_MS = 500L;
-    private static final long EXPLORE_BUTTON_TAP_DELAY_MS = 300L;
+    private static final long EXPLORE_BUTTON_TAP_DELAY_MS = 1_500L;
     private static final long QUICK_DEPLOY_DELAY_MS = 300L;
     private static final long VICTORY_CONTINUE_DELAY_MS = 200L;
     private static final int RESULT_PATTERN_THRESHOLD = 85;
@@ -109,6 +109,13 @@ public class DoExplorationRoutine extends DelayedTask {
             if (!sleepWithinFightingWindow(RESULT_SEARCH_START_DELAY_MS, fightingStartedAt)) {
                 break;
             }
+            if (isFightButtonStillVisible()) {
+                logInfo("Squad Settings still open after initial Fight tap; retrying Fight once.");
+                tapInside(FIGHT_BUTTON_TOP_LEFT, FIGHT_BUTTON_BOTTOM_RIGHT);
+                if (!sleepWithinFightingWindow(RESULT_SEARCH_START_DELAY_MS, fightingStartedAt)) {
+                    break;
+                }
+            }
 
             logInfo("Waiting for battle result...");
             BattleResult battleResult = waitForBattleResult(fightingStartedAt);
@@ -143,6 +150,18 @@ public class DoExplorationRoutine extends DelayedTask {
         }
         logInfo("Tapping fight button...");
         tapInside(FIGHT_BUTTON_TOP_LEFT, FIGHT_BUTTON_BOTTOM_RIGHT);
+    }
+
+    private boolean isFightButtonStillVisible() {
+        try {
+            String text = emuManager.readText(
+                    EMULATOR_NUMBER,
+                    FIGHT_BUTTON_TOP_LEFT,
+                    FIGHT_BUTTON_BOTTOM_RIGHT);
+            return text != null && text.toLowerCase(Locale.ROOT).contains("fight");
+        } catch (IOException | OcrException e) {
+            return false;
+        }
     }
 
     private void handleVictory() {

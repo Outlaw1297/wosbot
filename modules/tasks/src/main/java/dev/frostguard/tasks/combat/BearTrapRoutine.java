@@ -4,6 +4,7 @@ import dev.frostguard.api.configs.ConfigurationKeyEnum;
 import dev.frostguard.api.configs.TemplatesEnum;
 import dev.frostguard.api.configs.TpDailyTaskEnum;
 import dev.frostguard.api.domain.AccountDescriptor;
+import dev.frostguard.api.domain.AreaData;
 import dev.frostguard.api.domain.FormationSlots;
 import dev.frostguard.api.domain.ImageSearchResultData;
 import dev.frostguard.api.domain.PointData;
@@ -17,10 +18,14 @@ import dev.frostguard.engine.schedule.TaskQueue;
 import dev.frostguard.engine.service.BotOcrEngine;
 import dev.frostguard.engine.service.ConfigService;
 import dev.frostguard.engine.service.ProfileService;
+import dev.frostguard.vision.color.GameColors;
+import dev.frostguard.vision.color.PixelStats;
 import dev.frostguard.vision.convert.GameTimeUtils;
+import dev.frostguard.vision.convert.ImageConverter;
 import dev.frostguard.vision.convert.RegexNumberParser;
 import dev.frostguard.vision.ocr.ResilientOcrExecutor;
 import java.awt.*;
+import java.awt.image.BufferedImage;
 import java.time.*;
 import java.time.format.DateTimeFormatter;
 import java.time.temporal.ChronoUnit;
@@ -118,9 +123,11 @@ private static final PointData MARCH_TIME_OCR_TL_MS = new PointData(504, 1134);
 
 private static final PointData MARCH_TIME_OCR_BR_MS = new PointData(622, 1162);
 
-private static final PointData FREE_MARCHES_OCR_TL_VALUE = new PointData(203, 200);
+private static final PointData FREE_MARCHES_OCR_TL_VALUE = new PointData(195, 224);
 
-private static final PointData FREE_MARCHES_OCR_BR_VALUE = new PointData(246, 226);
+private static final PointData FREE_MARCHES_OCR_BR_VALUE = new PointData(248, 252);
+
+private static final int JOIN_PLUS_GREEN_PIXEL_MIN = 80;
 
 private static final int DEFAULT_TRAP_NUMBER_VALUE = 1;
 
@@ -189,10 +196,11 @@ public BearTrapRoutine(AccountDescriptor profile, TpDailyTaskEnum tpTask) {
         }
 
 
+        TrapTimingShape timing = null;
+        boolean completedWindow = false;
         try {
             initializeOCRHelpersFlow();
 
-            TrapTimingShape timing;
             if (isVisuallyTriggered) {
                 logInfo(routineLogBearTrapLine("Task was Visually Triggered! Bypassing scheduled configuration and forcing 30-minute Active execution."));
                 LocalDateTime now = LocalDateTime.now(ZoneId.of("UTC"));
@@ -228,14 +236,30 @@ public BearTrapRoutine(AccountDescriptor profile, TpDailyTaskEnum tpTask) {
             } else {
                 logInfo(routineLogBearTrapLine("Trap already ended for this window"));
             }
+            completedWindow = true;
         } catch (Exception e) {
             logError(routineLogBearTrapLine("Issue while Bear Trap execution: " + e.getMessage()), e);
         } finally {
-
-
             cleanupFlow();
-            deferToNextWindow();
+            if (shouldAdvanceToNextTrapWindow(completedWindow, timing, LocalDateTime.now(ZoneId.of("UTC")))) {
+                deferToNextWindow();
+            } else {
+                LocalDateTime retryAt = LocalDateTime.now().plusSeconds(30);
+                logWarning(routineLogBearTrapLine(
+                        "Bear Trap interrupted before window ended; retrying at "
+                                + retryAt.format(DATETIME_FORMATTER)
+                                + " without advancing the 2-day schedule."));
+                reschedule(retryAt);
+            }
         }
+    }
+
+static boolean shouldAdvanceToNextTrapWindow(
+            boolean completedWindow, TrapTimingShape timing, LocalDateTime nowUtc) {
+        if (completedWindow) {
+            return true;
+        }
+        return timing == null || !nowUtc.isBefore(timing.endTime);
     }
 
 @Override
@@ -253,7 +277,7 @@ public BearTrapRoutine(AccountDescriptor profile, TpDailyTaskEnum tpTask) {
         return false;
     }
 
-private static class TrapTimingShape {
+static class TrapTimingShape {
         final LocalDateTime windowStart;
         final LocalDateTime activationTime;
         final LocalDateTime endTime;
@@ -370,11 +394,20 @@ private void recallGatherTroopsFlow() {
         logInfo(routineLogBearTrapLine("Gather recall timestamp stored for troop-return tracking."));
 
         int attempt = 0;
+        boolean triedExpandPanel = false;
 
         while (attempt < MAX_GATHER_RECALL_ATTEMPTS_LIMIT) {
             attempt++;
 
-            MarchStatusShape status = inspectMarchStatus();
+            MarchStatusShape status;
+            try {
+                status = inspectMarchStatus();
+            } catch (dev.frostguard.engine.error.ADBConnectionException e) {
+                logWarning(routineLogBearTrapLine(
+                        "Transient ADB error while checking gather marches (attempt " + attempt + "): " + e.getMessage()));
+                sleepTask(2000);
+                continue;
+            }
 
             logDebug(routineLogBearTrapLine(String.format(
                     "recallGatherTroopsFlow status => returning:%b view:%b speedup:%b (attempt %d)",
@@ -385,22 +418,40 @@ private void recallGatherTroopsFlow() {
                 return;
             }
 
+            // Compact World march panel only shows 2 rows; expand it via the header arrow
+            // so marches 3-6 are visible and recalled before waiting for them to return.
+            if (!triedExpandPanel && !isMarchPanelExpanded()) {
+                logInfo(routineLogBearTrapLine("Marching panel is in compact view; tapping expand arrow to reveal all marches."));
+                tapInside(new PointData(16, 228), new PointData(36, 246), 1, 400);
+                triedExpandPanel = true;
+                continue;
+            }
+
             if (status.hasRecallButton) {
                 recallMarchFlow();
+                continue;
             }
 
             if (status.hasViewButton || status.hasSpeedupButton) {
                 logInfo(routineLogBearTrapLine("Troops are still marching - waiting for them to return"));
                 sleepTask(1000);
-
             }
 
             sleepTask(200);
-
         }
 
         logError(routineLogBearTrapLine("recallGatherTroopsFlow exceeded max attempts (" + MAX_GATHER_RECALL_ATTEMPTS_LIMIT +
                 "), exiting to avoid deadlock"));
+    }
+
+private boolean isMarchPanelExpanded() {
+        SearchConfig caretSearch = SearchConfig.builder()
+                .withArea(AreaData.of(0, 160, 120, 620))
+                .withThreshold(85)
+                .withMaxAttempts(1)
+                .build();
+        return templateSearchHelper.locatePattern(MARCHES_AREA_COLLAPSE_CARET_CURRENT, caretSearch).isFound()
+                || templateSearchHelper.locatePattern(MARCHES_AREA_COLLAPSE_CARET, caretSearch).isFound();
     }
 
 private void performTrapActivePhase(LocalDateTime trapEndTime) {
@@ -771,15 +822,39 @@ private void handleJoinRallies2() {
     }
 
 private void manageJoinRallies(int freeMarches) {
-        ImageSearchResultData plusIcon = templateSearchHelper.locatePattern(
+        List<ImageSearchResultData> plusCandidates = templateSearchHelper.locateAllPatterns(
                 BEAR_JOIN_PLUS_ICON,
                 SearchConfig.builder()
                         .withThreshold(90)
                         .withMaxAttempts(2)
+                        .withMaxResults(8)
                         .build());
 
-        if (!plusIcon.isFound()) {
-            logWarning(routineLogBearTrapLine("Zero joinable rallies detected (plus icon not present)"));
+        BufferedImage warFrame = ImageConverter.toBufferedImage(emuManager.captureScreen(EMULATOR_NUMBER));
+        ImageSearchResultData plusIcon = firstGreenJoinPlus(warFrame, plusCandidates);
+
+        if (plusIcon == null) {
+            logInfo(routineLogBearTrapLine(
+                    "No joinable rallies with an active green '+' button right now (candidates="
+                            + (plusCandidates == null ? 0 : plusCandidates.size()) + ")."));
+            navigationHelper.ensureCorrectScreenLocation(LaunchPoint.ANY);
+            return;
+        }
+
+        tapInside(plusIcon.getPoint(), plusIcon.getPoint(), 1, 100);
+        sleepTask(500);
+
+        // Verify the join formation/deploy screen actually opened before tapping any flag.
+        // Tapping a flag while still on the War screen hits the rally card or Solo tab.
+        ImageSearchResultData deployBeforeFlag = templateSearchHelper.locatePattern(
+                BEAR_DEPLOY_BUTTON,
+                SearchConfig.builder()
+                        .withThreshold(90)
+                        .withMaxAttempts(2)
+                        .build());
+        if (!deployBeforeFlag.isFound()) {
+            logInfo(routineLogBearTrapLine(
+                    "Join formation screen did not open after tapping '+' (rally may be full, already joined, or marching); skipping."));
             navigationHelper.ensureCorrectScreenLocation(LaunchPoint.ANY);
             return;
         }
@@ -787,17 +862,12 @@ private void manageJoinRallies(int freeMarches) {
         int selectedFlag = resolveNextJoinFlag();
         logInfo(routineLogBearTrapLine("Joining rally with flag #" + selectedFlag + " (rotation: " + joinFlags + ")"));
 
-        tapInside(plusIcon.getPoint(), plusIcon.getPoint(), 1, 100);
-        sleepTask(300);
-
-
         if (!marchHelper.selectFlag(selectedFlag)) {
             logWarning(routineLogBearTrapLine(
                     "Configured join formation #" + selectedFlag + " is unavailable; cancelling this join"));
             pressBack();
             return;
         }
-
 
         ImageSearchResultData deploy = templateSearchHelper.locatePattern(
                 BEAR_DEPLOY_BUTTON,
@@ -811,10 +881,34 @@ private void manageJoinRallies(int freeMarches) {
         } else {
             tapInside(deploy);
             sleepTask(500);
-
         }
 
         navigationHelper.ensureCorrectScreenLocation(LaunchPoint.ANY);
+    }
+
+static ImageSearchResultData firstGreenJoinPlus(BufferedImage frame, List<ImageSearchResultData> candidates) {
+        if (frame == null || candidates == null) {
+            return null;
+        }
+        for (ImageSearchResultData candidate : candidates) {
+            if (isGreenJoinPlus(frame, candidate)) {
+                return candidate;
+            }
+        }
+        return null;
+    }
+
+static boolean isGreenJoinPlus(BufferedImage frame, ImageSearchResultData hit) {
+        if (frame == null || hit == null || !hit.isFound() || hit.getPoint() == null) {
+            return false;
+        }
+        AreaData matchedArea = hit.getMatchedArea();
+        AreaData area = matchedArea != null ? matchedArea : AreaData.of(
+                Math.max(0, hit.getPoint().getX() - 28),
+                Math.max(0, hit.getPoint().getY() - 28),
+                Math.min(frame.getWidth() - 1, hit.getPoint().getX() + 28),
+                Math.min(frame.getHeight() - 1, hit.getPoint().getY() + 28));
+        return PixelStats.count(frame, area, GameColors::isVividGreen) >= JOIN_PLUS_GREEN_PIXEL_MIN;
     }
 
 private void logTrapTimingFlow(TrapTimingShape timing) {
@@ -967,6 +1061,10 @@ private void enablePetsFlow() {
     }
 
 private long scanMarchTime() {
+        long travelSeconds = deploymentHelper.readTravelTimeSeconds();
+        if (travelSeconds > 0) {
+            return travelSeconds;
+        }
         Duration marchingTime = durationHelper.attemptRecognition(
                 MARCH_TIME_OCR_TL_MS,
                 MARCH_TIME_OCR_BR_MS,

@@ -16,6 +16,7 @@ import java.time.*;
 import java.time.temporal.ChronoUnit;
 import java.util.*;
 import java.util.List;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.regex.Pattern;
 import java.util.stream.Stream;
 import static dev.frostguard.api.configs.ConfigurationKeyEnum.*;
@@ -950,8 +951,11 @@ private QueueSlot inspectForStateKeywords(
                         return new QueueSlot(troopType, QueueMood.IDLE, null);
                     }
 
-                    if (lowerText.contains("upgrading") || lowerText.contains("upgrade")) {
-                        logInfo(routineLogTrainingLine(troopType + " queue is UPGRADING"));
+                    if (lowerText.contains("upgrading") || lowerText.contains("upgrade")
+                            || lowerText.contains("upgrad") || lowerText.contains("gradin")) {
+                        LocalDateTime cooldownUntil = recordBuildingUpgradingCooldown(troopType);
+                        logInfo(routineLogTrainingLine(troopType + " queue is UPGRADING; skipping until "
+                                + cooldownUntil.format(DATETIME_FORMATTER)));
                         return new QueueSlot(troopType, QueueMood.UPGRADING, null);
                     }
 
@@ -1293,6 +1297,12 @@ private boolean manageSoonReadyQueue(List<QueueSlot> queues) {
         return false;
     }
 
+    private static final long DEFAULT_BUILDING_UPGRADE_COOLDOWN_MINUTES = 30L;
+    private static final Map<String, LocalDateTime> UPGRADING_BUILDING_COOLDOWNS = new ConcurrentHashMap<>();
+    private static final OcrSettingsData UNFILTERED_ALPHA_SETTINGS = OcrSettingsData.builder()
+            .setAllowedChars("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ")
+            .build();
+
 private boolean isReservedForConstruction(TroopTypeShape type) {
         return reservationUntil(type).isPresent();
     }
@@ -1303,9 +1313,43 @@ private Optional<LocalDateTime> reservationUntil(TroopTypeShape type) {
             case LANCER -> ConstructionBlockerRegistry.Consumer.LANCER;
             case MARKSMAN -> ConstructionBlockerRegistry.Consumer.MARKSMAN;
         };
-        return ConstructionBlockerRegistry.reservationFor(profile, consumer)
+        Optional<LocalDateTime> registryLock = ConstructionBlockerRegistry.reservationFor(profile, consumer)
                 .map(ConstructionBlockerRegistry.Reservation::retryAt)
                 .map(this::normalizeConstructionRetry);
+        Optional<LocalDateTime> detectedUpgrade = upgradingCooldownUntil(type);
+        if (registryLock.isPresent() && detectedUpgrade.isPresent()) {
+            return Optional.of(registryLock.get().isAfter(detectedUpgrade.get())
+                    ? registryLock.get() : detectedUpgrade.get());
+        }
+        return registryLock.isPresent() ? registryLock : detectedUpgrade;
+    }
+
+private String buildingCooldownKey(TroopTypeShape type) {
+        long profileId = profile != null && profile.getId() != null ? profile.getId() : -1L;
+        return profileId + ":" + type.name();
+    }
+
+private Optional<LocalDateTime> upgradingCooldownUntil(TroopTypeShape type) {
+        String key = buildingCooldownKey(type);
+        LocalDateTime until = UPGRADING_BUILDING_COOLDOWNS.get(key);
+        if (until == null) {
+            return Optional.empty();
+        }
+        if (!until.isAfter(LocalDateTime.now())) {
+            UPGRADING_BUILDING_COOLDOWNS.remove(key, until);
+            return Optional.empty();
+        }
+        return Optional.of(until);
+    }
+
+private LocalDateTime recordBuildingUpgradingCooldown(TroopTypeShape type) {
+        LocalDateTime now = LocalDateTime.now();
+        LocalDateTime fallback = now.plusMinutes(DEFAULT_BUILDING_UPGRADE_COOLDOWN_MINUTES);
+        LocalDateTime until = nextCityBuildRun()
+                .filter(candidate -> candidate.isAfter(now.plusMinutes(UPGRADING_RESCHEDULE_MINUTES_VALUE)))
+                .orElse(fallback);
+        UPGRADING_BUILDING_COOLDOWNS.put(buildingCooldownKey(type), until);
+        return until;
     }
 
 private LocalDateTime normalizeConstructionRetry(LocalDateTime retryAt) {
@@ -1382,20 +1426,58 @@ private boolean pressEventsButton() {
         return true;
     }
 
+private AreaData resolveDynamicQueueArea(AreaData fallbackArea, TroopTypeShape troopType) {
+        RawImageData frame = emuManager.peekLastFrame(EMULATOR_NUMBER);
+        if (frame == null) {
+            return fallbackArea;
+        }
+        TemplatesEnum icon = switch (troopType) {
+            case INFANTRY -> dev.frostguard.engine.nav.SidebarDestination.INFANTRY_CAMP.rowIcon();
+            case LANCER -> dev.frostguard.engine.nav.SidebarDestination.LANCER_CAMP.rowIcon();
+            case MARKSMAN -> dev.frostguard.engine.nav.SidebarDestination.MARKSMAN_CAMP.rowIcon();
+        };
+        ImageSearchResultData hit = locateSidebarTroopIcon(frame, icon);
+        if (hit != null && hit.isFound() && hit.getPoint() != null) {
+            int centerY = hit.getPoint().getY();
+            return new AreaData(
+                    new PointData(161, Math.max(0, centerY - 15)),
+                    new PointData(289, Math.min(1279, centerY + 25)));
+        }
+        return fallbackArea;
+    }
+
+private ImageSearchResultData locateSidebarTroopIcon(RawImageData frame, TemplatesEnum icon) {
+        return emuManager.locatePattern(
+                EMULATOR_NUMBER,
+                frame,
+                icon,
+                dev.frostguard.engine.nav.CommonGameAreas.SIDEBAR_ROW_ICON_COLUMN.topLeft(),
+                dev.frostguard.engine.nav.CommonGameAreas.SIDEBAR_ROW_ICON_COLUMN.bottomRight(),
+                85);
+    }
+
 private QueueSlot inspectQueueState(AreaData queueArea, TroopTypeShape troopType) {
-        OcrSettingsData[] settingsToTry = {
+        AreaData effectiveArea = resolveDynamicQueueArea(queueArea, troopType);
+        if (effectiveArea == null) {
+            logWarning(routineLogTrainingLine("Could not locate " + troopType.name() + " row in sidebar"));
+            return new QueueSlot(troopType, QueueMood.UNKNOWN, null);
+        }
+        OcrSettingsData[] keywordSettings = {
                 WHITE_SETTINGS,
-                WHITE_NUMBERS,
                 ORANGE_SETTINGS,
-                GREEN_TEXT_SETTINGS
+                GREEN_TEXT_SETTINGS,
+                UNFILTERED_ALPHA_SETTINGS
         };
 
-        QueueSlot stateInfo = inspectForStateKeywords(queueArea, troopType, settingsToTry);
+        QueueSlot stateInfo = inspectForStateKeywords(effectiveArea, troopType, keywordSettings);
         if (stateInfo != null) {
             return stateInfo;
         }
 
-        return inspectForTrainingTime(queueArea, troopType, settingsToTry);
+        OcrSettingsData[] durationSettings = {
+                WHITE_DURATION
+        };
+        return inspectForTrainingTime(effectiveArea, troopType, durationSettings);
     }
 
 private void dismissPopupsFlow() {
@@ -1456,6 +1538,15 @@ private List<QueueSlot> inspectAllQueues() {
             for (int i = 0; i < queuesToCheck.size(); i++) {
                 AreaData queueArea = queuesToCheck.get(i);
                 TroopTypeShape troopType = enabledTroopTypes.get(i);
+
+                Optional<LocalDateTime> cooldownUntil = reservationUntil(troopType);
+                if (cooldownUntil.isPresent()) {
+                    logInfo(routineLogTrainingLine("Skipping " + troopType.name()
+                            + " queue inspection (building upgrading until "
+                            + cooldownUntil.get().format(DATETIME_FORMATTER) + ")"));
+                    result.add(new QueueSlot(troopType, QueueMood.UPGRADING, null));
+                    continue;
+                }
 
                 logInfo(routineLogTrainingLine("Analyzing queue for " + troopType.name()));
                 QueueSlot queueInfo = inspectQueueState(queueArea, troopType);

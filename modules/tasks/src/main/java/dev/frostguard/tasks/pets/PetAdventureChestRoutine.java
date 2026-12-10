@@ -395,7 +395,7 @@ public class PetAdventureChestRoutine extends DelayedTask {
 			}
 
 			@Override
-			public void tapPoint(PointData point) {
+			public void tapControl(PointData point) {
 				tapInside(point, point);
 			}
 
@@ -422,6 +422,20 @@ public class PetAdventureChestRoutine extends DelayedTask {
 							new PointData(80, 980),
 							new PointData(640, 1040),
 							dev.frostguard.engine.nav.CommonOCRSettings.PET_POWER_HINT_SETTINGS,
+							true);
+				} catch (Exception exception) {
+					return "";
+				}
+			}
+
+			@Override
+			public String readInAdventureSubtitle() {
+				try {
+					return emuManager.readText(
+							EMULATOR_NUMBER,
+							new PointData(220, 290),
+							new PointData(500, 355),
+							dev.frostguard.engine.nav.CommonOCRSettings.BUTTON_LABEL_SETTINGS,
 							true);
 				} catch (Exception exception) {
 					return "";

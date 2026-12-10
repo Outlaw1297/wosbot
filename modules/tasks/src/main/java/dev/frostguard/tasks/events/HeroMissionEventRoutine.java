@@ -25,6 +25,7 @@ import dev.frostguard.engine.helper.NavigationHelper.EventMenu;
 import dev.frostguard.engine.helper.NavigationHelper.EventMenuOpenResult;
 import dev.frostguard.engine.helper.TemplateSearchHelper.SearchConfig;
 import dev.frostguard.engine.helper.DeploymentHelper;
+import dev.frostguard.api.domain.MarchSlotState;
 import dev.frostguard.tasks.diagnostics.TaskDiagnosticSnapshots;
 import dev.frostguard.tasks.diagnostics.TaskControlSignals;
 
@@ -166,7 +167,20 @@ public class HeroMissionEventRoutine extends DelayedTask {
             return;
         }
 
+        if (!hasIdleMarchQueue()) {
+            LocalDateTime retryAt = LocalDateTime.now().plusMinutes(5);
+            logInfo("No idle march queue available for Hero's Mission rally. Retrying at "
+                    + retryAt.format(DATETIME_FORMATTER) + ".");
+            reschedule(retryAt);
+            return;
+        }
+
         rallyReaper();
+    }
+
+    boolean hasIdleMarchQueue() {
+        List<MarchSlotState> marchQueue = marchHelper.readMarchQueue();
+        return marchQueue.isEmpty() || marchQueue.stream().anyMatch(MarchSlotState::isIdle);
     }
 
     ImageSearchResultData findTraceButton() {

@@ -53,7 +53,7 @@ public final class CommonGameAreas {
     // tappable chrome is the top-left circle including its ring.
     public static final AreaData PROFILE_AVATAR        = region(0, 1, 92, 78);
     // The can and stamina value remain in this HUD band in both City and World.
-    public static final AreaData HUD_STAMINA_ENTRY     = region(8, 101, 105, 126);
+    public static final AreaData HUD_STAMINA_ENTRY     = region(24, 100, 82, 112);
     // City Bonus entry under the Chief avatar on Home/World (720x1280).
     public static final AreaData CITY_BONUS_ENTRY      = region(1, 110, 70, 175);
     public static final AreaData CITY_BONUS_TITLE_AREA = region(70, 15, 320, 75);

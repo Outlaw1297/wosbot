@@ -18,7 +18,6 @@ import dev.frostguard.tasks.diagnostics.TaskDiagnosticSnapshots;
 import dev.frostguard.vision.convert.GameTimeUtils;
 import java.time.Duration;
 import java.time.LocalDateTime;
-import java.util.ArrayList;
 import java.util.EnumMap;
 import java.util.EnumSet;
 import java.util.List;
@@ -56,9 +55,23 @@ public class ExpertSkillTrainingRoutine extends DelayedTask {
 
     @Override
     protected void execute() {
-        List<PriorityItemData> enabledPriorities = PriorityConfigResolver.activeRankings(
-                profile,
-                ConfigurationKeyEnum.EXPERT_SKILL_TRAINING_PRIORITIES_STRING);
+        String rawPriorities = profile.getConfig(
+                ConfigurationKeyEnum.EXPERT_SKILL_TRAINING_PRIORITIES_STRING, String.class);
+        List<PriorityItemData> enabledPriorities;
+        if (rawPriorities == null || rawPriorities.isBlank()) {
+            // The UI displays all ExpertSkillItemEnum entries checked by default without
+            // persisting until the user reorders or toggles a row.
+            ExpertSkillItemEnum[] all = ExpertSkillItemEnum.values();
+            enabledPriorities = new java.util.ArrayList<>(all.length);
+            for (int i = 0; i < all.length; i++) {
+                enabledPriorities.add(new PriorityItemData(
+                        all[i].getIdentifier(), all[i].getDisplayName(), i + 1, true));
+            }
+        } else {
+            enabledPriorities = PriorityConfigResolver.activeRankings(
+                    profile,
+                    ConfigurationKeyEnum.EXPERT_SKILL_TRAINING_PRIORITIES_STRING);
+        }
 
         if (enabledPriorities.isEmpty()) {
             logWarning("No enabled priorities found for expert skill training. Disabling task.");
@@ -121,7 +134,6 @@ public class ExpertSkillTrainingRoutine extends DelayedTask {
         logInfo("Searching Expert List for portraits.");
 
         Map<ExpertListLocator.Expert, PointData> expertListPortraits = new EnumMap<>(ExpertListLocator.Expert.class);
-        List<PortraitHit> discovered = new ArrayList<>();
 
         for (ExpertListLocator.Expert expert : ExpertListLocator.Expert.values()) {
             TemplatesEnum portrait = listPortraitTemplate(expert);
@@ -133,7 +145,6 @@ public class ExpertSkillTrainingRoutine extends DelayedTask {
                             .withArea(EXPERT_LIST_PORTRAIT_AREA)
                             .build());
             if (hit.isFound() && hit.getPoint() != null) {
-                discovered.add(new PortraitHit(expert, hit.getPoint()));
                 expertListPortraits.put(expert, hit.getPoint());
                 Integer hint = ExpertListLocator.preferredSlotHint(expert);
                 logInfo(expert + " portrait is on Expert List at ("
@@ -145,14 +156,7 @@ public class ExpertSkillTrainingRoutine extends DelayedTask {
             }
         }
 
-        List<ExpertListLocator.Expert> expertsOrderList = ExpertListLocator.orderByGridPosition(
-                discovered,
-                hit -> hit.point().getX(),
-                hit -> hit.point().getY()).stream()
-                .map(PortraitHit::expert)
-                .toList();
-
-        if (expertsOrderList.isEmpty()) {
+        if (expertListPortraits.isEmpty()) {
             LocalDateTime retryAt = ExpertSkillSchedule.emptyListPark(LocalDateTime.now());
             String snapshot = TaskDiagnosticSnapshots.capture(
                     emuManager, EMULATOR_NUMBER, "expertskilltraining", "list-empty");
@@ -164,6 +168,7 @@ public class ExpertSkillTrainingRoutine extends DelayedTask {
         }
 
         ExpertListLocator.Expert currentExpert = null;
+        boolean expertListOpen = true;
         boolean skillsTabOpen = false;
         Set<ExpertListLocator.Expert> badgeFailedExperts = EnumSet.noneOf(ExpertListLocator.Expert.class);
         boolean badgeMissSnapshotTaken = false;
@@ -186,37 +191,28 @@ public class ExpertSkillTrainingRoutine extends DelayedTask {
             logInfo("Training skill: " + priorityItem.getName() + " for expert: " + expert);
 
             if (currentExpert == null || !currentExpert.equals(expert)) {
-                if (currentExpert == null) {
-                    PointData listPortrait = expertListPortraits.get(expert);
-                    if (listPortrait == null) {
-                        logInfo("Expert List has no portrait for " + expert + ". Skipping "
-                                + priorityItem.getName() + ".");
-                        continue;
-                    }
-                    logInfo("Selecting " + expert + " from Expert List at ("
-                            + listPortrait.getX() + ", " + listPortrait.getY() + ").");
-                    tapNear(listPortrait);
-                    sleepTask(1000);
-                    skillsTabOpen = false;
-                } else {
-                    int tapsNeeded = calculateTapsToReach(currentExpert, expert, expertsOrderList);
-                    if (tapsNeeded < 0) {
-                        logInfo("Could not plan navigation from " + currentExpert + " to " + expert
-                                + ". Skipping " + priorityItem.getName() + ".");
-                        continue;
-                    }
-                    if (tapsNeeded > 0) {
-                        logInfo("Moving from " + currentExpert + " to " + expert + " - tapping "
-                                + tapsNeeded + " time(s)");
-                        for (int i = 0; i < tapsNeeded; i++) {
-                            tapNear(new PointData(671, 650));
-                            sleepTask(300);
-                        }
-                        skillsTabOpen = false;
-                    } else {
-                        logInfo("Already at expert: " + expert);
-                    }
+                PointData listPortrait = expertListPortraits.get(expert);
+                if (listPortrait == null) {
+                    logInfo("Expert List has no portrait for " + expert + ". Skipping "
+                            + priorityItem.getName() + ".");
+                    continue;
                 }
+                if (!expertListOpen) {
+                    // Skills tab has no carousel arrows (tapping (671,650) hits the skill card);
+                    // back out to the Expert lobby and reopen Expert List to select the next expert.
+                    logInfo("Switching from " + currentExpert + " to " + expert + " via Expert List.");
+                    pressBack();
+                    sleepTask(600);
+                    tapInside(EXPERT_LIST_BUTTON.topLeft(), EXPERT_LIST_BUTTON.bottomRight(), 1, 800);
+                    expertListOpen = true;
+                    skillsTabOpen = false;
+                }
+                logInfo("Selecting " + expert + " from Expert List at ("
+                        + listPortrait.getX() + ", " + listPortrait.getY() + ").");
+                tapNear(listPortrait);
+                sleepTask(1000);
+                expertListOpen = false;
+                skillsTabOpen = false;
 
                 TemplatesEnum expertBadgeTemplate = getExpertTemplate(skillItem);
                 ImageSearchResultData expertBadgeResult = templateSearchHelper.locatePattern(
@@ -375,29 +371,6 @@ public class ExpertSkillTrainingRoutine extends DelayedTask {
         };
     }
 
-    private int calculateTapsToReach(
-            ExpertListLocator.Expert current,
-            ExpertListLocator.Expert target,
-            List<ExpertListLocator.Expert> availableExperts) {
-        if (current.equals(target)) {
-            return 0;
-        }
-
-        int currentIndex = availableExperts.indexOf(current);
-        int targetIndex = availableExperts.indexOf(target);
-
-        if (currentIndex == -1 || targetIndex == -1) {
-            logWarning("Expert not found in available list. Current: " + current + ", Target: " + target);
-            return -1;
-        }
-
-        int size = availableExperts.size();
-        if (targetIndex > currentIndex) {
-            return targetIndex - currentIndex;
-        }
-        return (size - currentIndex) + targetIndex;
-    }
-
     public record LearningTime(String label, Duration duration) {
         public static final LearningTime TIME_00_10_00 = new LearningTime("00:10:00", Duration.ofMinutes(10));
         public static final LearningTime TIME_02_00_00 = new LearningTime("02:00:00", Duration.ofHours(2));
@@ -419,8 +392,5 @@ public class ExpertSkillTrainingRoutine extends DelayedTask {
             return new AreaData(new PointData(373, 765), new PointData(403, 792));
         }
         throw new IllegalArgumentException("Unknown learning time: " + time);
-    }
-
-    private record PortraitHit(ExpertListLocator.Expert expert, PointData point) {
     }
 }

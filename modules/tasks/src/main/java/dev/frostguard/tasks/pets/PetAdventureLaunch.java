@@ -62,7 +62,7 @@ final class PetAdventureLaunch {
 
         void tap(ImageSearchResultData hit);
 
-        void tapPoint(PointData point);
+        void tapControl(PointData point);
 
         void sleep(long millis);
 
@@ -72,6 +72,11 @@ final class PetAdventureLaunch {
 
         /** OCR of the Select Pet power-requirement strip; empty when unavailable. */
         String readPetPowerHint();
+
+        /** OCR of the "In Adventure" subtitle on the treasure-spot overlay; empty when unavailable. */
+        default String readInAdventureSubtitle() {
+            return "";
+        }
     }
 
     private PetAdventureLaunch() {
@@ -113,7 +118,7 @@ final class PetAdventureLaunch {
         }
 
         host.info("Found " + chestTemplate + ". Attempting to start adventure");
-        host.tapPoint(idle.getPoint());
+        host.tapControl(idle.getPoint());
         host.sleep(500);
 
         ImageSearchResultData selectButton = host.locate(TemplatesEnum.PETS_CHEST_SELECT);
@@ -135,7 +140,8 @@ final class PetAdventureLaunch {
                         "Start control remained visible after the tap", "start-unconfirmed");
             }
             ImageSearchResultData inAdventure = host.locate(TemplatesEnum.PETS_CHEST_IN_ADVENTURE);
-            if (PetAdventureDecisions.inAdventureOverlay(inAdventure)) {
+            if (PetAdventureDecisions.inAdventureOverlay(inAdventure)
+                    || PetAdventureDecisions.inAdventureSubtitle(host.readInAdventureSubtitle())) {
                 host.subtractStamina(STAMINA_PER_CHEST);
                 host.info("Started " + chestTemplate + " adventure (consumed "
                         + STAMINA_PER_CHEST + " stamina)");

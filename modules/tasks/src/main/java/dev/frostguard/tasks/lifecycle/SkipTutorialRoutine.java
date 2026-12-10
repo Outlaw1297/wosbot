@@ -57,6 +57,11 @@ public class SkipTutorialRoutine extends DelayedTask {
     }
 
     @Override
+    public boolean acceptsInjections() {
+        return false;
+    }
+
+    @Override
     protected void execute() {
 
         // Ensure emulator and game are running since InitializeRoutine might have been skipped

@@ -177,6 +177,11 @@ public class InitializeRoutine extends DelayedTask {
 	 * @throws ProfileInReconnectStateException if profile needs reconnection
 	 */
 	@Override
+	public boolean acceptsInjections() {
+		return false;
+	}
+
+	@Override
 	protected void execute() {
 		lastStartupFrame = null;
 		unknownBlockerBackAttempts = 0;
@@ -191,14 +196,14 @@ public class InitializeRoutine extends DelayedTask {
 		trekHubBacks = 0;
 		setRecurring(false);
 
-		emuManager.runStaggeredStartup(EMULATOR_NUMBER, () -> {
+		boolean homeReady = emuManager.runStaggeredStartup(EMULATOR_NUMBER, () -> {
 			ensureEmulatorRunning();
 			ensureGameInstalled();
 			ensureGameRunning();
+			return waitForHomeScreen();
 		});
 
-		// Wait for home screen
-		if (!waitForHomeScreen()) {
+		if (!homeReady) {
 			// A blocking startup state already selected and logged its bounded outcome.
 			return;
 		}

@@ -102,10 +102,13 @@ public final class SidebarNavigator {
             return false;
         }
 
-        if (selectedSection().isEmpty()) {
+        TransitionObservation closed = awaitSection(Optional::isEmpty);
+        if (closed.section().isEmpty()) {
             return true;
         }
-        log.warn("Sidebar stayed open after tapping destination " + destination);
+        log.warn("Sidebar stayed open after tapping destination " + destination
+                + " observed=" + closed.section().map(Enum::name).orElse("unknown")
+                + " checks=" + closed.checks());
         return false;
     }
 
@@ -411,18 +414,26 @@ public final class SidebarNavigator {
         }
 
         if (current.orElse(null) != target) {
-            taps.tapInside(CommonGameAreas.sidebarTab(target), 1, SECTION_SETTLE_MS);
-            TransitionObservation observation = awaitSection(section -> section.orElse(null) == target);
-            current = observation.section();
-            if (current.orElse(null) != target) {
+            for (int tabAttempt = 1; tabAttempt <= 2; tabAttempt++) {
+                taps.tapInside(CommonGameAreas.sidebarTab(target), 1, SECTION_SETTLE_MS);
+                TransitionObservation observation = awaitSection(section -> section.orElse(null) == target);
+                current = observation.section();
+                if (current.orElse(null) == target) {
+                    if (observation.checks() > 1 || tabAttempt > 1) {
+                        log.debug("Sidebar section transition recovered after attempt=" + tabAttempt
+                                + " checks=" + observation.checks() + " requested=" + target);
+                    }
+                    break;
+                }
+                if (tabAttempt == 1 && current.isPresent()) {
+                    log.debug("Sidebar remained on " + current.get() + " after first tap for "
+                            + target + "; retrying tab tap once");
+                    continue;
+                }
                 log.warn("Sidebar section selection failed: requested=" + target
                         + " observed=" + current.map(Enum::name).orElse("closed/unknown")
                         + " checks=" + observation.checks());
                 return false;
-            }
-            if (observation.checks() > 1) {
-                log.debug("Sidebar section transition recovered after checks="
-                        + observation.checks() + " requested=" + target);
             }
         }
 

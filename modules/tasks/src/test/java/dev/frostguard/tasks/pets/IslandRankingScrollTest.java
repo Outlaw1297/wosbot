@@ -75,7 +75,7 @@ class IslandRankingScrollTest {
         }
 
         @Override
-        public void tapPoint(PointData point) {
+        public void tapControl(PointData point) {
         }
 
         @Override

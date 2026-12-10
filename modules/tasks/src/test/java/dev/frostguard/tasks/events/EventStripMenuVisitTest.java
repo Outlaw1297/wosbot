@@ -118,9 +118,10 @@ class EventStripMenuVisitTest {
         probe.respond(EventMenuOpenResult.TAB_ABSENT);
         assertEquals(probe.rest(), probe.scheduledAt());
         assertNull(probe.warning());
-        assertTrue(probe.info().contains("Skipping until next UTC day"));
-        assertTrue(probe.info().contains("not completed"));
-        assertTrue(probe.info().contains("snapshot=test"));
+        assertTrue(probe.info().contains("not active"));
+        assertTrue(probe.info().contains("Next check at "));
+        assertFalse(probe.info().contains("snapshot="));
+        assertEquals(0, probe.snapshots);
     }
 
     private static void assertOneExtraVisitThenReset(Probe probe) {
@@ -201,6 +202,11 @@ class EventStripMenuVisitTest {
         EventMenuOpenResult openHeroMenu() {
             menuOpenCount++;
             return EventMenuOpenResult.REACHED;
+        }
+
+        @Override
+        boolean hasIdleMarchQueue() {
+            return true;
         }
 
         @Override
@@ -332,6 +338,7 @@ class EventStripMenuVisitTest {
         private LocalDateTime scheduledAt;
         private String warning;
         private String info;
+        private int snapshots;
 
         private MobilizationProbe() {
             super(account(), TpDailyTaskEnum.ALLIANCE_MOBILIZATION);
@@ -363,6 +370,7 @@ class EventStripMenuVisitTest {
 
         @Override
         protected String diagnosticSnapshot(String type) {
+            snapshots++;
             return "snapshot=test";
         }
 

@@ -16,6 +16,7 @@ import dev.frostguard.api.configs.TemplatesEnum;
 import dev.frostguard.api.configs.TpDailyTaskEnum;
 import dev.frostguard.api.domain.AreaData;
 import dev.frostguard.api.domain.ImageSearchResultData;
+import dev.frostguard.api.domain.OcrSettingsData;
 import dev.frostguard.api.domain.PointData;
 import dev.frostguard.api.domain.AccountDescriptor;
 import dev.frostguard.engine.schedule.DelayedTask;
@@ -43,10 +44,10 @@ public class TundraTruckEventRoutine extends DelayedTask {
 	private static final AreaData REMAINING_TRUCKS_OCR = new AreaData(
 			new PointData(192, 1137),
 			new PointData(552, 1189));
-	/** "Reset in …" sits just above Remaining Departures on My Truck. */
-	private static final AreaData RESET_IN_OCR = new AreaData(
-			new PointData(192, 1085),
-			new PointData(552, 1135));
+	/** "Reset in …" sits just below Remaining Departures on My Truck. */
+	static final AreaData RESET_IN_OCR = new AreaData(
+			new PointData(192, 1190),
+			new PointData(552, 1225));
 	private static final AreaData COUNTDOWN_OCR = new AreaData(
 			new PointData(194, 943),
 			new PointData(345, 976));
@@ -412,7 +413,12 @@ public class TundraTruckEventRoutine extends DelayedTask {
 			String text = readRemainingDeparturesText();
 			TruckCount truckCount = parseTruckCount(text);
 			if (truckCount == null) {
-				dismissEscortDialogIfOpen();
+				if (text != null && text.toLowerCase().contains("raid")) {
+					logInfo("Still on Raid tab ('" + text.trim() + "'); tapping My Truck tab again.");
+					clickMyTrucksTab();
+				} else {
+					dismissEscortDialogIfOpen();
+				}
 				text = readRemainingDeparturesText();
 				truckCount = parseTruckCount(text);
 			}
@@ -490,13 +496,18 @@ public class TundraTruckEventRoutine extends DelayedTask {
 				s -> s);
 	}
 
+	static final OcrSettingsData RESET_IN_OCR_SETTINGS = OcrSettingsData.builder()
+			.textLayout(OcrSettingsData.TextLayout.SINGLE_LINE)
+			.allowedGlyphs("ResetinDd0123456789: ")
+			.build();
+
 	private boolean scheduleFromResetInTimer() {
 		String text = stringHelper.attemptRecognition(
 				RESET_IN_OCR.topLeft(),
 				RESET_IN_OCR.bottomRight(),
 				1,
 				300L,
-				null,
+				RESET_IN_OCR_SETTINGS,
 				s -> !s.isEmpty(),
 				s -> s);
 		LocalDateTime now = LocalDateTime.now();
@@ -511,7 +522,7 @@ public class TundraTruckEventRoutine extends DelayedTask {
 	}
 
 	static TruckCount parseTruckCount(String text) {
-		if (text == null || text.isBlank()) {
+		if (text == null || text.isBlank() || text.toLowerCase().contains("raid")) {
 			return null;
 		}
 		Matcher matcher = TRUCK_COUNT_PATTERN.matcher(text);
@@ -831,6 +842,9 @@ public class TundraTruckEventRoutine extends DelayedTask {
 			logWarning("Right return time is known but the left slot is unknown; rechecking at "
 					+ nextSchedule.format(DATETIME_FORMATTER) + "; " + snapshot + ".");
 		} else {
+			if (scheduleFromResetInTimer()) {
+				return;
+			}
 			nextSchedule = now.plusMinutes(5);
 			String snapshot = TaskDiagnosticSnapshots.capture(
 					emuManager, EMULATOR_NUMBER, "tundratruck", "return-timers");

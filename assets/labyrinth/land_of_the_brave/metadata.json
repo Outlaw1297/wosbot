@@ -1,0 +1,15 @@
+{
+    "building_id":  "land_of_the_brave",
+    "notes":  "Prefer genuine in-game crops in crops/ as primary references; guide_reference.png is a secondary structural reference.",
+    "guide_source":  "crops/guide_reference.png",
+    "ingame_aliases":  [
+                           "Land of the Brave",
+                           "Land of Heroes"
+                       ],
+    "canonical_resolution":  {
+                                 "height":  1280,
+                                 "width":  720
+                             },
+    "primary_source":  "crops/ingame_primary.png",
+    "building_name":  "Land of the Brave"
+}
