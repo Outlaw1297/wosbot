@@ -41,7 +41,13 @@ jobs:
           # This fork never received Shederator's Stable tag refs. The tagged
           # commits are already ancestors of this history. The baseline check
           # compares the Maven revision with the latest reachable vX.Y.Z tag.
-          git fetch --force https://github.com/Shederator/wosbot.git \
+          # actions/checkout persists this job's token as
+          # http.https://github.com/.extraheader, which matches every
+          # github.com URL. GitHub rejects that token for the public upstream
+          # repository instead of serving the tags anonymously, so clear it
+          # for this fetch only.
+          git -c http.https://github.com/.extraheader= \
+            fetch --force https://github.com/Shederator/wosbot.git \
             'refs/tags/v*:refs/tags/v*'
           echo "Local v* tags after fetch:"
           git tag --list 'v*'

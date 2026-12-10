@@ -35,6 +35,7 @@ class ChannelPackagingTest(unittest.TestCase):
         self.assertIn("fetch-tags: true", ci)
         self.assertIn("https://github.com/Shederator/wosbot.git", ci)
         self.assertIn("refs/tags/v*:refs/tags/v*", ci)
+        self.assertIn("git -c http.https://github.com/.extraheader=", ci)
         self.assertLess(
             ci.index("Fetch upstream Stable tags"),
             ci.index("verify_development_version.py"))
@@ -50,6 +51,7 @@ class ChannelPackagingTest(unittest.TestCase):
         self.assertIn("--expected-stable $env:VERSION", nightly)
         self.assertIn("fetch-tags: true", nightly)
         self.assertIn("https://github.com/Shederator/wosbot.git", nightly)
+        self.assertIn("git -c http.https://github.com/.extraheader=", nightly)
         self.assertLess(
             nightly.index("Fetch upstream Stable tags"),
             nightly.index("verify_development_version.py"))

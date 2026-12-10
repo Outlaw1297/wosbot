@@ -64,7 +64,13 @@ jobs:
           # A Stable publish calls verify_development_version.py. This fork
           # does not carry Shederator's vX.Y.Z tag refs, so fetch them before
           # that check. The tagged commits are already in this history.
-          git fetch --force https://github.com/Shederator/wosbot.git \
+          # actions/checkout persists this job's token as
+          # http.https://github.com/.extraheader, which matches every
+          # github.com URL. GitHub rejects that token for the public upstream
+          # repository instead of serving the tags anonymously, so clear it
+          # for this fetch only. Nightly publishes run this step too.
+          git -c http.https://github.com/.extraheader= \
+            fetch --force https://github.com/Shederator/wosbot.git \
             'refs/tags/v*:refs/tags/v*'
           echo "Local v* tags after fetch:"
           git tag --list 'v*'
