@@ -8,6 +8,7 @@ import dev.frostguard.engine.schedule.DelayedTask;
 import dev.frostguard.engine.schedule.LaunchPoint;
 import dev.frostguard.engine.service.ConfigService;
 import dev.frostguard.engine.service.TaskManagementService;
+import dev.frostguard.tasks.diagnostics.TaskControlSignals;
 import dev.frostguard.vision.convert.GameTimeUtils;
 import dev.frostguard.vision.convert.RegexNumberParser;
 import dev.frostguard.vision.ocr.ResilientOcrExecutor;
@@ -1349,12 +1350,52 @@ private Optional<LocalDateTime> upgradingCooldownUntil(TroopTypeShape type) {
 
 private LocalDateTime recordBuildingUpgradingCooldown(TroopTypeShape type) {
         LocalDateTime now = LocalDateTime.now();
-        LocalDateTime fallback = now.plusMinutes(DEFAULT_BUILDING_UPGRADE_COOLDOWN_MINUTES);
-        LocalDateTime until = nextCityBuildRun()
-                .filter(candidate -> candidate.isAfter(now.plusMinutes(UPGRADING_RESCHEDULE_MINUTES_VALUE)))
-                .orElse(fallback);
+        Duration campRemaining = readCampUpgradeRemaining(type);
+        LocalDateTime until = buildingUpgradeCooldown(now, campRemaining, nextCityBuildRun().orElse(null));
         UPGRADING_BUILDING_COOLDOWNS.put(buildingCooldownKey(type), until);
         return until;
+    }
+
+    /**
+     * The camp's own countdown is ground truth for when training can resume.
+     * Without it, wait for the next City Upgrade visit, which used to be the
+     * only signal and could leave a camp idle for hours after it finished.
+     */
+    static LocalDateTime buildingUpgradeCooldown(LocalDateTime now, Duration campRemaining, LocalDateTime cityBuildRun) {
+        if (campRemaining != null) {
+            return now.plus(campRemaining).plus(CampUpgradeRow.SETTLE);
+        }
+        if (cityBuildRun != null && cityBuildRun.isAfter(now.plusMinutes(UPGRADING_RESCHEDULE_MINUTES_VALUE))) {
+            return cityBuildRun;
+        }
+        return now.plusMinutes(DEFAULT_BUILDING_UPGRADE_COOLDOWN_MINUTES);
+    }
+
+private Duration readCampUpgradeRemaining(TroopTypeShape type) {
+        for (CampUpgradeRow row : CampUpgradeRow.ROWS) {
+            try {
+                String title = emuManager.readText(EMULATOR_NUMBER,
+                        row.title().topLeft(), row.title().bottomRight(), PALE_BLUE_TITLE, true);
+                if (!CampUpgradeRow.titleNamesCamp(title, type.name())) {
+                    continue;
+                }
+                String timer = emuManager.readText(EMULATOR_NUMBER,
+                        row.timer().topLeft(), row.timer().bottomRight(), WHITE_DAY_DURATION, true);
+                Duration remaining = BuildingQueueTimer.parse(timer);
+                logInfo(routineLogTrainingLine(type + " camp upgrade row '" + title.trim() + "' timer '"
+                        + (timer == null ? "" : timer.trim()) + "' -> "
+                        + (remaining == null ? "unreadable" : GameTimeUtils.formatDuration(remaining))));
+                return remaining;
+            } catch (Exception e) {
+                TaskControlSignals.rethrowControlSignal(e);
+                logWarning(routineLogTrainingLine("Could not read Building Queue row for " + type
+                        + " camp upgrade: " + e.getMessage()));
+                return null;
+            }
+        }
+        logInfo(routineLogTrainingLine(type + " camp upgrade is not in the visible Building Queue rows;"
+                + " waiting for City Upgrade instead"));
+        return null;
     }
 
 private LocalDateTime normalizeConstructionRetry(LocalDateTime retryAt) {

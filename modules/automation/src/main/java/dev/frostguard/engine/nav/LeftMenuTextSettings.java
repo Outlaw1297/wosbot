@@ -30,6 +30,16 @@ public final class LeftMenuTextSettings {
                     .setTextColor(new Color(243, 59, 59))
                     .build();
 
+    // Pale blue row titles such as "Infantry Camp Upgrading"; the white
+    // alphabetic preset drops most of these glyphs.
+    public static final OcrSettingsData PALE_BLUE_TITLE =
+            OcrSettingsData.builder()
+                    .textLayout(OcrSettingsData.TextLayout.SINGLE_LINE)
+                    .setRemoveBackground(true)
+                    .setTextColor(new Color(205, 235, 250))
+                    .setAllowedChars(LETTERS + " ")
+                    .build();
+
     // numeric readers
     public static final OcrSettingsData WHITE_DURATION =
             numericPreset("0123456789:d");
