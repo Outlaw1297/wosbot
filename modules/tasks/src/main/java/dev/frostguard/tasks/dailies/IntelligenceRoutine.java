@@ -1938,11 +1938,12 @@ private void handleBeast(ImageSearchResultData beast) {
 					ocrBottomRight = new PointData(320, 370);
 				}
 			}
+			// Marching N/N needs digits; letter-only button OCR drops the counts.
 			String text = emuManager.readText(
 					EMULATOR_NUMBER,
 					ocrTopLeft,
 					ocrBottomRight,
-					CommonOCRSettings.BUTTON_LABEL_SETTINGS,
+					CommonOCRSettings.COUNT_TEXT_SETTINGS,
 					true);
 			return text == null ? "" : text.trim();
 		} catch (Exception ignored) {

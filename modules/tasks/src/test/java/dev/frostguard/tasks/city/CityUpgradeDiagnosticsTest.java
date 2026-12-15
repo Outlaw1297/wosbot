@@ -33,8 +33,11 @@ class CityUpgradeDiagnosticsTest {
         assertTrue(diagnostics.retain(() -> store, CityUpgradeDiagnosticsTest::frame, "root-recovery-failed")
                 .contains("snapshotBasis=best-effort-fresh-capture"));
         Path activityDirectory = store.directory().resolve("cityupgrade");
-        try (var files = Files.list(activityDirectory)) {
-            List<String> names = files.map(path -> path.getFileName().toString()).sorted().toList();
+        try (var files = Files.walk(activityDirectory)) {
+            List<String> names = files.filter(Files::isRegularFile)
+                    .map(path -> path.getFileName().toString())
+                    .sorted()
+                    .toList();
             assertEquals(2, names.size());
             assertTrue(names.stream().anyMatch(name -> name.contains("control-not-recognized")));
             assertTrue(names.stream().anyMatch(name -> name.contains("root-recovery-failed")));

@@ -128,7 +128,8 @@ class NomadicMerchantRoutineTest {
         assertEquals(List.of(0, 1), routine.attemptedSlots);
         assertEquals(1, results.freeResourcesClaimedCount());
         assertEquals(1, results.unconfirmedResourceClaimsCount());
-        assertEquals(1, results.failedActivityActionsCount());
+        // Unconfirmed claims stay on the unconfirmed counter; they are not failed actions.
+        assertEquals(0, results.failedActivityActionsCount());
     }
 
     @Test

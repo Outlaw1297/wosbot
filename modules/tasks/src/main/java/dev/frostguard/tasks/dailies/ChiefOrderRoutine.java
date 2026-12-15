@@ -111,7 +111,7 @@ public ChiefOrderRoutine(AccountDescriptor profile, TpDailyTaskEnum tpTask, Chie
 		}
 	}
 
-	private void returnToCityHome() {
+	protected void returnToCityHome() {
 		try {
 			// ensureCorrectScreenLocation alone can leave the Chief Order shelf open when
 			// Home anchors still match under the overlay; dismiss the shelf explicitly first.

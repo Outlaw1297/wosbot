@@ -304,6 +304,11 @@ class ChiefOrderRoutineTest {
         }
 
         @Override
+        protected void returnToCityHome() {
+            // ShelfProbe covers selection/enact only; Home recovery is out of scope here.
+        }
+
+        @Override
         protected void sleepTask(long millis) {
         }
 
