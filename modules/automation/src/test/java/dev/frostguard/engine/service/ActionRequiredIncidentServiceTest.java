@@ -91,6 +91,8 @@ class ActionRequiredIncidentServiceTest {
                 "logs/snapshot/../../profile-Default.png"));
         String grouped = "logs/snapshot/nomadicmerchant/20260929T001439.393Z-vip-purchase.png";
         assertEquals(grouped, ActionRequiredIncidentService.safeEvidencePath(grouped));
+        String profileGrouped = "logs/snapshot/initialize/shared/20260924T000334.136Z-initialize-blocked.png";
+        assertEquals(profileGrouped, ActionRequiredIncidentService.safeEvidencePath(profileGrouped));
     }
 
     private static ActionRequiredIncidentReport report() {

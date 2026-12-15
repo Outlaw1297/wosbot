@@ -81,11 +81,13 @@ class NavigationHelperIntelPolicyTest {
     void missingShortcutExhaustsThreePassesWithoutTapping() {
         RecordingNavigation navigation = new RecordingNavigation();
         navigation.shortcutFound = false;
+        navigation.intelVerified = false;
 
         assertFalse(navigation.openIntelFromWilderness());
         assertEquals(3, navigation.shortcutSearches);
         assertEquals(0, navigation.shortcutTaps);
-        assertEquals(0, navigation.screenChecks);
+        // Early Intel probe plus one check per absent-shortcut pass.
+        assertEquals(4, navigation.screenChecks);
     }
 
     @Test
@@ -96,29 +98,31 @@ class NavigationHelperIntelPolicyTest {
         assertFalse(navigation.openIntelFromWilderness());
         assertEquals(3, navigation.shortcutSearches);
         assertEquals(3, navigation.shortcutTaps);
-        assertEquals(3, navigation.screenChecks);
+        // Early Intel probe plus one check after each tapped pass.
+        assertEquals(4, navigation.screenChecks);
     }
 
     @Test
     void successfulWildernessOpeningTapsDetectedShortcutOnce() {
         RecordingNavigation navigation = new RecordingNavigation();
+        navigation.intelVerifiedOnCheck = new boolean[] { false, true };
 
         assertTrue(navigation.openIntelFromWilderness());
         assertEquals(1, navigation.shortcutSearches);
         assertEquals(1, navigation.shortcutTaps);
-        assertEquals(1, navigation.screenChecks);
+        assertEquals(2, navigation.screenChecks);
     }
 
     @Test
     void delayedIntelTransitionVerifiedOnNextPassWhenShortcutDisappears() {
         RecordingNavigation navigation = new RecordingNavigation();
         navigation.shortcutFoundOnPass = new boolean[] { true, false, false };
-        navigation.intelVerifiedOnCheck = new boolean[] { false, true };
+        navigation.intelVerifiedOnCheck = new boolean[] { false, false, true };
 
         assertTrue(navigation.openIntelFromWilderness());
         assertEquals(2, navigation.shortcutSearches);
         assertEquals(1, navigation.shortcutTaps);
-        assertEquals(2, navigation.screenChecks);
+        assertEquals(3, navigation.screenChecks);
     }
 
     private static final class RecordingNavigation extends NavigationHelper {
