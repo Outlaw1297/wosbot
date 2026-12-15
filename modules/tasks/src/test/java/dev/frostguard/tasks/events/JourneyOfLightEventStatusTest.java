@@ -17,6 +17,14 @@ class JourneyOfLightEventStatusTest {
     void requiresQueueControlsAlongsideEventTitleToRecognizeActiveState() {
         assertEquals(JourneyOfLightEventStatus.ACTIVE,
                 JourneyOfLightEventStatus.classify("Journey of Light", "Employ Expedition Teams"));
+        assertEquals(JourneyOfLightEventStatus.ACTIVE,
+                JourneyOfLightEventStatus.classify("Journey of Light", "Dispatch All Complete All"));
+        assertEquals(JourneyOfLightEventStatus.ACTIVE,
+                JourneyOfLightEventStatus.classify("JourneyofLight", "EmployExpeditionTeams"));
+        assertEquals(JourneyOfLightEventStatus.ACTIVE,
+                JourneyOfLightEventStatus.classify("Journey of Light", "Claim All Claim Claim"));
+        assertEquals(JourneyOfLightEventStatus.ACTIVE,
+                JourneyOfLightEventStatus.classify("Journey of Light", "Claim"));
     }
 
     @Test
@@ -29,6 +37,8 @@ class JourneyOfLightEventStatusTest {
     void doesNotTreatTransientDispatchBannerAsActiveEvidence() {
         assertEquals(JourneyOfLightEventStatus.UNKNOWN,
                 JourneyOfLightEventStatus.classify("Expedition team dispatched", ""));
+        assertEquals(JourneyOfLightEventStatus.UNKNOWN,
+                JourneyOfLightEventStatus.classify("Journey of Light", "Expedition team dispatched"));
     }
 
     @Test

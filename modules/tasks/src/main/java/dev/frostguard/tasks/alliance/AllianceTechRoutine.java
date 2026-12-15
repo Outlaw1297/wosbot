@@ -78,7 +78,7 @@ public AllianceTechRoutine(AccountDescriptor profile, TpDailyTaskEnum tpDailyTas
 		if (!reachTechMenu()) {
 			LocalDateTime retryAt = AllianceTechSchedule.navFailedRetry(LocalDateTime.now());
 			String snapshot = TaskDiagnosticSnapshots.capture(
-					emuManager, EMULATOR_NUMBER, "alliancetech", "nav-failed");
+					emuManager, EMULATOR_NUMBER, "alliancetech", "nav-failed", profile);
 			logWarning(routineLogAllianceTechLine(
 					"Failed to navigate to Alliance Tech menu. Next check at "
 							+ retryAt.format(DATETIME_FORMATTER)
@@ -90,7 +90,7 @@ public AllianceTechRoutine(AccountDescriptor profile, TpDailyTaskEnum tpDailyTas
 		if (!locateDonationButton()) {
 			LocalDateTime retryAt = AllianceTechSchedule.thumbsAbsentPark(LocalDateTime.now());
 			String snapshot = TaskDiagnosticSnapshots.capture(
-					emuManager, EMULATOR_NUMBER, "alliancetech", "thumbs-absent");
+					emuManager, EMULATOR_NUMBER, "alliancetech", "thumbs-absent", profile);
 			logWarning(routineLogAllianceTechLine(
 					"Thumbs-up donation button not found after scanning all Tech trees. Next check at "
 							+ retryAt.format(DATETIME_FORMATTER)

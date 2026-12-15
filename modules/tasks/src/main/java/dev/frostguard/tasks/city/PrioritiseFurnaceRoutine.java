@@ -149,10 +149,17 @@ FurnaceUpgradeHandoff.Outcome attemptFurnaceUpgrade() {
                         result.state.status == QueueMood.IDLE_TEMP);
 
         if (!hasIdleQueue) {
-            logInfo(routineLogPrioritiseFurnaceLine(
-                    "No construction queue is available. The furnace was not checked."));
-            deferBasedOnBusyQueues(queueResults);
-            return FurnaceUpgradeHandoff.Outcome.WAIT;
+            boolean unreadable = queuesUnreadable(queueResults);
+            if (unreadable) {
+                logInfo(routineLogPrioritiseFurnaceLine(
+                        "Construction queues are unreadable. The furnace was not checked; "
+                                + "continuing with left-sidebar upgrades."));
+            } else {
+                logInfo(routineLogPrioritiseFurnaceLine(
+                        "No construction queue is available. The furnace was not checked."));
+                deferBasedOnBusyQueues(queueResults);
+            }
+            return FurnaceUpgradeHandoff.decide(false, false, unreadable);
         }
 
 
@@ -307,7 +314,7 @@ FurnaceUpgradeHandoff.Outcome attemptFurnaceUpgrade() {
         logInfo(routineLogPrioritiseFurnaceLine(
                 "Furnace upgrade was not started."));
         leaveFurnacePanel();
-        return FurnaceUpgradeHandoff.decide(false, true);
+        return FurnaceUpgradeHandoff.decide(false, true, false);
     }
 
 /**
@@ -655,7 +662,7 @@ private void deferBasedOnBusyQueues(List<QueueReadout> queueResults) {
                             + UNREADABLE_QUEUE_RETRY_MINUTES + " minutes at "
                             + rescheduleTime + "; "
                             + TaskDiagnosticSnapshots.capture(
-                                    emuManager, EMULATOR_NUMBER, "cityupgrade", "queues-unreadable")));
+                                    emuManager, EMULATOR_NUMBER, "cityupgrade", "queues-unreadable", profile)));
             return;
         }
 

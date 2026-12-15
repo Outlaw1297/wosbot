@@ -1,5 +1,6 @@
 package dev.frostguard.engine.helper;
 
+import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
@@ -11,10 +12,13 @@ import dev.frostguard.api.domain.AccountDescriptor;
 import dev.frostguard.api.domain.AreaData;
 import dev.frostguard.api.domain.ImageSearchResultData;
 import dev.frostguard.api.domain.PointData;
+import dev.frostguard.api.domain.RawImageData;
 import dev.frostguard.api.domain.OcrSettingsData;
+import dev.frostguard.engine.diagnostics.DiagnosticSnapshotStore;
 import dev.frostguard.engine.emulator.EmulatorController;
 import dev.frostguard.engine.input.TapInteractionService;
 import dev.frostguard.engine.nav.CommonGameAreas;
+import dev.frostguard.engine.nav.SearchConfigConstants;
 import dev.frostguard.engine.service.BotOcrEngine;
 import dev.frostguard.vision.logging.ProfileContextLogger;
 import dev.frostguard.vision.ocr.ResilientOcrExecutor;
@@ -55,6 +59,7 @@ public class CharacterSwitchHelper {
     private final ProfileContextLogger log;
     private final TemplateSearchHelper tpl;
     private final ResilientOcrExecutor<String> ocr;
+    private final AccountDescriptor profile;
     private boolean lastSwitchRequiredReload;
     private boolean lastVerifyUnreadable;
     private ImageSearchResultData readySettingsHit;
@@ -66,6 +71,7 @@ public class CharacterSwitchHelper {
         this.log = new ProfileContextLogger(CharacterSwitchHelper.class, profile);
         this.tpl = new TemplateSearchHelper(emuManager, emulatorNumber, profile);
         this.ocr = new ResilientOcrExecutor<>(new BotOcrEngine(emuManager, emulatorNumber));
+        this.profile = profile;
     }
 
     /** True when the last successful {@link #switchToCharacter} confirmed a real switch. */
@@ -125,12 +131,43 @@ public class CharacterSwitchHelper {
             if (waitForChiefProfileReady()) {
                 return true;
             }
+            RawImageData missFrame = emu.captureScreen(dev);
+            boolean homeVisible = isHomeScreen(missFrame);
             log.warn("Chief Profile did not finish loading before OCR (open attempt "
-                    + attempt + "/" + PROFILE_OPEN_ATTEMPTS + ")");
+                    + attempt + "/" + PROFILE_OPEN_ATTEMPTS + "); homeVisible=" + homeVisible
+                    + "; " + retainProfileOpenMissSnapshot(missFrame));
+            if (!shouldPressBackAfterProfileMiss(homeVisible)) {
+                // Back on the home screen opens the game's "Quit game?" prompt, so retry the avatar tap instead.
+                continue;
+            }
             emu.pressBack(dev);
             sleep(PROFILE_RECOVERY_BACK_SETTLE_MS);
         }
         return false;
+    }
+
+    static boolean shouldPressBackAfterProfileMiss(boolean homeVisible) {
+        return !homeVisible;
+    }
+
+    private boolean isHomeScreen(RawImageData frame) {
+        double threshold = SearchConfigConstants.DEFAULT_SINGLE.getThreshold();
+        return emu.locatePattern(dev, frame, TemplatesEnum.GAME_HOME_FURNACE, threshold).isFound()
+                || emu.locatePattern(dev, frame, TemplatesEnum.GAME_HOME_WORLD, threshold).isFound();
+    }
+
+    private String retainProfileOpenMissSnapshot(RawImageData frame) {
+        try {
+            DiagnosticSnapshotStore store = DiagnosticSnapshotStore.forCurrentWorkspace();
+            if (!store.isEnabled()) {
+                return "snapshot=disabled";
+            }
+            return store.write(frame, "character-switch", profile, "profile-open-miss", Instant.now())
+                    .map(path -> "snapshot=" + path)
+                    .orElse("snapshot=unavailable; reason=write-failed");
+        } catch (RuntimeException failure) {
+            return "snapshot=unavailable; reason=" + failure.getClass().getSimpleName();
+        }
     }
 
     // --- Character switching ---

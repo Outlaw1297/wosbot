@@ -47,13 +47,36 @@ public class ResilientOcrExecutor<R> {
                 throws IOException, OcrException;
     }
 
+    @FunctionalInterface
+    public interface PauseDelayPolicy {
+        long nextPauseMs(long configuredPauseMs, long lastAttemptElapsedMs, int attemptNumber);
+    }
+
+    @FunctionalInterface
+    public interface OcrOutcomeListener {
+        void onAttempt(long elapsedMs, boolean accepted);
+    }
+
+    private static final PauseDelayPolicy FIXED_PAUSE = (configured, elapsed, attempt) -> configured;
+    private static final OcrOutcomeListener NOOP_LISTENER = (elapsed, accepted) -> {};
+
     private final TextExtractor textExtractor;
+    private final PauseDelayPolicy pauseDelayPolicy;
+    private final OcrOutcomeListener outcomeListener;
 
     /**
      * @param textExtractor the recognition back-end to delegate to
      */
     public ResilientOcrExecutor(TextExtractor textExtractor) {
+        this(textExtractor, FIXED_PAUSE, NOOP_LISTENER);
+    }
+
+    public ResilientOcrExecutor(TextExtractor textExtractor,
+                                PauseDelayPolicy pauseDelayPolicy,
+                                OcrOutcomeListener outcomeListener) {
         this.textExtractor = Objects.requireNonNull(textExtractor, "textExtractor required");
+        this.pauseDelayPolicy = pauseDelayPolicy == null ? FIXED_PAUSE : pauseDelayPolicy;
+        this.outcomeListener = outcomeListener == null ? NOOP_LISTENER : outcomeListener;
     }
 
     /**
@@ -81,15 +104,19 @@ public class ResilientOcrExecutor<R> {
         for (int trial = 0; trial < maxAttempts; trial++) {
             checkCancellation();
             log.debug("OCR trial {} / {}", trial + 1, maxAttempts);
+            long attemptStartNs = System.nanoTime();
+            boolean accepted = false;
             try {
                 String raw = textExtractor.extractText(config, upperLeft, lowerRight);
                 checkCancellation();
                 if (raw != null) {
                     if (acceptor.test(raw)) {
+                        accepted = true;
                         log.info("=== OCR Completed === Text: '{}', Match: true, Position: ({},{}) to ({},{})",
                                 raw.trim().replace("\n", " "),
                                 upperLeft.getX(), upperLeft.getY(),
                                 lowerRight.getX(), lowerRight.getY());
+                        outcomeListener.onAttempt((System.nanoTime() - attemptStartNs) / 1_000_000L, true);
                         return transformer.apply(raw);
                     } else if (trial == maxAttempts - 1) {
                         log.info("=== OCR Completed === Text: '{}', Match: false, Position: ({},{}) to ({},{})",
@@ -104,12 +131,21 @@ public class ResilientOcrExecutor<R> {
                 log.warn("OCR trial {} failed: {}", trial + 1, ex.getMessage());
             }
 
+            long attemptElapsedMs = (System.nanoTime() - attemptStartNs) / 1_000_000L;
+            if (!accepted) {
+                outcomeListener.onAttempt(attemptElapsedMs, false);
+            }
+
             if (trial < maxAttempts - 1) {
-                try {
-                    Thread.sleep(pauseMillis);
-                } catch (InterruptedException ie) {
-                    Thread.currentThread().interrupt();
-                    throw new CancellationException("OCR retry interrupted");
+                long effectivePause = Math.max(0L,
+                        pauseDelayPolicy.nextPauseMs(pauseMillis, attemptElapsedMs, trial + 1));
+                if (effectivePause > 0L) {
+                    try {
+                        Thread.sleep(effectivePause);
+                    } catch (InterruptedException ie) {
+                        Thread.currentThread().interrupt();
+                        throw new CancellationException("OCR retry interrupted");
+                    }
                 }
             }
         }

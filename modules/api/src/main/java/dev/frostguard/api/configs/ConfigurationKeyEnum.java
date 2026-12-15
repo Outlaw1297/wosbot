@@ -136,6 +136,17 @@ public enum ConfigurationKeyEnum {
     BEAR_TRAP_JOIN_FLAG_INT                     ("1",       String.class,        ConfigCategory.EVENTS),
     BEAR_TRAP_JOIN_RALLY_BOOL                   ("false",   Boolean.class,       ConfigCategory.EVENTS),
     BEAR_TRAP_JOIN_PRIORITY_BOOL                ("false",   Boolean.class,       ConfigCategory.EVENTS),
+    /**
+     * When true, this account claims the emulator for its Bear Trap window:
+     * earlier schedule for Initialize + recall, slot-priority boost, and
+     * same-emulator yield from a sibling holding the device.
+     */
+    BEAR_TRAP_PRIORITY_SLOT_BOOL                ("false",   Boolean.class,       ConfigCategory.EVENTS),
+    /**
+     * Extra minutes before preparation start when {@link #BEAR_TRAP_PRIORITY_SLOT_BOOL}
+     * is on. Covers Initialize/character switch and march recall headroom.
+     */
+    BEAR_TRAP_PRIORITY_LEAD_MINUTES_INT         ("8",       Integer.class,       ConfigCategory.EVENTS),
     BEAR_TRAP_NUMBER_INT                        ("1",       Integer.class,       ConfigCategory.EVENTS),
     BEAR_TRAP_PREPARATION_TIME_INT              ("10",      Integer.class,       ConfigCategory.EVENTS),
     BEAR_TRAP_RALLY_FLAG_INT                    ("1",       Integer.class,       ConfigCategory.EVENTS),
@@ -174,6 +185,12 @@ public enum ConfigurationKeyEnum {
     HERO_MISSION_EVENT_BOOL                     ("false",   Boolean.class,       ConfigCategory.EVENTS),
     HERO_MISSION_FLAG_INT                       ("0",       Integer.class,       ConfigCategory.EVENTS),
     JOURNEY_OF_LIGHT_BOOL                       ("false",   Boolean.class,       ConfigCategory.EVENTS),
+    /** Spend 2000 gems to unlock the second expedition queue when it still shows Employ. */
+    JOURNEY_OF_LIGHT_UNLOCK_SECOND_QUEUE_BOOL   ("false",   Boolean.class,       ConfigCategory.EVENTS),
+    /** Spend 10000 gems to unlock the third expedition queue when it still shows Employ. */
+    JOURNEY_OF_LIGHT_UNLOCK_THIRD_QUEUE_BOOL    ("false",   Boolean.class,       ConfigCategory.EVENTS),
+    /** On My Treasures, tap blue Assemble controls and confirm up to Max. Does not Enable/open chests. */
+    JOURNEY_OF_LIGHT_ASSEMBLE_CHESTS_BOOL       ("false",   Boolean.class,       ConfigCategory.EVENTS),
     MERCENARY_EVENT_BOOL                        ("false",   Boolean.class,       ConfigCategory.EVENTS),
     MERCENARY_FLAG_INT                          ("0",       Integer.class,       ConfigCategory.EVENTS),
     MYRIAD_BAZAAR_EVENT_BOOL                    ("false",   Boolean.class,       ConfigCategory.EVENTS),
@@ -313,6 +330,12 @@ public enum ConfigurationKeyEnum {
     STOP_BEHAVIOR_TELEGRAM_STRING       ("DO_NOTHING",  String.class,   ConfigCategory.SYSTEM),
     LDPLAYER_PATH_STRING                ("",            String.class,   ConfigCategory.SYSTEM),
     MAX_IDLE_TIME_INT                   ("15",          Integer.class,  ConfigCategory.SYSTEM),
+    /**
+     * When Tips reports the account is logged in on another device, pause every
+     * enabled profile on that emulator for this many minutes. {@code 0} pauses
+     * only the detecting profile (profile reconnect minutes, else 15).
+     */
+    ACCOUNT_ELSEWHERE_LEAVE_ALONE_MINUTES_INT ("0",     Integer.class,  ConfigCategory.SYSTEM),
     MAX_RUNNING_EMULATORS_INT           ("1",           Integer.class,  ConfigCategory.SYSTEM),
     // Added by Shederator | Why: serialize concurrent emulator boots to avoid host freezes when
     // launching 3+ instances at once. Delay (ms) enforced between consecutive emulator launches.
@@ -374,7 +397,9 @@ public enum ConfigurationKeyEnum {
     /* ─────────── debug ─────────── */
 
     DEBUG_BREAK_ON_ERROR_BOOL           ("false",   Boolean.class,  ConfigCategory.SYSTEM),
-    SNAPSHOT_ON_WARNING_BOOL            ("false",   Boolean.class,  ConfigCategory.SYSTEM);
+    SNAPSHOT_ON_WARNING_BOOL            ("false",   Boolean.class,  ConfigCategory.SYSTEM),
+    ADAPTIVE_CALIBRATION_ENABLED_BOOL   ("true",    Boolean.class,  ConfigCategory.SYSTEM),
+    ADAPTIVE_CALIBRATION_TELEMETRY_BOOL ("true",    Boolean.class,  ConfigCategory.SYSTEM);
 
     /* ================================================================
      *  Functional groupings surfaced in the operator panel.

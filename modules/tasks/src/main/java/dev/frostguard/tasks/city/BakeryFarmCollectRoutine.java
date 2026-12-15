@@ -157,7 +157,7 @@ public class BakeryFarmCollectRoutine extends DelayedTask {
 
     protected String captureFailureSnapshot(BakeryFarmCollectFlow.FailureReason reason) {
         return TaskDiagnosticSnapshots.capture(emuManager, EMULATOR_NUMBER,
-                "bakeryfarm", "terminal-" + reason.name().toLowerCase());
+                "bakeryfarm", "terminal-" + reason.name().toLowerCase(), profile);
     }
 
     protected void recordStatistics(BakeryFarmCollectFlow.VisitResult visit) {

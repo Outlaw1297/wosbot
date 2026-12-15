@@ -58,10 +58,25 @@ public WarAcademyRoutine(AccountDescriptor profile, TpDailyTaskEnum tpDailyTask)
         super(profile, tpDailyTask);
     }
 
+    enum NavigationOutcome {
+        REACHED,
+        NOT_UNLOCKED,
+        FAILED
+    }
+
 @Override
     protected void execute() {
 
-        if (!reachWarAcademy()) {
+        NavigationOutcome navigation = reachWarAcademy();
+        if (navigation == NavigationOutcome.NOT_UNLOCKED) {
+            LocalDateTime nextCheck = GameTimeUtils.dailyResetTime();
+            logInfo(routineLogWarAcademyLine(
+                    "War Academy is not unlocked on this account (only 1 Research Center found in the City sidebar). "
+                            + "Next check at " + nextCheck + "."));
+            reschedule(nextCheck);
+            return;
+        }
+        if (navigation != NavigationOutcome.REACHED) {
             logWarning(routineLogWarAcademyLine("Could not navigate to War Academy."));
             reschedule(LocalDateTime.now().plusMinutes(RETRY_DELAY_MINUTES_MS));
             return;
@@ -155,7 +170,7 @@ private boolean redeemMaximumShardsFlow() {
 
 private void scheduleOcrRetry(String reason, String type) {
         LocalDateTime retryAt = LocalDateTime.now().plusMinutes(RETRY_DELAY_MINUTES_MS);
-        String snapshot = TaskDiagnosticSnapshots.capture(emuManager, EMULATOR_NUMBER, "waracademy", type);
+        String snapshot = TaskDiagnosticSnapshots.capture(emuManager, EMULATOR_NUMBER, "waracademy", type, profile);
         logWarning(routineLogWarAcademyLine(reason + "; retrying at "
                 + retryAt.format(DATETIME_FORMATTER) + "; " + snapshot + "."));
         reschedule(retryAt);
@@ -192,14 +207,17 @@ private boolean openUpRedeemSection() {
         return true;
     }
 
-private boolean reachWarAcademy() {
+    NavigationOutcome reachWarAcademy() {
         logInfo(routineLogWarAcademyLine("Moving to War Academy."));
 
         List<ImageSearchResultData> researchCenters = locateResearchCenterRows();
+        if (researchCenters.size() == 1) {
+            return NavigationOutcome.NOT_UNLOCKED;
+        }
         if (researchCenters.size() < MIN_RESEARCH_CENTERS_REQUIRED_FLOOR) {
-            logError(routineLogWarAcademyLine(String.format("Only detected %d Research Centers, need at least %d.",
+            logWarning(routineLogWarAcademyLine(String.format("Only detected %d Research Centers, need at least %d.",
                     researchCenters.size(), MIN_RESEARCH_CENTERS_REQUIRED_FLOOR)));
-            return false;
+            return NavigationOutcome.FAILED;
         }
 
         logInfo(routineLogWarAcademyLine(String.format("Detected %d Research Centers.", researchCenters.size())));
@@ -227,15 +245,15 @@ private boolean reachWarAcademy() {
                     "Opening Research Center row %d/%d at y=%d via Go.",
                     index + 1, candidates.size(), row.getPoint().getY())));
             if (enterWarAcademyFromResearchRow(row)) {
-                return true;
+                return NavigationOutcome.REACHED;
             }
         }
 
         String snapshot = TaskDiagnosticSnapshots.capture(
-                emuManager, EMULATOR_NUMBER, "waracademy", "research-button-missing");
+                emuManager, EMULATOR_NUMBER, "waracademy", "research-button-missing", profile);
         logError(routineLogWarAcademyLine("Research button not detected after Go on Research Center rows. "
                 + snapshot));
-        return false;
+        return NavigationOutcome.FAILED;
     }
 
     private List<ImageSearchResultData> locateResearchCenterRows() {

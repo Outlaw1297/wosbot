@@ -67,8 +67,9 @@ class StaminaHelperHudReadTest {
         assertEquals(List.of("open-hud", "dialog-open", "read", "snapshot", "cleanup"), ui.events);
         assertEquals(1, ui.cleanupCount);
         assertEquals(1, helper.captureCount);
-        assertTrue(helper.snapshotResult.startsWith("snapshot=logs/snapshot/stamina/"));
-        Path captures = workspace.resolve("logs/snapshot/stamina");
+        assertTrue(helper.snapshotResult.startsWith("snapshot=logs/snapshot/stamina/test-9302/"),
+                helper.snapshotResult);
+        Path captures = workspace.resolve("logs/snapshot/stamina/test-9302");
         try (var files = Files.list(captures)) {
             List<Path> saved = files.toList();
             assertEquals(1, saved.size());

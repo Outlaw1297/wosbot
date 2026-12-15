@@ -440,7 +440,7 @@ protected void respondToMenu(EventMenuOpenResult opened) {
     }
 
 protected String diagnosticSnapshot(String type) {
-        return TaskDiagnosticSnapshots.capture(emuManager, EMULATOR_NUMBER, "alliancechampionship", type);
+        return TaskDiagnosticSnapshots.capture(emuManager, EMULATOR_NUMBER, "alliancechampionship", type, profile);
     }
 
 private boolean confirmExecutionWindow() {

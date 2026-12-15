@@ -130,7 +130,7 @@ public class MercenaryEventRoutine extends DelayedTask {
             TaskControlSignals.rethrowControlSignal(e);
             LocalDateTime retryAt = LocalDateTime.now().plusMinutes(30);
             String snapshot = TaskDiagnosticSnapshots.capture(
-                    emuManager, EMULATOR_NUMBER, "mercenaryevent", "task-error");
+                    emuManager, EMULATOR_NUMBER, "mercenaryevent", "task-error", profile);
             logError("Mercenary Event stopped on " + e.getClass().getSimpleName()
                     + "; retrying at " + retryAt.format(DateTimeFormatter.ofPattern("dd-MM-yyyy HH:mm:ss"))
                     + "; " + snapshot + ".", e);
@@ -328,7 +328,7 @@ public class MercenaryEventRoutine extends DelayedTask {
     }
 
     String diagnosticSnapshot(String type) {
-        return TaskDiagnosticSnapshots.capture(emuManager, EMULATOR_NUMBER, "mercenaryevent", type);
+        return TaskDiagnosticSnapshots.capture(emuManager, EMULATOR_NUMBER, "mercenaryevent", type, profile);
     }
 
     private static String stamp(LocalDateTime time) {
@@ -479,7 +479,7 @@ public class MercenaryEventRoutine extends DelayedTask {
             DeploymentHelper.LaunchCheck launchCheck = deploymentHelper.verifyLaunchTransition();
             if (launchCheck != DeploymentHelper.LaunchCheck.WORLD_VERIFIED) {
                 String snapshot = TaskDiagnosticSnapshots.capture(
-                        emuManager, EMULATOR_NUMBER, "mercenaryevent", "deployment-unknown-travel");
+                        emuManager, EMULATOR_NUMBER, "mercenaryevent", "deployment-unknown-travel", profile);
                 logWarning("Deployment was not verified (" + launchCheck + "); stamina was not deducted. " + snapshot);
                 reschedule(LocalDateTime.now().plusMinutes(5));
                 return;
@@ -512,7 +512,7 @@ public class MercenaryEventRoutine extends DelayedTask {
         DeploymentHelper.LaunchCheck launchCheck = deploymentHelper.verifyLaunchTransition();
         if (launchCheck != DeploymentHelper.LaunchCheck.WORLD_VERIFIED) {
             String snapshot = TaskDiagnosticSnapshots.capture(
-                    emuManager, EMULATOR_NUMBER, "mercenaryevent", "deployment-unknown");
+                    emuManager, EMULATOR_NUMBER, "mercenaryevent", "deployment-unknown", profile);
             logWarning("Deployment was not verified (" + launchCheck + "); stamina was not deducted. " + snapshot);
             reschedule(LocalDateTime.now().plusMinutes(5));
             return;

@@ -307,7 +307,7 @@ private PriceCheck validateItemPriceFlow(int cardIndex, AllianceShopItemEnum sho
         if (availableQty == null) {
             logWarning(routineLogAllianceShopLine("Available quantity is unknown for " + shopItem.getDisplayName()
                     + "; skipping purchase. "
-                    + TaskDiagnosticSnapshots.capture(emuManager, EMULATOR_NUMBER, "allianceshop", "quantity-ocr")));
+                    + TaskDiagnosticSnapshots.capture(emuManager, EMULATOR_NUMBER, "allianceshop", "quantity-ocr", profile)));
             return new PriceCheck(BuyResult.ERROR, itemPrice, 0);
         }
 
@@ -673,7 +673,7 @@ private boolean performPurchase(
         int expectedCoins = currentCoins - qty * itemPrice;
         if (!coinsConfirmPurchase(observedCoins, expectedCoins)) {
             String snapshot = TaskDiagnosticSnapshots.capture(
-                    emuManager, EMULATOR_NUMBER, "allianceshop", "purchase-outcome");
+                    emuManager, EMULATOR_NUMBER, "allianceshop", "purchase-outcome", profile);
             logWarning(routineLogAllianceShopLine("Purchase outcome for " + shopItem.getDisplayName()
                     + " is unverified; expected coins=" + expectedCoins + ", observed=" + observedCoins
                     + ". Stopping purchases. " + snapshot));

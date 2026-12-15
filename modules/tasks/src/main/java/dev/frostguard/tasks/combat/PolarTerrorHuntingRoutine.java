@@ -10,12 +10,14 @@ import dev.frostguard.api.domain.AreaData;
 import dev.frostguard.api.domain.ImageSearchResultData;
 import dev.frostguard.api.domain.MarchSlotState;
 import dev.frostguard.api.domain.PointData;
+import dev.frostguard.api.domain.RawImageData;
 import dev.frostguard.data.entity.DailyTask;
 import dev.frostguard.data.repository.DailyTaskRepository;
 import dev.frostguard.engine.helper.MarchSlotAvailabilityEstimator;
 import dev.frostguard.engine.helper.StaminaTopUpResult;
 import dev.frostguard.engine.nav.CommonGameAreas;
 import dev.frostguard.engine.nav.CommonOCRSettings;
+import dev.frostguard.engine.nav.HorizontalStripSeeker;
 import dev.frostguard.engine.nav.SearchConfigConstants;
 import dev.frostguard.engine.schedule.DelayedTask;
 import dev.frostguard.engine.schedule.LaunchPoint;
@@ -38,6 +40,16 @@ public class PolarTerrorHuntingRoutine extends DelayedTask {
 private static final int DEFAULT_STAMINA_RESERVE = 130;
 private static final int MIN_POLAR_LEVEL = 1;
 private static final int MAX_POLAR_LEVEL_LIMIT = 8;
+// Same timed short pulls as Gather — instant full-width flings clip Terror off-screen.
+private static final AreaData SEARCH_TAB_STRIP_AREA = AreaData.of(1, 838, 715, 982);
+private static final PointData SEARCH_TAB_LEFT_FROM = new PointData(300, 913);
+private static final PointData SEARCH_TAB_LEFT_TO = new PointData(420, 913);
+private static final PointData SEARCH_TAB_RIGHT_FROM = new PointData(520, 913);
+private static final PointData SEARCH_TAB_RIGHT_TO = new PointData(400, 913);
+private static final int SEARCH_TAB_SWIPE_DURATION_MS = 700;
+private static final long SEARCH_TAB_SETTLE_MS = 700L;
+private static final int SEARCH_TAB_EDGE_STABLE_CONFIRMATIONS = 2;
+private static final int SEARCH_TAB_MAX_SWIPES_PER_DIRECTION = 12;
 // Enough taps to cross the selector's whole range in one go, in either direction.
 private static final int LEVEL_SELECTOR_SWEEP_TAPS = MAX_POLAR_LEVEL_LIMIT;
 // The selector minimum differs per profile (older accounts cannot go below level 4), so the level is
@@ -268,7 +280,8 @@ private record RallyLaunchResult(RallyLaunchOutcome outcome, String detail) {
                 String snapshot = specialRewardsFailureSnapshot != null
                         ? specialRewardsFailureSnapshot
                         : TaskDiagnosticSnapshots.capture(
-                                emuManager, EMULATOR_NUMBER, "polarterror", failureSnapshotType(result.outcome()));
+                                emuManager, EMULATOR_NUMBER, "polarterror",
+                                failureSnapshotType(result.outcome()), profile);
                 logWarning(routineLogPolarTerrorHuntingLine(String.format(
                         "Rally attempt %d/%d result=%s detail=%s. Planning next run at %s; %s.",
                         deployedCount + 1,
@@ -702,7 +715,7 @@ private Integer inspectSpecialRewards() {
         Integer remaining = searchSpecialRewardsValue(rewardDetailsLayout());
         if (remaining == null) {
             specialRewardsFailureSnapshot = TaskDiagnosticSnapshots.capture(
-                    emuManager, EMULATOR_NUMBER, "polarterror", "special-rewards-read-failed");
+                    emuManager, EMULATOR_NUMBER, "polarterror", "special-rewards-read-failed", profile);
             logWarning(routineLogPolarTerrorHuntingLine(
                     "Special Rewards could not be read while Reward Details was open; " + specialRewardsFailureSnapshot));
         }
@@ -795,21 +808,9 @@ private boolean openUpPolarsMenu(int polarLevel) {
                     "Search panel attempt %d/2: opening world search area", attempt)));
             navigationHelper.collapseExpandedMarchPanelIfPresent();
             tapInside(new PointData(25, 850), new PointData(67, 898));
-            sleepTask(1200);
+            sleepTask(2000);
 
-            swipe(new PointData(40, 913), new PointData(678, 913));
-            sleepTask(500);
-
-            polarTerror = templateSearchHelper.locatePattern(
-                    TemplatesEnum.POLAR_TERROR_SEARCH_ICON,
-                    SearchConfigConstants.SINGLE_WITH_RETRIES);
-            for (int i = 0; i < 3 && !polarTerror.isFound(); i++) {
-                swipe(new PointData(40, 913), new PointData(678, 913));
-                sleepTask(500);
-                polarTerror = templateSearchHelper.locatePattern(
-                        TemplatesEnum.POLAR_TERROR_SEARCH_ICON,
-                        SearchConfigConstants.SINGLE_WITH_RETRIES);
-            }
+            polarTerror = seekPolarTerrorTab();
 
             if (!polarTerror.isFound()) {
                 logWarning(routineLogPolarTerrorHuntingLine(String.format(
@@ -841,7 +842,7 @@ private boolean openUpPolarsMenu(int polarLevel) {
             if (!levelSelected) {
                 LocalDateTime retryAt = LocalDateTime.now().plusMinutes(5);
                 String snapshot = TaskDiagnosticSnapshots.capture(
-                        emuManager, EMULATOR_NUMBER, "polarterror", "level-selection");
+                        emuManager, EMULATOR_NUMBER, "polarterror", "level-selection", profile);
                 logWarning(routineLogPolarTerrorHuntingLine("Level selection was not verified; aborting search and retrying at "
                         + retryAt.format(DATETIME_FORMATTER) + "; " + snapshot + "."));
                 reschedule(retryAt);
@@ -854,6 +855,52 @@ private boolean openUpPolarsMenu(int polarLevel) {
                 CommonGameAreas.POLAR_SEARCH_BUTTON.bottomRight());
         sleepTask(1500);
         return true;
+    }
+
+private ImageSearchResultData seekPolarTerrorTab() {
+        HorizontalStripSeeker.Config config = new HorizontalStripSeeker.Config(
+                SEARCH_TAB_STRIP_AREA,
+                SEARCH_TAB_LEFT_FROM,
+                SEARCH_TAB_LEFT_TO,
+                SEARCH_TAB_RIGHT_FROM,
+                SEARCH_TAB_RIGHT_TO,
+                SEARCH_TAB_SWIPE_DURATION_MS,
+                SEARCH_TAB_SETTLE_MS,
+                SEARCH_TAB_EDGE_STABLE_CONFIRMATIONS,
+                SEARCH_TAB_MAX_SWIPES_PER_DIRECTION);
+        return HorizontalStripSeeker.seek(
+                new HorizontalStripSeeker.Host() {
+                    @Override
+                    public RawImageData captureStrip() {
+                        try {
+                            return emuManager.captureScreen(EMULATOR_NUMBER);
+                        } catch (RuntimeException ex) {
+                            logDebug(routineLogPolarTerrorHuntingLine(
+                                    "Polar search strip capture unavailable: " + ex.getMessage()));
+                            return null;
+                        }
+                    }
+
+                    @Override
+                    public void swipe(PointData from, PointData to, int durationMs) {
+                        PolarTerrorHuntingRoutine.this.swipe(from, to, durationMs);
+                    }
+
+                    @Override
+                    public void settle(long settleMs) {
+                        sleepTask(settleMs);
+                    }
+
+                    @Override
+                    public void debug(String message) {
+                        logDebug(routineLogPolarTerrorHuntingLine(message));
+                    }
+                },
+                config,
+                "Polar Terror search tab",
+                () -> templateSearchHelper.locatePattern(
+                        TemplatesEnum.POLAR_TERROR_SEARCH_ICON,
+                        SearchConfigConstants.SINGLE_WITH_RETRIES));
     }
 
 private RallyLaunchResult openUpRallyMenu() {

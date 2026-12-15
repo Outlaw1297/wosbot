@@ -6,14 +6,19 @@ Nightly Dev custom Heal task. Troop Training remains a separate military task.
 ## Navigation and controls
 
 Reach Research Center, then tap the Infirmary near `(436, 394)` on the centered
-city view. Romulus uses a nearby Infirmary area for camera flight; do not merge
-those taps until live frames prove they are the same building hit.
+city view (custom Heal task). Chief's House is up-right of that building; east
+offsets open Chief Order. Romulus uses a nearby Infirmary area for camera flight;
+do not merge those taps until live frames prove they are the same building hit.
 
-Heal is confirmed by OCR containing `Heal` in the primary bottom band
-`(432,895)-(536,931)`, else the alternate band `(377,918)-(456,957)`, then the
-matching fixed Heal tap. Wounded idle is OCR on `(361,161)-(601,206)` starting
-with `0`. Free-speedup availability is OCR on `(596,333)-(637,367)` starting
-with `(0)`; only that free path is automated. Gem-paid heal is unsupported.
+City radial under a selected Infirmary is OCR on `(180,680)-(640,940)`. Idle is
+`Details|Heal`; busy adds `Finish|Speedup` (and often a syringe countdown on
+`(280,500)-(480,640)`). Busy evidence schedules past the countdown and must not
+tap Heal again. Idle Heal is confirmed by that radial containing `Heal`, else the
+primary bottom band `(432,895)-(536,931)`, else the alternate band
+`(377,918)-(456,957)`, then the matching fixed Heal tap. Wounded idle is OCR on
+`(361,161)-(601,206)` starting with `0`. Free-speedup availability is OCR on
+`(596,333)-(637,367)` starting with `(0)`; only that free path is automated.
+Gem-paid heal is unsupported.
 
 ## Scheduling
 
@@ -21,6 +26,7 @@ with `(0)`; only that free path is automated. Gem-paid heal is unsupported.
 | --- | --- |
 | Nothing to heal (`0` wounded) | Idle hours (default 8) |
 | Heal action dispatched | Interval minutes (default 60) |
+| Infirmary already healing (Speedup/Finish radial or syringe countdown) | Countdown +1m, or interval if unread |
 | Navigation or OCR unknown | Five-minute retry; no success recorded |
 
 One reschedule ends each visit. Saved Infirmary frames are still a follow-up;

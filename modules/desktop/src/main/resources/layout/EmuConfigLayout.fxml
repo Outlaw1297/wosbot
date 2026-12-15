@@ -81,6 +81,21 @@
                                      GridPane.columnIndex="1" GridPane.columnSpan="2" GridPane.rowIndex="1" />
                           </GridPane>
 
+                          <!-- Logged-in-elsewhere leave-alone -->
+                          <VBox spacing="4" GridPane.columnIndex="0" GridPane.columnSpan="2" GridPane.rowIndex="5">
+                              <HBox alignment="CENTER_LEFT" spacing="10">
+                                  <Label text="Logged-in-elsewhere leave-alone (minutes)" />
+                                  <Region HBox.hgrow="ALWAYS" />
+                                  <TextField fx:id="textfieldElsewhereLeaveAloneMinutes" maxWidth="100.0"
+                                             minWidth="70.0" prefWidth="80.0" />
+                                  <Label text="min" />
+                              </HBox>
+                              <Label fx:id="labelElsewhereLeaveAloneError" maxWidth="Infinity" wrapText="true" />
+                              <Label maxWidth="Infinity" wrapText="true"
+                                     styleClass="description-label" style="-fx-text-fill: #8b949e; -fx-font-size: 11;"
+                                     text="When Tips says the account is logged in on another device, Frostguard does not tap Reconnect. Set minutes &gt; 0 to pause every profile on that emulator. 0 pauses only the detecting profile (its reconnect minutes, else 15)." />
+                          </VBox>
+
                           <!-- Row 3 -->
                           <HBox alignment="CENTER_LEFT" spacing="10" GridPane.columnIndex="0" GridPane.rowIndex="2">
                               <Label text="Stop Behavior" />
@@ -103,6 +118,10 @@
                           </HBox>
 
                           <!-- Row 5 -->
+                          <CheckBox fx:id="checkboxAdaptiveCalibration"
+                                    text="Adaptive calibration — optimize screen/OCR recognition timing per emulator (preserves task waits)"
+                                    wrapText="true"
+                                    GridPane.columnIndex="0" GridPane.rowIndex="4" />
                           <GridPane hgap="8" vgap="4" GridPane.columnIndex="1" GridPane.rowIndex="4">
                               <Label text="Delay:" GridPane.columnIndex="0" GridPane.rowIndex="0" />
                               <TextField fx:id="textfieldAutoStartMinutes" maxWidth="70.0" minWidth="50.0"

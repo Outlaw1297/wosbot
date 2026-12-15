@@ -75,7 +75,7 @@ public class TundraTrekRoutine extends DelayedTask {
 
     private void scheduleTimerRetry(String reason) {
         LocalDateTime retryAt = LocalDateTime.now().plusMinutes(5);
-        String snapshot = TaskDiagnosticSnapshots.capture(emuManager, EMULATOR_NUMBER, "tundratrek", "reward-timer");
+        String snapshot = TaskDiagnosticSnapshots.capture(emuManager, EMULATOR_NUMBER, "tundratrek", "reward-timer", profile);
         logWarning("Tundra Trek reward timer is unknown; " + reason + ". Retrying at "
                 + retryAt.format(DATETIME_FORMATTER) + "; " + snapshot + ".");
         reschedule(retryAt);

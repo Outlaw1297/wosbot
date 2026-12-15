@@ -57,6 +57,16 @@ static final AreaData BUILDING_NAME_AREA_VALUE = new AreaData(new PointData(260,
 private static final AreaData BUSY_BUILDING_CLOCK_AREA_VALUE =
         new AreaData(new PointData(160, 500), new PointData(560, 760));
 
+/**
+ * Selected-building radial strip (Details / Upgrade / …). Wider than the old
+ * three-hex detector band so War Academy's fourth hex still contributes OCR.
+ */
+static final AreaData UPGRADE_RADIAL_OCR_AREA =
+        new AreaData(new PointData(150, 780), new PointData(620, 960));
+
+/** Mid-row Upgrade tap when OCR proves Upgrade but blue-fill geometry is merged by the guide hand. */
+private static final PointData UPGRADE_RADIAL_OCR_TAP = new PointData(360, 860);
+
 private static final int BLOCKER_RELEASE_GRACE_MINUTES = 5;
 
 private static final int COMPLETION_SETTLE_SECONDS = 2;
@@ -68,6 +78,10 @@ private static final int BUILDING_CONTROL_POLL_MS = 300;
 private static final int UPGRADE_CONFIRMATION_THRESHOLD = 90;
 
 private final CityUpgradeDiagnostics diagnostics = new CityUpgradeDiagnostics();
+
+{
+    diagnostics.bindProfile(profile);
+}
 
 /** Set when Obtain more shows grey Replenish All; parks instead of unresolved failure. */
 private boolean resourceShortfallParked;
@@ -328,6 +342,12 @@ private RefillOutcome refillResourcesIfNeededFlow() {
                         return ReplenishAllButton.classify(
                                 ImageConverter.toBufferedImage(emuManager.captureScreen(EMULATOR_NUMBER)));
                     }
+
+                    @Override
+                    public boolean isObtainMoreOpen() {
+                        String title = readObtainMoreTitle();
+                        return title != null && title.toLowerCase(Locale.ROOT).contains("obtain");
+                    }
                 },
                 MAX_RESOURCE_REPLENISHMENTS);
 
@@ -342,9 +362,17 @@ private RefillOutcome refillResourcesIfNeededFlow() {
         if (result.resourceShortfall()) {
             resourceShortfallParked = true;
             retainDiagnostic("resources-shortfall-parked", true);
-            logWarning(routineLogUpgradeBuildingsLine(
-                    "Replenish All is grey on Obtain more. Owned items cannot cover the shortfall; "
-                            + "gem purchases were not used."));
+            if (result.outcome() == RepeatedResourceReplenishmentFlow.Outcome.REPLENISH_UNAVAILABLE) {
+                logInfo(routineLogUpgradeBuildingsLine(
+                        "Obtain more has no Replenish All control (non-bag currency such as Fire Crystals); "
+                                + "parking upgrade instead of retrying every 5 minutes."));
+            } else {
+                logWarning(routineLogUpgradeBuildingsLine(
+                        "Replenish All is grey on Obtain more. Owned items cannot cover the shortfall; "
+                                + "gem purchases were not used."));
+            }
+            pressBack();
+            sleepTask(500);
             return RefillOutcome.RESOURCE_SHORTFALL;
         }
 
@@ -356,6 +384,111 @@ private RefillOutcome refillResourcesIfNeededFlow() {
 
 private PointData foundPoint(ImageSearchResultData result) {
         return result != null && result.isFound() ? result.getPoint() : null;
+    }
+
+private String readObtainMoreTitle() {
+        try {
+            String text = emuManager.readText(EMULATOR_NUMBER,
+                    new PointData(220, 100), new PointData(500, 160),
+                    CommonOCRSettings.BUTTON_LABEL_SETTINGS, true);
+            return text == null ? "" : text.trim();
+        } catch (Exception ignored) {
+            return "";
+        }
+    }
+
+private String readUpgradeLabelBelow(PointData center) {
+        if (center == null) {
+            return "";
+        }
+        int x1 = Math.max(0, center.getX() - 65);
+        int y1 = Math.max(0, center.getY() + 20);
+        int x2 = Math.min(719, center.getX() + 65);
+        int y2 = Math.min(1279, center.getY() + 90);
+        try {
+            String text = emuManager.readText(EMULATOR_NUMBER,
+                    new PointData(x1, y1), new PointData(x2, y2),
+                    CommonOCRSettings.BUTTON_LABEL_SETTINGS, true);
+            return text == null ? "" : text.trim();
+        } catch (Exception ignored) {
+            return "";
+        }
+    }
+
+static boolean confirmsUpgradeLabelBelow(String ocrText) {
+        if (ocrText == null || ocrText.isBlank()) {
+            return false;
+        }
+        String normalized = ocrText.toLowerCase(Locale.ROOT).replaceAll("[^a-z]", "");
+        return normalized.contains("upgrade");
+    }
+
+    /** Bottom-nav icons sit near y≈1227; building Upgrade controls are higher on the frame. */
+    static final int BOTTOM_NAV_MIN_Y = 1150;
+
+    static boolean acceptsRelaxedUpgradeHit(PointData point, String labelOcr) {
+        if (point == null) {
+            return false;
+        }
+        if (point.getY() >= BOTTOM_NAV_MIN_Y) {
+            return false;
+        }
+        String normalized = labelOcr == null ? ""
+                : labelOcr.toLowerCase(Locale.ROOT).replaceAll("[^a-z]", "");
+        if (normalized.contains("backpack")
+                || normalized.contains("heroes")
+                || normalized.contains("alliance")
+                || normalized.contains("shop")
+                || normalized.contains("intel")) {
+            return false;
+        }
+        if (confirmsUpgradeLabelBelow(labelOcr)) {
+            return true;
+        }
+        // Tutorial hand can blank the Upgrade label while the mid-screen glyph still matches.
+        return labelOcr == null || labelOcr.isBlank();
+    }
+
+    static boolean confirmsRadialUpgradeText(String radialText) {
+        return confirmsUpgradeLabelBelow(radialText)
+                && !confirmsBusyRadialText(radialText);
+    }
+
+    static boolean confirmsBusyRadialText(String radialText) {
+        if (radialText == null || radialText.isBlank()) {
+            return false;
+        }
+        String normalized = radialText.toLowerCase(Locale.ROOT);
+        return normalized.contains("finish")
+                || normalized.contains("speedup")
+                || normalized.contains("speed up");
+    }
+
+    private ImageSearchResultData locateRadialUpgradeByLabel(RawImageData frame) {
+        String radial = "";
+        try {
+            radial = emuManager.readText(
+                    EMULATOR_NUMBER,
+                    UPGRADE_RADIAL_OCR_AREA.topLeft(),
+                    UPGRADE_RADIAL_OCR_AREA.bottomRight(),
+                    CommonOCRSettings.BUTTON_LABEL_SETTINGS,
+                    true);
+        } catch (Exception ignored) {
+            return ImageSearchResultData.miss();
+        }
+        diagnostics.decision(frame, "radial-ocr='" + (radial == null ? "" : radial.trim()) + "'");
+        if (!confirmsRadialUpgradeText(radial)) {
+            return ImageSearchResultData.miss();
+        }
+        // Prefer a mid-band template hit; fall back to the measured middle-hex tap.
+        ImageSearchResultData inBand = locateOnFrame(
+                frame, BUILDING_BUTTON_UPGRADE, UPGRADE_RADIAL_OCR_AREA, 55);
+        if (inBand != null && inBand.isFound()
+                && acceptsRelaxedUpgradeHit(inBand.getPoint(), radial)) {
+            return inBand;
+        }
+        return ImageSearchResultData.hit(
+                UPGRADE_RADIAL_OCR_TAP.getX(), UPGRADE_RADIAL_OCR_TAP.getY(), 100);
     }
 
 private FailureReason handleSurvivorBuilding() {
@@ -858,7 +991,9 @@ private boolean isBuildButtonVisible() {
                     true);
             String normalized = buttonText == null ? "" : buttonText.toLowerCase().replaceAll("[^a-z]", "");
             diagnostics.observation("build OCR='" + normalized + "'");
-            boolean detected = normalized.contains("build") || normalized.contains("bui");
+            // Require a real "build" stem. Overnight tutorial-hand OCR produced
+            // "bouo"/"buoooo" which previously matched the short "bui" prefix.
+            boolean detected = confirmsBuildLabel(normalized);
             if (detected) {
                 logInfo(routineLogUpgradeBuildingsLine("Build button detected via OCR: '" + buttonText + "'"));
             }
@@ -868,6 +1003,48 @@ private boolean isBuildButtonVisible() {
             logWarning(routineLogUpgradeBuildingsLine("Build button OCR failed: " + e.getMessage()));
             return false;
         }
+    }
+
+    /**
+     * Cinema / new-building panels show red 0/N requirements with blue Obtain links
+     * when materials are missing. Treat that as a parked shortfall, not an unrecognized control.
+     */
+    private boolean hasUnmetBuildRequirements() {
+        try {
+            ImageSearchResultData obtain = templateSearchHelper.locatePattern(
+                    GAME_HOME_SHORTCUTS_OBTAIN, SearchConfigConstants.DEFAULT_SINGLE);
+            if (obtain != null && obtain.isFound()) {
+                diagnostics.observation("unmet-build-obtain=" + obtain);
+                return true;
+            }
+            String panelText = emuManager.readText(
+                    EMULATOR_NUMBER,
+                    new PointData(140, 520),
+                    new PointData(580, 900),
+                    CommonOCRSettings.BUTTON_LABEL_SETTINGS,
+                    true);
+            return confirmsUnmetBuildRequirementsText(panelText);
+        } catch (Exception e) {
+            CityUpgradeFlow.rethrowControlSignal(e);
+            return false;
+        }
+    }
+
+    static boolean confirmsBuildLabel(String normalizedOcr) {
+        if (normalizedOcr == null || normalizedOcr.isBlank()) {
+            return false;
+        }
+        return normalizedOcr.contains("build");
+    }
+
+    static boolean confirmsUnmetBuildRequirementsText(String panelText) {
+        if (panelText == null || panelText.isBlank()) {
+            return false;
+        }
+        String normalized = panelText.toLowerCase(Locale.ROOT);
+        boolean hasObtain = normalized.contains("obtain");
+        boolean hasRequires = normalized.contains("require") || normalized.contains("0/1") || normalized.contains("0/2");
+        return hasObtain && hasRequires;
     }
 
 private void logQueueStateFlow(int queueIndex, UpgradeBuildingsRoutine.QueueSnapshot state) {
@@ -1112,6 +1289,16 @@ private Attempt<QueueHandlingResult> handleQueueAttempt(QueueReadout queueResult
         }
 
         diagnostics.stage("recognize-build-control");
+        if (hasUnmetBuildRequirements()) {
+            resourceShortfallParked = true;
+            retainDiagnostic("build-requirements-unmet", true);
+            logInfo(routineLogUpgradeBuildingsLine(
+                    "Opened building shows unmet Build requirements (Obtain links present); "
+                            + "parking instead of retrying CONTROL_NOT_RECOGNIZED."));
+            pressBack();
+            sleepTask(500);
+            return buildingAttempt(FailureReason.RESOURCES_NOT_OBTAINED);
+        }
         if (isBuildButtonVisible()) {
             return buildingAttempt(startBuildingAction("build", null));
         }
@@ -1191,6 +1378,49 @@ private Attempt<QueueHandlingResult> inspectBuildingControl(int queueNumber) {
                 diagnostics.stage("tap-radial-upgrade");
                 return buildingAttempt(startBuildingAction("upgrade",
                         ImageSearchResultData.hit(radialUpgrade.getX(), radialUpgrade.getY(), 100)));
+            }
+            // Overnight evidence: Upgrade scored ~70 under the tutorial hand (below resilient 90)
+            // while label OCR also failed because the same hand covers the "Upgrade" text.
+            // Search the radial band first — full-frame @65 prefers Backpack @(305,1227).
+            ImageSearchResultData radialRelaxed = locateOnFrame(
+                    frame, BUILDING_BUTTON_UPGRADE, UPGRADE_RADIAL_OCR_AREA, 65);
+            if (radialRelaxed != null && radialRelaxed.isFound()) {
+                String labelBelow = readUpgradeLabelBelow(radialRelaxed.getPoint());
+                diagnostics.decision(frame, "radial-relaxed-upgrade=" + radialRelaxed
+                        + "; label='" + labelBelow + "'");
+                if (acceptsRelaxedUpgradeHit(radialRelaxed.getPoint(), labelBelow)) {
+                    logInfo(routineLogUpgradeBuildingsLine(
+                            "Building upgrade button accepted via radial relaxed match (score>="
+                                    + String.format("%.1f", radialRelaxed.getMatchScore())
+                                    + "); labelOcr='" + labelBelow + "'"));
+                    return buildingAttempt(startBuildingAction("upgrade", radialRelaxed));
+                }
+            }
+            ImageSearchResultData relaxedUpgrade = emuManager.locatePattern(
+                    EMULATOR_NUMBER, frame, BUILDING_BUTTON_UPGRADE, 65);
+            if (relaxedUpgrade != null && relaxedUpgrade.isFound()) {
+                String labelBelow = readUpgradeLabelBelow(relaxedUpgrade.getPoint());
+                diagnostics.decision(frame, "relaxed-upgrade=" + relaxedUpgrade + "; label='" + labelBelow + "'");
+                if (acceptsRelaxedUpgradeHit(relaxedUpgrade.getPoint(), labelBelow)) {
+                    logInfo(routineLogUpgradeBuildingsLine(
+                            "Building upgrade button accepted via relaxed match (score>="
+                                    + String.format("%.1f", relaxedUpgrade.getMatchScore())
+                                    + "); labelOcr='" + labelBelow + "'"));
+                    return buildingAttempt(startBuildingAction("upgrade", relaxedUpgrade));
+                }
+                logInfo(routineLogUpgradeBuildingsLine(
+                        "Relaxed upgrade match rejected as a false positive (score="
+                                + String.format("%.1f", relaxedUpgrade.getMatchScore())
+                                + "); labelOcr='" + labelBelow + "' point=" + relaxedUpgrade.getPoint()));
+            }
+            // Storehouse evening frame: guide hand merges blue hex fills so CityUpgradeAction
+            // finds zero plausible components; OCR still reads Upgrade in the radial band.
+            ImageSearchResultData radialOcrUpgrade = locateRadialUpgradeByLabel(frame);
+            if (radialOcrUpgrade != null && radialOcrUpgrade.isFound()) {
+                diagnostics.decision(frame, "radial-ocr-upgrade=" + radialOcrUpgrade);
+                logInfo(routineLogUpgradeBuildingsLine(
+                        "Building upgrade accepted via radial Upgrade OCR at " + radialOcrUpgrade.getPoint()));
+                return buildingAttempt(startBuildingAction("upgrade", radialOcrUpgrade));
             }
             String bubble = readClockQuietly(BUSY_BUILDING_CLOCK_AREA_VALUE);
             if (TrainingCampBusyRead.clockIn(bubble) != null) {

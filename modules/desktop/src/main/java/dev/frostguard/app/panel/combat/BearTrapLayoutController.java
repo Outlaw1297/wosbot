@@ -58,6 +58,15 @@ public class BearTrapLayoutController extends AbstractProfileController {
     private CheckBox checkBoxRecallTroops;
 
     @FXML
+    private CheckBox checkBoxPrioritySlot;
+
+    @FXML
+    private TextField textFieldPriorityLead;
+
+    @FXML
+    private Label labelPriorityLeadError;
+
+    @FXML
     private ComboBox<Integer> comboBoxTrapNumber;
 
     @FXML
@@ -131,12 +140,15 @@ public class BearTrapLayoutController extends AbstractProfileController {
         checkBoxMappings.put(checkBoxEnableBearTrap, ConfigurationKeyEnum.BEAR_TRAP_EVENT_BOOL);
         checkBoxMappings.put(checkBoxActivePets, ConfigurationKeyEnum.BEAR_TRAP_ACTIVE_PETS_BOOL);
         checkBoxMappings.put(checkBoxRecallTroops, ConfigurationKeyEnum.BEAR_TRAP_RECALL_TROOPS_BOOL);
+        checkBoxMappings.put(checkBoxPrioritySlot, ConfigurationKeyEnum.BEAR_TRAP_PRIORITY_SLOT_BOOL);
         checkBoxMappings.put(checkBoxCallRally, ConfigurationKeyEnum.BEAR_TRAP_CALL_RALLY_BOOL);
         checkBoxMappings.put(checkBoxEnableJoin, ConfigurationKeyEnum.BEAR_TRAP_JOIN_RALLY_BOOL);
         checkBoxMappings.put(checkBoxJoinPriority, ConfigurationKeyEnum.BEAR_TRAP_JOIN_PRIORITY_BOOL);
 
         registerTextField(textFieldPreparationTime, labelPreparationTimeError,
                 ConfigurationKeyEnum.BEAR_TRAP_PREPARATION_TIME_INT);
+        registerTextField(textFieldPriorityLead, labelPriorityLeadError,
+                ConfigurationKeyEnum.BEAR_TRAP_PRIORITY_LEAD_MINUTES_INT);
 
         comboBoxMappings.put(comboBoxTrapNumber, ConfigurationKeyEnum.BEAR_TRAP_NUMBER_INT);
         comboBoxMappings.put(comboBoxRallyFlag, ConfigurationKeyEnum.BEAR_TRAP_RALLY_FLAG_INT);
@@ -296,6 +308,9 @@ public class BearTrapLayoutController extends AbstractProfileController {
         BooleanExpression disabledUntilEnabled = checkBoxEnableBearTrap.selectedProperty().not();
         checkBoxActivePets.disableProperty().bind(disabledUntilEnabled);
         checkBoxRecallTroops.disableProperty().bind(disabledUntilEnabled);
+        checkBoxPrioritySlot.disableProperty().bind(disabledUntilEnabled);
+        textFieldPriorityLead.disableProperty().bind(
+                disabledUntilEnabled.or(checkBoxPrioritySlot.selectedProperty().not()));
         comboBoxTrapNumber.disableProperty().bind(
                 disabledUntilEnabled.or(Bindings.isEmpty(comboBoxTrapNumber.getItems())));
         comboBoxParticipationTrigger.disableProperty().bind(disabledUntilEnabled);
@@ -308,6 +323,7 @@ public class BearTrapLayoutController extends AbstractProfileController {
 
         bindManagedVisibility(comboBoxRallyFlag, checkBoxCallRally.selectedProperty());
         bindManagedVisibility(checkComboBoxJoinFlag, checkBoxEnableJoin.selectedProperty());
+        bindManagedVisibility(textFieldPriorityLead.getParent(), checkBoxPrioritySlot.selectedProperty());
     }
 
     private void bindTimerState(TimerBinding timer) {

@@ -28,47 +28,6 @@ import javafx.scene.layout.VBox;
 public class StatisticsLayoutController extends AbstractProfileController {
 
     // ========================================================================
-    // COUNTER CATEGORY MAPPING
-    // ========================================================================
-
-    private static final Map<String, String> COUNTER_CATEGORIES = new LinkedHashMap<>();
-    static {
-        // Combat
-        COUNTER_CATEGORIES.put("Arena Battles Won", "Combat");
-        COUNTER_CATEGORIES.put("Arena Battles Lost", "Combat");
-        COUNTER_CATEGORIES.put("Arena Gems Spent", "Combat");
-        COUNTER_CATEGORIES.put("Arena Refreshes", "Combat");
-        COUNTER_CATEGORIES.put("Exploration Fights Won", "Combat");
-        COUNTER_CATEGORIES.put("Exploration Fights Lost", "Combat");
-        // Intel & Exploration
-        COUNTER_CATEGORIES.put("Intel Beast", "Intel & Exploration");
-        COUNTER_CATEGORIES.put("Intel Survivor Camps", "Intel & Exploration");
-        COUNTER_CATEGORIES.put("Intel Journeys", "Intel & Exploration");
-        COUNTER_CATEGORIES.put("Beast Attacks Sent", "Intel & Exploration");
-        // Economy
-        COUNTER_CATEGORIES.put("Mystery Shop Purchases", "Economy");
-        COUNTER_CATEGORIES.put("Mystery Shop Free Claims", "Economy");
-        COUNTER_CATEGORIES.put("Daily Refreshes Used", "Economy");
-        COUNTER_CATEGORIES.put("Alliance Shop Purchases", "Economy");
-        COUNTER_CATEGORIES.put("Gather Marches Deployed", "Economy");
-        COUNTER_CATEGORIES.put("Nomadic Merchant Free Resources Claimed", "Economy");
-        COUNTER_CATEGORIES.put("Nomadic Merchant VIP Points Purchased", "Economy");
-        COUNTER_CATEGORIES.put("Nomadic Merchant Free Refresh Taps Dispatched", "Economy");
-        COUNTER_CATEGORIES.put("Nomadic Merchant Daily Refresh Used", "Economy");
-
-        // Training & Research
-        COUNTER_CATEGORIES.put("Training Batches Started", "Training & Research");
-        COUNTER_CATEGORIES.put("Research Started", "Training & Research");
-        // Utility
-        COUNTER_CATEGORIES.put("Mail Rewards Claimed", "Utility");
-        COUNTER_CATEGORIES.put("Daily Missions Claimed", "Utility");
-    }
-
-    // Ordered list of categories for display
-    private static final List<String> CATEGORY_ORDER = List.of(
-            "Combat", "Intel & Exploration", "Economy", "Training & Research", "Utility", "Other");
-
-    // ========================================================================
     // FXML FIELDS
     // ========================================================================
 
@@ -78,6 +37,8 @@ public class StatisticsLayoutController extends AbstractProfileController {
     @FXML private TableView<JobMetrics> tableTasks;
     @FXML private TableColumn<JobMetrics, String> colTaskName;
     @FXML private TableColumn<JobMetrics, Number> colRuns;
+    @FXML private TableColumn<JobMetrics, Number> colSuccess;
+    @FXML private TableColumn<JobMetrics, Number> colFailed;
     @FXML private TableColumn<JobMetrics, String> colAvgTime;
     @FXML private TableColumn<JobMetrics, String> colTotalTime;
     @FXML private TableColumn<JobMetrics, String> colLastRun;
@@ -97,6 +58,8 @@ public class StatisticsLayoutController extends AbstractProfileController {
     private void initialize() {
         colTaskName.setCellValueFactory(cellData -> new SimpleStringProperty(cellData.getValue().getTaskName()));
         colRuns.setCellValueFactory(cellData -> new SimpleIntegerProperty(cellData.getValue().getNumberOfRuns()));
+        colSuccess.setCellValueFactory(cellData -> new SimpleIntegerProperty(cellData.getValue().getSuccessCount()));
+        colFailed.setCellValueFactory(cellData -> new SimpleIntegerProperty(cellData.getValue().getFailureCount()));
         colAvgTime.setCellValueFactory(cellData -> new SimpleStringProperty(String.format("%.2f", cellData.getValue().getAverageExecutionTimeMs() / 1000.0)));
         colTotalTime.setCellValueFactory(cellData -> new SimpleStringProperty(String.format("%.2f", cellData.getValue().getTotalExecutionTimeMs() / 1000.0)));
         colAvgOcr.setCellValueFactory(cellData -> new SimpleStringProperty(String.format("%.2f", cellData.getValue().getAverageOcrFailures())));
@@ -184,12 +147,16 @@ public class StatisticsLayoutController extends AbstractProfileController {
 
     private void buildSummaryCards(ProfilesData stats) {
         int totalRuns = 0;
+        int totalSuccess = 0;
+        int totalFailed = 0;
         long totalTimeMs = 0;
         long totalOcrFails = 0;
         long totalImgFails = 0;
 
         for (JobMetrics task : stats.getTaskStatistics().values()) {
             totalRuns += task.getNumberOfRuns();
+            totalSuccess += task.getSuccessCount();
+            totalFailed += task.getFailureCount();
             totalTimeMs += task.getTotalExecutionTimeMs();
             totalOcrFails += task.getTotalOcrFailures();
             totalImgFails += task.getTotalTemplateSearchFailures();
@@ -209,7 +176,9 @@ public class StatisticsLayoutController extends AbstractProfileController {
 
         hboxSummaryCards.getChildren().addAll(
                 createSummaryCard("Total Runs", String.valueOf(totalRuns), "#4fc3f7"),
-                createSummaryCard("Total Time", totalTimeStr, "#81c784"),
+                createSummaryCard("Success", String.valueOf(totalSuccess), "#81c784"),
+                createSummaryCard("Failed", String.valueOf(totalFailed), "#e57373"),
+                createSummaryCard("Total Time", totalTimeStr, "#aed581"),
                 createSummaryCard("Avg OCR Fail", avgOcr, "#ffb74d"),
                 createSummaryCard("Avg Img Fail", avgImg, "#ff8a65"),
                 createSummaryCard("Actions", String.valueOf(counterTotal), "#ba68c8")
@@ -241,19 +210,10 @@ public class StatisticsLayoutController extends AbstractProfileController {
     private void buildGroupedCounters(Map<String, Integer> customCounters) {
         if (customCounters.isEmpty()) return;
 
-        // Group counters by category
-        Map<String, Map<String, Integer>> grouped = new LinkedHashMap<>();
-        for (String cat : CATEGORY_ORDER) {
-            grouped.put(cat, new LinkedHashMap<>());
-        }
-
-        for (Map.Entry<String, Integer> entry : customCounters.entrySet()) {
-            String category = COUNTER_CATEGORIES.getOrDefault(entry.getKey(), "Other");
-            grouped.computeIfAbsent(category, k -> new LinkedHashMap<>()).put(entry.getKey(), entry.getValue());
-        }
+        Map<String, Map<String, Integer>> grouped = OverallStatisticsAggregator.groupCounters(customCounters);
 
         // Build TitledPanes per category
-        for (String category : CATEGORY_ORDER) {
+        for (String category : StatisticsDisplayCategories.CATEGORY_ORDER) {
             Map<String, Integer> counters = grouped.get(category);
             if (counters == null || counters.isEmpty()) continue;
 

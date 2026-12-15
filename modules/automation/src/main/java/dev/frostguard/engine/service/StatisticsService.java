@@ -12,6 +12,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 
 import dev.frostguard.api.configs.ConfigurationKeyEnum;
 import dev.frostguard.api.domain.AccountDescriptor;
+import dev.frostguard.api.domain.JobExecutionOutcome;
 import dev.frostguard.api.domain.JobMetrics;
 import dev.frostguard.api.domain.ProfilesData;
 
@@ -51,6 +52,11 @@ public class StatisticsService {
 
 	public synchronized void logJobExecution(AccountDescriptor profile, String jobName,
 			long durationMs, int ocrMisses, int templateMisses) {
+		logJobExecution(profile, jobName, durationMs, ocrMisses, templateMisses, JobExecutionOutcome.NEUTRAL);
+	}
+
+	public synchronized void logJobExecution(AccountDescriptor profile, String jobName,
+			long durationMs, int ocrMisses, int templateMisses, JobExecutionOutcome outcome) {
 		if (profile == null || jobName == null) {
 			return;
 		}
@@ -61,7 +67,20 @@ public class StatisticsService {
 			metrics.setTotalOcrFailures(metrics.getTotalOcrFailures() + ocrMisses);
 			metrics.setTotalTemplateSearchFailures(metrics.getTotalTemplateSearchFailures() + templateMisses);
 			metrics.setLastRunTime(LocalDateTime.now().format(RUN_STAMP));
+			applyOutcome(metrics, outcome);
 		});
+	}
+
+	/** Visible for unit tests. Preempted/null outcomes leave success and failure untouched. */
+	static void applyOutcome(JobMetrics metrics, JobExecutionOutcome outcome) {
+		if (metrics == null || outcome == null || outcome == JobExecutionOutcome.NEUTRAL) {
+			return;
+		}
+		if (outcome == JobExecutionOutcome.SUCCESS) {
+			metrics.setSuccessCount(metrics.getSuccessCount() + 1);
+		} else if (outcome == JobExecutionOutcome.FAILURE) {
+			metrics.setFailureCount(metrics.getFailureCount() + 1);
+		}
 	}
 
 	public synchronized void clearMetrics(AccountDescriptor profile) {

@@ -154,7 +154,7 @@ public class LifeEssenceRoutine extends DelayedTask {
 		if (row.status() == SidebarRowLookup.Status.DESTINATION_ABSENT) {
 			LocalDateTime retryAt = LifeEssenceSchedule.absentRowPark(LocalDateTime.now());
 			String snapshot = TaskDiagnosticSnapshots.capture(
-					emuManager, EMULATOR_NUMBER, "lifeessence", "row-absent");
+					emuManager, EMULATOR_NUMBER, "lifeessence", "row-absent", profile);
 			logInfo("Life Essence row is absent from the Daily sidebar. Next check at "
 					+ retryAt
 					+ (snapshot.isBlank() ? "" : "; " + snapshot) + ".");
@@ -322,7 +322,7 @@ public class LifeEssenceRoutine extends DelayedTask {
 			}
 
 			logWarning("Weekly free scroll offer was not detected; availability is unknown. "
-					+ TaskDiagnosticSnapshots.capture(emuManager, EMULATOR_NUMBER, "lifeessence", "weekly-scroll-offer"));
+					+ TaskDiagnosticSnapshots.capture(emuManager, EMULATOR_NUMBER, "lifeessence", "weekly-scroll-offer", profile));
 
 			tapNear(EXIT_BUTTON);
 			return false;
@@ -340,7 +340,7 @@ public class LifeEssenceRoutine extends DelayedTask {
 
 		if (!buyButton.isFound()) {
 			logWarning("Weekly scroll purchase control was not detected; outcome is unknown. "
-					+ TaskDiagnosticSnapshots.capture(emuManager, EMULATOR_NUMBER, "lifeessence", "weekly-scroll-control"));
+					+ TaskDiagnosticSnapshots.capture(emuManager, EMULATOR_NUMBER, "lifeessence", "weekly-scroll-control", profile));
 			pressBack(); // Close dialog
 			sleepTask(500);
 			tapNear(EXIT_BUTTON); // Exit shop
@@ -365,7 +365,7 @@ public class LifeEssenceRoutine extends DelayedTask {
 		}
 
 		logWarning("Weekly scroll purchase tap was sent but the offer is still present. "
-				+ TaskDiagnosticSnapshots.capture(emuManager, EMULATOR_NUMBER, "lifeessence", "weekly-scroll-outcome"));
+				+ TaskDiagnosticSnapshots.capture(emuManager, EMULATOR_NUMBER, "lifeessence", "weekly-scroll-outcome", profile));
 		tapNear(EXIT_BUTTON);
 		sleepTask(500);
 		return false;

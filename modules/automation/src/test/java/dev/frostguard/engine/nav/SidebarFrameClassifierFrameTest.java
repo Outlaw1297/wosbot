@@ -51,6 +51,25 @@ class SidebarFrameClassifierFrameTest {
         assertTrue(SidebarFrameClassifier.selectedSection(frame).isEmpty());
     }
 
+    @Test
+    void rejectsWhiteTabSamplesEvenWithAVisibleAnchor() {
+        BufferedImage frame = new BufferedImage(720, 1280, BufferedImage.TYPE_INT_RGB);
+        Graphics2D graphics = frame.createGraphics();
+        try {
+            graphics.setColor(Color.WHITE);
+            fill(graphics, CommonGameAreas.LEFT_MENU_CLOSE);
+            graphics.setColor(new Color(211, 218, 240));
+            fill(graphics, CommonGameAreas.sidebarTabSample(SidebarSection.DAILY));
+            graphics.setColor(new Color(111, 120, 135));
+            fill(graphics, CommonGameAreas.sidebarTabSample(SidebarSection.CITY));
+            fill(graphics, CommonGameAreas.sidebarTabSample(SidebarSection.WILDERNESS));
+        } finally {
+            graphics.dispose();
+        }
+
+        assertTrue(SidebarFrameClassifier.selectedSection(frame).isEmpty());
+    }
+
     private SidebarSection selected(String name) throws IOException {
         try (InputStream stream = getClass().getResourceAsStream(ROOT + name)) {
             if (stream == null) {

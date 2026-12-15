@@ -12,6 +12,8 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.concurrent.ArrayBlockingQueue;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.LongAdder;
 
 import dev.frostguard.api.domain.OcrSettingsData;
 import dev.frostguard.api.domain.OcrSettingsData.TextLayout;
@@ -42,6 +44,31 @@ public final class TesseractOcrProvider implements OcrProvider {
             Math.max(4, Math.min(8, Runtime.getRuntime().availableProcessors()));
     private static final Map<String, ArrayBlockingQueue<PooledEngine>> ENGINE_POOLS =
             new ConcurrentHashMap<>();
+    private static final AtomicInteger ACTIVE_ENGINES = new AtomicInteger(0);
+    private static final LongAdder TOTAL_CALLS = new LongAdder();
+    private static final LongAdder POOL_HITS = new LongAdder();
+    private static final LongAdder POOL_MISSES = new LongAdder();
+    private static final LongAdder TOTAL_ELAPSED_MS = new LongAdder();
+
+    public record PoolStats(
+            int maxPoolPerLang,
+            int activeEngines,
+            long totalCalls,
+            long poolHits,
+            long poolMisses,
+            long avgElapsedMs) {
+    }
+
+    public static PoolStats poolStats() {
+        long calls = TOTAL_CALLS.sum();
+        return new PoolStats(
+                MAX_POOLED_ENGINES_PER_LANG,
+                ACTIVE_ENGINES.get(),
+                calls,
+                POOL_HITS.sum(),
+                POOL_MISSES.sum(),
+                calls == 0L ? 0L : TOTAL_ELAPSED_MS.sum() / calls);
+    }
 
     static {
         Runtime.getRuntime().addShutdownHook(new Thread(TesseractOcrProvider::closePooledEngines,
@@ -89,8 +116,14 @@ public final class TesseractOcrProvider implements OcrProvider {
                 lang, ignored -> new ArrayBlockingQueue<>(MAX_POOLED_ENGINES_PER_LANG));
         PooledEngine engine = pool.poll();
         if (engine == null) {
+            POOL_MISSES.increment();
             engine = new PooledEngine(lang);
+        } else {
+            POOL_HITS.increment();
         }
+        long startNs = System.nanoTime();
+        ACTIVE_ENGINES.incrementAndGet();
+        TOTAL_CALLS.increment();
         boolean healthy = true;
         try {
             return engine.read(img, psm, whitelist).replace("\n", "").replace("\r", "").trim();
@@ -101,6 +134,8 @@ public final class TesseractOcrProvider implements OcrProvider {
             healthy = false;
             throw e;
         } finally {
+            ACTIVE_ENGINES.decrementAndGet();
+            TOTAL_ELAPSED_MS.add((System.nanoTime() - startNs) / 1_000_000L);
             if (!healthy || !pool.offer(engine)) {
                 engine.close();
             }

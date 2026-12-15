@@ -182,7 +182,7 @@ public AllianceMobilizationRoutine(AccountDescriptor profile, TpDailyTaskEnum tp
                 || attemptStatus.remaining() > attemptStatus.total())) {
             LocalDateTime retryAt = LocalDateTime.now().plusMinutes(5);
             String snapshot = TaskDiagnosticSnapshots.capture(
-                    emuManager, EMULATOR_NUMBER, "alliancemobilization", "attempt-counter");
+                    emuManager, EMULATOR_NUMBER, "alliancemobilization", "attempt-counter", profile);
             logWarning(routineLogAllianceMobilizationLine("Attempt counter is unknown; skipping mission actions and retrying at "
                     + retryAt.format(DATETIME_FORMATTER) + "; " + snapshot + "."));
             reschedule(retryAt);
@@ -667,7 +667,7 @@ protected void respondToMenu(EventMenuOpenResult opened) {
     }
 
 protected String diagnosticSnapshot(String type) {
-        return TaskDiagnosticSnapshots.capture(emuManager, EMULATOR_NUMBER, "alliancemobilization", type);
+        return TaskDiagnosticSnapshots.capture(emuManager, EMULATOR_NUMBER, "alliancemobilization", type, profile);
     }
 
 private boolean seekAndProcessAllTasks() {
@@ -736,7 +736,7 @@ private boolean seekAndProcessAllTasks() {
             if (consecutiveNoMissionsCount >= 3) {
                 LocalDateTime retryAt = LocalDateTime.now().plusMinutes(5);
                 String snapshot = TaskDiagnosticSnapshots.capture(
-                        emuManager, EMULATOR_NUMBER, "alliancemobilization", "mission-scan-empty");
+                        emuManager, EMULATOR_NUMBER, "alliancemobilization", "mission-scan-empty", profile);
                 logWarning(routineLogAllianceMobilizationLine("No missions were detected in three scans; completion is unverified. "
                         + "Retrying at " + retryAt.format(DATETIME_FORMATTER) + "; " + snapshot + "."));
                 reschedule(retryAt);
@@ -1134,7 +1134,7 @@ private TaskPassResult handleIndividualTask(
         if (detectedPoints < 0) {
             LocalDateTime retryAt = LocalDateTime.now().plusMinutes(5);
             String snapshot = TaskDiagnosticSnapshots.capture(
-                    emuManager, EMULATOR_NUMBER, "alliancemobilization", "points-ocr");
+                    emuManager, EMULATOR_NUMBER, "alliancemobilization", "points-ocr", profile);
             logWarning(routineLogAllianceMobilizationLine("Points for " + bonusPercentage
                     + " task are unknown; stopping mission actions and retrying at "
                     + retryAt.format(DATETIME_FORMATTER) + "; " + snapshot + "."));
@@ -1267,7 +1267,7 @@ private int scanPointsNearBonus(PointData bonusLocation) {
                     return points;
                 } catch (NumberFormatException malformed) {
                     String snapshot = TaskDiagnosticSnapshots.capture(
-                            emuManager, EMULATOR_NUMBER, "alliancemobilization", "points-ocr");
+                            emuManager, EMULATOR_NUMBER, "alliancemobilization", "points-ocr", profile);
                     logWarning(routineLogAllianceMobilizationLine("Points OCR was outside the supported numeric range; "
                             + snapshot + "."));
                 }

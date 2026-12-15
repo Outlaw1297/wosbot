@@ -88,7 +88,7 @@ public class ExpertSkillTrainingRoutine extends DelayedTask {
                 SidebarDestination.EXPERT_TRAINING);
         if (learnSkills.status() == SidebarRowLookup.Status.DESTINATION_ABSENT) {
             String snapshot = TaskDiagnosticSnapshots.capture(
-                    emuManager, EMULATOR_NUMBER, "expertskilltraining", "learn-skills-missing");
+                    emuManager, EMULATOR_NUMBER, "expertskilltraining", "learn-skills-missing", profile);
             LocalDateTime retryAt = LocalDateTime.now().plusHours(6);
             logInfo("Learn Skills row is absent from the City sidebar. Next check at "
                     + retryAt + (snapshot.isBlank() ? "" : "; " + snapshot) + ".");
@@ -98,7 +98,7 @@ public class ExpertSkillTrainingRoutine extends DelayedTask {
         }
         if (!navigationHelper.navigateToSidebarDestination(SidebarDestination.EXPERT_TRAINING)) {
             String snapshot = TaskDiagnosticSnapshots.capture(
-                    emuManager, EMULATOR_NUMBER, "expertskilltraining", "learn-skills-missing");
+                    emuManager, EMULATOR_NUMBER, "expertskilltraining", "learn-skills-missing", profile);
             logInfo("Learn Skills row was not opened under Expert. Retrying in 10 minutes"
                     + (snapshot.isBlank() ? "" : "; " + snapshot) + ".");
             reschedule(LocalDateTime.now().plusMinutes(10));
@@ -159,7 +159,7 @@ public class ExpertSkillTrainingRoutine extends DelayedTask {
         if (expertListPortraits.isEmpty()) {
             LocalDateTime retryAt = ExpertSkillSchedule.emptyListPark(LocalDateTime.now());
             String snapshot = TaskDiagnosticSnapshots.capture(
-                    emuManager, EMULATOR_NUMBER, "expertskilltraining", "list-empty");
+                    emuManager, EMULATOR_NUMBER, "expertskilltraining", "list-empty", profile);
             logInfo("No experts found on Expert List. Next check at "
                     + retryAt.format(DATETIME_FORMATTER)
                     + (snapshot.isBlank() ? "" : "; " + snapshot) + ".");
@@ -227,7 +227,7 @@ public class ExpertSkillTrainingRoutine extends DelayedTask {
                     String snapshot = "";
                     if (!badgeMissSnapshotTaken) {
                         snapshot = TaskDiagnosticSnapshots.capture(
-                                emuManager, EMULATOR_NUMBER, "expertskilltraining", "badge-missing");
+                                emuManager, EMULATOR_NUMBER, "expertskilltraining", "badge-missing", profile);
                         badgeMissSnapshotTaken = true;
                     }
                     logInfo("Could not verify navigation to expert: " + expert

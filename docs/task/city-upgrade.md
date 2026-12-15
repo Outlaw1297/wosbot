@@ -77,6 +77,10 @@ stays inside the city view, so the right-side event icons and the bottom bar
 are not tap targets.
 
 A selected idle building shows Zzz and the Details, Upgrade, and Train hexes.
+War Academy can show a fourth idle hex (Fire Crystal / Flame Tech); that flatter
+row is not treated as busy Finish/Speedup. When the guide hand merges blue fills
+so geometry fails, radial OCR containing `Upgrade` (and not Finish/Speedup) taps
+the middle-hex estimate near `(360, 860)`.
 On the 9 November 2026 Infantry Camp frame the guide hand covers the Upgrade
 arrow, so that arrow template scores 70.0 at the bottom bar and is not the
 button. The three blue hexes are still present around y=853. The middle hex is
@@ -106,7 +110,7 @@ profile cooldown and ADB failures bypass recovery.
 
 Attempt diagnostics distinguish control recognition, resource replenishment,
 confirmation and Home transition failures. Captures precede recovery under
-`logs/snapshot/cityupgrade` and the existing 20-capture quota.
+`logs/snapshot/cityupgrade` and the existing 50-capture quota.
 
 Obtain more with a grey `Replenish All` means owned items cannot cover the
 shortfall. City Upgrade and Prioritise Furnace park for six hours instead of

@@ -79,6 +79,43 @@ class CityUpgradeActionTest {
     }
 
     @Test
+    void tapsUpgradeWhenOuterHexesAreStaggeredLikeWarAcademy() {
+        // Amanda 2026-12-13: Details ~y819, Upgrade/Fire Crystal ~y880–883.
+        BufferedImage frame = new BufferedImage(720, 1280, BufferedImage.TYPE_INT_RGB);
+        fill(frame, 160, 790, 237, 867, 0x508CD2);
+        fill(frame, 270, 845, 347, 922, 0x508CD2);
+        fill(frame, 390, 840, 467, 917, 0x508CD2);
+
+        PointData action = CityUpgradeAction.locate(frame);
+
+        assertTrue(action != null, "expected Upgrade tap");
+        assertTrue(action.getX() >= 280 && action.getX() <= 340, action.toString());
+        assertTrue(action.getY() >= 820 && action.getY() <= 900, action.toString());
+        assertFalse(CityUpgradeAction.isBusyConstructionRow(frame));
+    }
+
+    @Test
+    void splitsHandMergedStorehouseRadialFromEveningFrame() throws IOException {
+        PointData action = CityUpgradeAction.locate(
+                frame("/city/storehouse-upgrade-radial-hand-20261214.png"));
+        assertTrue(action != null, "Storehouse radial under the guide hand must still yield Upgrade");
+        assertTrue(action.getX() >= 300 && action.getX() <= 450, action.toString());
+        assertTrue(action.getY() >= 820 && action.getY() <= 920, action.toString());
+        assertFalse(CityUpgradeAction.isBusyConstructionRow(
+                frame("/city/storehouse-upgrade-radial-hand-20261214.png")));
+    }
+
+    @Test
+    void findsWarAcademyUpgradeOnEveningRadialCrop() throws IOException {
+        PointData action = CityUpgradeAction.locate(
+                frame("/city/war-academy-upgrade-radial-hand-20261214.png"));
+        assertTrue(action != null, "War Academy radial must yield Upgrade");
+        assertTrue(action.getX() >= 250 && action.getX() <= 360, action.toString());
+        assertFalse(CityUpgradeAction.isBusyConstructionRow(
+                frame("/city/war-academy-upgrade-radial-hand-20261214.png")));
+    }
+
+    @Test
     void anActiveBuildingCountdownIsNotAnUpgrade() {
         BufferedImage frame = new BufferedImage(720, 1280, BufferedImage.TYPE_INT_RGB);
         fill(frame, 330, 658, 420, 676, 0xF2F2F2);

@@ -76,6 +76,12 @@ public class EmuConfigLayoutController {
 	private Label labelMaxIdleTimeError;
 
 	@FXML
+	private TextField textfieldElsewhereLeaveAloneMinutes;
+
+	@FXML
+	private Label labelElsewhereLeaveAloneError;
+
+	@FXML
 	private ComboBox<GameVersionEnum> comboboxGameRegion;
 
 	@FXML
@@ -106,6 +112,9 @@ public class EmuConfigLayoutController {
 
 	@FXML
 	private CheckBox checkboxStaggeredStartup;
+
+	@FXML
+	private CheckBox checkboxAdaptiveCalibration;
 
 	@FXML
 	private TextField textfieldProfileMaxActiveTimeMinutes;
@@ -262,6 +271,12 @@ public class EmuConfigLayoutController {
 							ConfigurationKeyEnum.STAGGERED_EMULATOR_STARTUP_BOOL.getDefaultValue()));
 			checkboxStaggeredStartup.setSelected(staggered);
 		}
+		if (checkboxAdaptiveCalibration != null) {
+			boolean adaptive = Boolean.parseBoolean(
+					cfg.getOrDefault(ConfigurationKeyEnum.ADAPTIVE_CALIBRATION_ENABLED_BOOL.name(),
+							ConfigurationKeyEnum.ADAPTIVE_CALIBRATION_ENABLED_BOOL.getDefaultValue()));
+			checkboxAdaptiveCalibration.setSelected(adaptive);
+		}
 
 		bindPositiveInteger(textfieldMaxConcurrentInstances, labelMaxConcurrentInstancesError,
 				ConfigurationKeyEnum.MAX_RUNNING_EMULATORS_INT, "Max concurrent instances", cfg, false);
@@ -269,6 +284,11 @@ public class EmuConfigLayoutController {
 				ConfigurationKeyEnum.MAX_IDLE_TIME_INT, "Max idle time", cfg, false);
 		bindPositiveInteger(textfieldProfileMaxActiveTimeMinutes, labelProfileMaxActiveTimeError,
 				ConfigurationKeyEnum.PROFILE_MAX_ACTIVE_TIME_MINUTES_INT, "Profile active time", cfg, false);
+		if (textfieldElsewhereLeaveAloneMinutes != null) {
+			bindNonNegativeInteger(textfieldElsewhereLeaveAloneMinutes, labelElsewhereLeaveAloneError,
+					ConfigurationKeyEnum.ACCOUNT_ELSEWHERE_LEAVE_ALONE_MINUTES_INT,
+					"Logged-in-elsewhere leave-alone", cfg);
+		}
 	}
 
 	/* ────────────────────────────────────────────────
@@ -286,6 +306,12 @@ public class EmuConfigLayoutController {
 			checkboxStaggeredStartup.selectedProperty().addListener((obs, prev, active) ->
 					ScheduleService.obtain().persistEmulatorPath(
 							ConfigurationKeyEnum.STAGGERED_EMULATOR_STARTUP_BOOL.name(),
+							String.valueOf(active)));
+		}
+		if (checkboxAdaptiveCalibration != null) {
+			checkboxAdaptiveCalibration.selectedProperty().addListener((obs, prev, active) ->
+					ScheduleService.obtain().persistEmulatorPath(
+							ConfigurationKeyEnum.ADAPTIVE_CALIBRATION_ENABLED_BOOL.name(),
 							String.valueOf(active)));
 		}
 	}
@@ -312,6 +338,30 @@ public class EmuConfigLayoutController {
 						triggerAutoStartReschedule();
 					}
 				});
+		String fallback = key.getDefaultValue();
+		String persisted = cfg.getOrDefault(key.name(), fallback);
+		binding.loadPersisted(persisted, fallback, reason -> logger.warn(
+				"Invalid persisted setting; key={}, value={}, fallback={}, reason={}",
+				key, persisted, fallback, reason));
+		return binding;
+	}
+
+	private ValidatedTextFieldBinding<Integer> bindNonNegativeInteger(
+			TextField field,
+			Label errorLabel,
+			ConfigurationKeyEnum key,
+			String label,
+			Map<String, String> cfg) {
+		if (field.getTextFormatter() == null) {
+			field.setTextFormatter(new javafx.scene.control.TextFormatter<>(change ->
+					change.getControlNewText().matches("\\d*") ? change : null));
+		}
+		ValidatedTextFieldBinding<Integer> binding = new ValidatedTextFieldBinding<>(
+				field,
+				errorLabel,
+				SettingValidators.rangedInteger(label, 0, 10_080),
+				String::valueOf,
+				value -> ScheduleService.obtain().persistEmulatorPath(key.name(), String.valueOf(value)));
 		String fallback = key.getDefaultValue();
 		String persisted = cfg.getOrDefault(key.name(), fallback);
 		binding.loadPersisted(persisted, fallback, reason -> logger.warn(

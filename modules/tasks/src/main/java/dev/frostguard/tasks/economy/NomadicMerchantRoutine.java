@@ -446,7 +446,7 @@ public class NomadicMerchantRoutine extends DelayedTask {
             return null;
         }
         return TaskDiagnosticSnapshots.capture(
-                emuManager, EMULATOR_NUMBER, "nomadicmerchant", "terminal-" + reason.code());
+                emuManager, EMULATOR_NUMBER, "nomadicmerchant", "terminal-" + reason.code(), profile);
     }
 
     private static String snapshotSuffix(String snapshot) {

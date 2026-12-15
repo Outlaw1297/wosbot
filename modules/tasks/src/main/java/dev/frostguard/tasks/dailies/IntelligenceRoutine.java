@@ -9,6 +9,7 @@ import dev.frostguard.api.domain.ImageSearchResultData;
 import dev.frostguard.api.domain.MarchResourceType;
 import dev.frostguard.api.domain.MarchSlotState;
 import dev.frostguard.api.domain.PointData;
+import dev.frostguard.api.domain.RawImageData;
 import dev.frostguard.api.domain.TaskStateData;
 import dev.frostguard.engine.helper.TemplateSearchHelper.SearchConfig;
 import dev.frostguard.engine.helper.DeploymentHelper;
@@ -57,7 +58,7 @@ private static final int SURVIVOR_BATCH_LIMIT = 2;
 
 static final long SURVIVOR_BATCH_PAUSE_MILLIS = 20_000L;
 
-private static final long JOURNEY_RESULT_TIMEOUT_MILLIS = 30_000L;
+private static final long JOURNEY_RESULT_TIMEOUT_MILLIS = 45_000L;
 
 private static final long JOURNEY_INITIAL_RESULT_WAIT_MILLIS = 4_000L;
 
@@ -1543,7 +1544,7 @@ private void manageRescheduling(boolean anyIntelProcessed, boolean nonBeastIntel
 			viewMissSnapshotTaken = true;
 			snapshot = "; " + TaskDiagnosticSnapshots.capture(
 					emuManager, EMULATOR_NUMBER, "intel", "view-missing-" + missionKind,
-					emuManager.peekLastFrame(EMULATOR_NUMBER));
+					emuManager.peekLastFrame(EMULATOR_NUMBER), profile);
 		}
 		logWarning(routineLogIntelligenceLine(
 				"Could not find the 'View' button for the " + missionKind
@@ -1640,17 +1641,33 @@ private void handleJourney(ImageSearchResultData result) {
 		sleepTask(JOURNEY_INITIAL_RESULT_WAIT_MILLIS);
 
 		ImageSearchResultData victory = ImageSearchResultData.miss();
+		ImageSearchResultData defeat = ImageSearchResultData.miss();
 		while (System.nanoTime() < deadline) {
 			victory = templateSearchHelper.locatePattern(
 					TemplatesEnum.EXPLORATION_VICTORY, SearchConfigConstants.DEFAULT_SINGLE);
 			if (victory.isFound()) {
 				break;
 			}
+			defeat = templateSearchHelper.locatePattern(
+					TemplatesEnum.EXPLORATION_DEFEAT, SearchConfigConstants.DEFAULT_SINGLE);
+			if (defeat.isFound()) {
+				break;
+			}
 			sleepTask(JOURNEY_RESULT_POLL_MILLIS);
+		}
+		if (defeat.isFound()) {
+			logInfo(routineLogIntelligenceLine(
+					"Journey Defeat confirmed. Leaving the result screen without a 5-minute victory retry."));
+			// "Tap anywhere to exit" — avoid Retry / Gain Power arrows.
+			tapNear(new PointData(360, 1100), 12);
+			sleepTask(800);
+			intelScreenHelper.returnToIntelFromWilderness();
+			StaminaService.getServices().subtractStamina(profile.getId(), JOURNEY_STAMINA_COST_VALUE);
+			return;
 		}
 		if (!victory.isFound()) {
 			logWarning(routineLogIntelligenceLine(
-					"Journey victory was not confirmed within 30 seconds. Retrying Intel in 5 minutes."));
+					"Journey victory was not confirmed within 45 seconds. Retrying Intel in 5 minutes."));
 			reschedule(LocalDateTime.now().plusMinutes(5));
 			processingTask = false;
 			return;
@@ -1708,6 +1725,26 @@ private void handleBeast(ImageSearchResultData beast) {
 
 		ImageSearchResultData deployButton = locateIntelDeployButton();
 		if (!deployButton.isFound()) {
+			// Overnight frames often stayed on Wilderness with 6/6 marches and no Deploy UI.
+			// The full-queue popup can appear a beat after Attack; check again before giving up.
+			if (deploymentHelper.isMarchQueueFull()) {
+				logInfo(routineLogIntelligenceLine(
+						"March Queue popup confirmed after Deploy miss. Retrying in 5 minutes."));
+				reschedule(LocalDateTime.now().plusMinutes(5));
+				marchQueueLimitReached = true;
+				processingTask = false;
+				return;
+			}
+			String marchHeader = readMarchPanelHeaderOcr();
+			if (isSaturatedMarchHeader(marchHeader)) {
+				logInfo(routineLogIntelligenceLine(
+						"Wilderness march panel shows a full queue ('" + marchHeader
+								+ "') after Deploy miss. Retrying in 5 minutes."));
+				reschedule(LocalDateTime.now().plusMinutes(5));
+				marchQueueLimitReached = true;
+				processingTask = false;
+				return;
+			}
 			FormationConfirmationDialog.Evidence formation =
 					FormationConfirmationDialog.inspect(emuManager.captureScreen(EMULATOR_NUMBER));
 			if (formation.detected()) {
@@ -1718,9 +1755,10 @@ private void handleBeast(ImageSearchResultData beast) {
 			}
 			String snapshot = TaskDiagnosticSnapshots.capture(
 					emuManager, EMULATOR_NUMBER, "intel", "deploy-missing-after-attack",
-					emuManager.peekLastFrame(EMULATOR_NUMBER));
+					emuManager.peekLastFrame(EMULATOR_NUMBER), profile);
 			logWarning(routineLogIntelligenceLine(
 					"Deploy screen was not confirmed after Attack. No march was sent; retrying in 5 minutes"
+							+ "; marchHeaderOcr='" + marchHeader + "'"
 							+ (snapshot.isBlank() ? "" : "; " + snapshot)));
 			reschedule(LocalDateTime.now().plusMinutes(5));
 			processingTask = false;
@@ -1869,5 +1907,69 @@ private void handleBeast(ImageSearchResultData beast) {
 
 	static boolean survivorBatchCooldownRequired(int launchedSincePause) {
 		return launchedSincePause >= SURVIVOR_BATCH_LIMIT;
+	}
+
+	/**
+	 * Expanded World marches put "Marching N/N" above the old
+	 * {@link CommonGameAreas#MARCH_PANEL_HEADER_AREA} (y≈300). Locate the header
+	 * template in the left strip first, then OCR around that hit.
+	 */
+	private String readMarchPanelHeaderOcr() {
+		try {
+			RawImageData frame = emuManager.captureScreen(EMULATOR_NUMBER);
+			PointData ocrTopLeft = CommonGameAreas.MARCH_PANEL_HEADER_AREA.topLeft();
+			PointData ocrBottomRight = CommonGameAreas.MARCH_PANEL_HEADER_AREA.bottomRight();
+			if (frame != null) {
+				ImageSearchResultData header = emuManager.locatePattern(
+						EMULATOR_NUMBER,
+						frame,
+						TemplatesEnum.MARCHES_AREA_HEADER,
+						new PointData(0, 160),
+						new PointData(320, 400),
+						85.0);
+				if (header != null && header.isFound() && header.getPoint() != null) {
+					int x = header.getPoint().getX();
+					int y = header.getPoint().getY();
+					ocrTopLeft = new PointData(Math.max(0, x - 10), Math.max(0, y - 24));
+					ocrBottomRight = new PointData(Math.min(719, x + 220), Math.min(1279, y + 48));
+				} else {
+					// High expanded panels: OCR the whole left strip used for collapse.
+					ocrTopLeft = new PointData(0, 160);
+					ocrBottomRight = new PointData(320, 370);
+				}
+			}
+			String text = emuManager.readText(
+					EMULATOR_NUMBER,
+					ocrTopLeft,
+					ocrBottomRight,
+					CommonOCRSettings.BUTTON_LABEL_SETTINGS,
+					true);
+			return text == null ? "" : text.trim();
+		} catch (Exception ignored) {
+			return "";
+		}
+	}
+
+	/**
+	 * Wilderness frames after Attack often show "Marching 6/6" with no Deploy UI and no
+	 * march-full popup. Treat equal positive slot counts as saturated.
+	 */
+	static boolean isSaturatedMarchHeader(String headerText) {
+		if (headerText == null || headerText.isBlank()) {
+			return false;
+		}
+		java.util.regex.Matcher matcher = java.util.regex.Pattern
+				.compile("(\\d+)\\s*/\\s*(\\d+)")
+				.matcher(headerText);
+		if (!matcher.find()) {
+			return false;
+		}
+		try {
+			int used = Integer.parseInt(matcher.group(1));
+			int total = Integer.parseInt(matcher.group(2));
+			return used > 0 && total > 0 && used >= total;
+		} catch (NumberFormatException ignored) {
+			return false;
+		}
 	}
 }

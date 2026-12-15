@@ -457,7 +457,7 @@ public class StorehouseChestRoutine extends DelayedTask {
 
     private void captureInterfaceFailure(String situation) {
         String snapshot = TaskDiagnosticSnapshots.capture(
-                emuManager, EMULATOR_NUMBER, "storehousechest", situation);
+                emuManager, EMULATOR_NUMBER, "storehousechest", situation, profile);
         logWarning("Storehouse interface outcome uncertain; diagnostic snapshot: " + snapshot);
     }
 

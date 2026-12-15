@@ -22,3 +22,11 @@ screen and paused after four attempts.
 Saved frames cover the hidden and visible Bank carousel states. Journey of
 Light still needs live confirmation that an active tab is reached by the
 scroll, and that an absent tab waits until the daily reset without pausing.
+
+Active Journey of Light status OCR must use a SPARSE letter layout over the
+title and queue bands. SINGLE_LINE button OCR on those bands returns garbage
+and leaves the routine UNKNOWN after a successful tab reach (Dia
+2026-12-13 event-status frame). Classify ACTIVE from title plus Employ /
+Dispatch / Complete queue controls; Dispatch All has a focused fallback crop.
+Queue unlock, assemble, and timer reschedule details live in
+`docs/task/journey-of-light.md`.

@@ -63,6 +63,19 @@ class RepeatedResourceReplenishmentFlowTest {
     }
 
     @Test
+    void parksWhenObtainMoreIsOpenWithoutReplenishAllForNonBagCurrency() {
+        ScriptedUi ui = new ScriptedUi(states(State.OBTAIN, State.READY));
+        ui.classifyAs = ReplenishAllButton.State.ABSENT;
+        ui.obtainMoreOpen = true;
+
+        var result = RepeatedResourceReplenishmentFlow.run(ui, 4);
+
+        assertEquals(RepeatedResourceReplenishmentFlow.Outcome.REPLENISH_UNAVAILABLE, result.outcome());
+        assertTrue(result.resourceShortfall());
+        assertEquals(0, ui.confirmations);
+    }
+
+    @Test
     void stopsInsteadOfLoopingForeverWhenResourceDialogRemains() {
         ScriptedUi ui = new ScriptedUi(states(
                 State.REPLENISH, State.REPLENISH, State.REPLENISH, State.REPLENISH, State.REPLENISH));
@@ -90,6 +103,7 @@ class RepeatedResourceReplenishmentFlowTest {
         private int obtainScreensOpened;
         private int confirmations;
         private ReplenishAllButton.State classifyAs = ReplenishAllButton.State.ABSENT;
+        private boolean obtainMoreOpen;
 
         private ScriptedUi(Queue<State> states) {
             this.states = states;
@@ -121,6 +135,11 @@ class RepeatedResourceReplenishmentFlowTest {
         @Override
         public ReplenishAllButton.State classifyReplenishAll() {
             return classifyAs;
+        }
+
+        @Override
+        public boolean isObtainMoreOpen() {
+            return obtainMoreOpen;
         }
 
         private void advance() {

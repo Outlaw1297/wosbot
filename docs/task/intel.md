@@ -49,11 +49,12 @@ is processed one marker at a time for accounts that do not have the button.
 Green Claim All is collected before that manual path. Completed pins still
 match mission templates; tapping them only opens Rewards and never shows View.
 
-Hero's Journey is complete only after the exploration victory template is
-visible. Live logs show the victory state settling several seconds after Fight,
-so the routine waits four seconds before polling once per second. The overall
-wait remains bounded so a missed or changed result screen cannot trap the task
-in a fight or Android Back loop.
+Hero's Journey polls for the shared Exploration victory or defeat templates
+after Fight. Live logs show the result settling several seconds after Fight,
+so the routine waits four seconds before polling once per second (bounded at
+45 seconds). Defeat dismisses with "Tap anywhere to exit" and continues the
+Intel visit — it is not a five-minute victory-timeout retry. Victory still
+uses the continue ROI then returns through Wilderness.
 
 After two Survivor deployments, wait 20 seconds before taking a fresh marker
 snapshot. Never retain and tap the marker coordinates detected before that
@@ -65,6 +66,11 @@ Intel Beast deployment follows these constraints:
 - after Attack, settle about 1.5 seconds then poll the Deploy template for
   several seconds before recording a miss; keep a
   `intel/deploy-missing-after-attack` snapshot on that miss;
+- a Deploy miss with Wilderness `Marching N/N` saturated is a full queue, not an
+  unknown miss. Locate `MARCHES_AREA_HEADER` in `(0,160)`–`(320,400)` then OCR
+  around that hit — the legacy `(15,300)`–`(300,370)` box sits below many
+  expanded panels. Fixture:
+  `modules/tasks/src/test/resources/intel/deploy-missing-marching-full-20261214.png`;
 - treat the shared deployment signals for no troops, red stamina cost, a full
   March Queue, same-target rejection, or missing deploy confirmation as a
   failed attempt without deducting stamina;

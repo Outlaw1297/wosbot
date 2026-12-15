@@ -156,7 +156,7 @@ public class PetAllianceTreasuresRoutine extends DelayedTask {
 		}
 		if (!allyTreasure.isFound()) {
 			String snapshot = TaskDiagnosticSnapshots.capture(
-					emuManager, EMULATOR_NUMBER, "petadventurechest", "ally-treasure-missing");
+					emuManager, EMULATOR_NUMBER, "petadventurechest", "ally-treasure-missing", profile);
 			logWarning("Ally Treasure control not found on Pet Adventure screen; "
 					+ "alliance claim deferred (not treated as already claimed)"
 					+ (snapshot.isBlank() ? "" : "; " + snapshot));

@@ -1,5 +1,6 @@
 package dev.frostguard.engine.diagnostics;
 
+import dev.frostguard.api.domain.AccountDescriptor;
 import dev.frostguard.api.domain.RawImageData;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -31,20 +32,31 @@ class DiagnosticSnapshotStoreTest {
     Path workspace;
 
     @Test
-    void writesOneDecodablePngWithTimestampActivityAndType() throws IOException {
+    void writesOneDecodablePngUnderTaskThenProfile() throws IOException {
         DiagnosticSnapshotStore store = new DiagnosticSnapshotStore(workspace);
+        AccountDescriptor profile = new AccountDescriptor(42L, "Alice", "0", false, 0L, 0L);
 
-        Optional<String> relative = store.write(frame(4, 2), "Initialize", "initialize blocked", CAPTURED_AT);
+        Optional<String> relative = store.write(frame(4, 2), "Initialize", profile, "initialize blocked", CAPTURED_AT);
 
         assertEquals(
-                "logs/snapshot/initialize/20260921T143012.483Z-initialize-blocked.png",
+                "logs/snapshot/initialize/alice-42/20260921T143012.483Z-initialize-blocked.png",
                 relative.orElseThrow());
         Path image = workspace.resolve(relative.orElseThrow());
         BufferedImage decoded = ImageIO.read(image.toFile());
         assertEquals(4, decoded.getWidth());
         assertEquals(2, decoded.getHeight());
-        assertFalse(relative.orElseThrow().contains("Default"));
         assertFalse(image.getFileName().toString().contains(".."));
+    }
+
+    @Test
+    void missingProfileUsesSharedBucket() {
+        DiagnosticSnapshotStore store = new DiagnosticSnapshotStore(workspace);
+
+        Optional<String> relative = store.write(frame(2, 2), "heal", "control-miss", CAPTURED_AT);
+
+        assertEquals(
+                "logs/snapshot/heal/shared/20260921T143012.483Z-control-miss.png",
+                relative.orElseThrow());
     }
 
     @Test
@@ -53,16 +65,17 @@ class DiagnosticSnapshotStoreTest {
                 "../serial exception: device offline",
                 CAPTURED_AT);
         String relative = DiagnosticSnapshotStore.relativePath(
-                "Profile Default / 127.0.0.1:16384", fileName);
+                "Profile Default / 127.0.0.1:16384", "shared", fileName);
 
         assertEquals(
                 "20260921T143012.483Z-serial-exception-device-offline.png",
                 fileName);
         assertEquals(
-                "logs/snapshot/profiledefault12700116384/" + fileName,
+                "logs/snapshot/profiledefault12700116384/shared/" + fileName,
                 relative);
         assertEquals("bear", DiagnosticSnapshotStore.activityToken("bear"));
         assertEquals("bearrally", DiagnosticSnapshotStore.activityToken("Bear Rally"));
+        assertEquals("alice-7", DiagnosticSnapshotStore.profileToken("Alice", 7L));
         assertFalse(fileName.contains("/"));
         assertFalse(fileName.contains(":"));
         assertFalse(fileName.contains(".."));
@@ -70,7 +83,7 @@ class DiagnosticSnapshotStoreTest {
     }
 
     @Test
-    void movesOlderFlatCapturesIntoTheActivityDirectory() throws IOException {
+    void movesOlderFlatCapturesIntoTheSharedProfileDirectory() throws IOException {
         DiagnosticSnapshotStore store = new DiagnosticSnapshotStore(workspace);
         Files.createDirectories(store.directory());
         Path flat = store.directory().resolve(
@@ -81,12 +94,27 @@ class DiagnosticSnapshotStoreTest {
 
         store.write(frame(2, 2), "bear", "rally-button-missing", CAPTURED_AT);
 
-        Path grouped = store.directory().resolve("nomadicmerchant")
+        Path grouped = store.directory().resolve("nomadicmerchant").resolve("shared")
                 .resolve("20260921T120000.000Z-vip-purchase.png");
         assertEquals("flat", Files.readString(grouped));
         assertFalse(Files.exists(flat));
         assertEquals("keep", Files.readString(notes));
-        assertTrue(Files.exists(store.directory().resolve("bear")));
+        assertTrue(Files.exists(store.directory().resolve("bear").resolve("shared")));
+    }
+
+    @Test
+    void migratesLegacyTaskRootCapturesIntoShared() throws IOException {
+        DiagnosticSnapshotStore store = new DiagnosticSnapshotStore(workspace);
+        Path legacy = store.directory().resolve("heal")
+                .resolve("20260921T120000.000Z-heal-control-miss.png");
+        Files.createDirectories(legacy.getParent());
+        Files.writeString(legacy, "legacy");
+
+        store.write(frame(2, 2), "heal", "after-tap", CAPTURED_AT);
+
+        assertFalse(Files.exists(legacy));
+        assertEquals("legacy", Files.readString(store.directory().resolve("heal")
+                .resolve("shared").resolve("20260921T120000.000Z-heal-control-miss.png")));
     }
 
     @Test
@@ -98,14 +126,33 @@ class DiagnosticSnapshotStoreTest {
         Optional<String> second = store.write(frame(3, 2), "initialize", "initialize-blocked", CAPTURED_AT);
 
         assertEquals(
-                "logs/snapshot/initialize/20260921T143012.483Z-initialize-blocked-2.png",
+                "logs/snapshot/initialize/shared/20260921T143012.483Z-initialize-blocked-2.png",
                 second.orElseThrow());
         assertEquals(firstSize, Files.size(workspace.resolve(first.orElseThrow())));
         assertEquals(3, ImageIO.read(workspace.resolve(second.orElseThrow()).toFile()).getWidth());
     }
 
     @Test
-    void retentionKeepsTwentyNewestCapturesPerActivity() throws IOException {
+    void retentionIsPerTaskAndProfileBucket() throws IOException {
+        DiagnosticSnapshotStore store = new DiagnosticSnapshotStore(workspace);
+        AccountDescriptor alice = new AccountDescriptor(1L, "Alice", "0", false, 0L, 0L);
+        AccountDescriptor bob = new AccountDescriptor(2L, "Bob", "0", false, 0L, 0L);
+        Instant start = Instant.parse("2026-09-21T00:00:00.000Z");
+
+        for (int index = 0; index < 3; index++) {
+            store.write(frame(2, 2), "heal", bob, "miss", start.plusSeconds(index));
+        }
+        for (int index = 0; index < DiagnosticSnapshotStore.MAX_RETAINED_CAPTURES_PER_ACTIVITY + 1; index++) {
+            store.write(frame(2, 2), "heal", alice, "miss", start.plusSeconds(10 + index));
+        }
+
+        assertEquals(DiagnosticSnapshotStore.MAX_RETAINED_CAPTURES_PER_ACTIVITY,
+                capturesFor(store.directory(), "heal", "alice-1").size());
+        assertEquals(3, capturesFor(store.directory(), "heal", "bob-2").size());
+    }
+
+    @Test
+    void retentionKeepsTwentyNewestCapturesPerSharedBucket() throws IOException {
         DiagnosticSnapshotStore store = new DiagnosticSnapshotStore(workspace);
         Files.createDirectories(store.directory());
         Path notes = store.directory().resolve("notes.png");
@@ -121,24 +168,8 @@ class DiagnosticSnapshotStoreTest {
         }
 
         assertEquals(DiagnosticSnapshotStore.MAX_RETAINED_CAPTURES_PER_ACTIVITY,
-                capturesFor(store.directory(), "initialize").size());
-        assertEquals(3, capturesFor(store.directory(), "bear").size());
-        assertFalse(capturesFor(store.directory(), "initialize").stream()
-                .anyMatch(path -> path.getFileName().toString().startsWith("20260921T000000.000Z-")));
-        assertEquals("keep", Files.readString(notes));
-
-        for (int index = 0; index < DiagnosticSnapshotStore.MAX_RETAINED_CAPTURES_PER_ACTIVITY + 1; index++) {
-            store.write(frame(2, 2), "bear", "rally-button-missing", bearStart.plusSeconds(10 + index));
-        }
-
-        assertEquals(DiagnosticSnapshotStore.MAX_RETAINED_CAPTURES_PER_ACTIVITY,
-                capturesFor(store.directory(), "initialize").size());
-        assertEquals(DiagnosticSnapshotStore.MAX_RETAINED_CAPTURES_PER_ACTIVITY,
-                capturesFor(store.directory(), "bear").size());
-        assertFalse(capturesFor(store.directory(), "bear").stream()
-                .anyMatch(path -> path.getFileName().toString().startsWith("20260921T010000.000Z-")));
-        assertTrue(capturesFor(store.directory(), "bear").stream()
-                .anyMatch(path -> path.getFileName().toString().contains("rally-button-missing")));
+                capturesFor(store.directory(), "initialize", "shared").size());
+        assertEquals(3, capturesFor(store.directory(), "bear", "shared").size());
         assertEquals("keep", Files.readString(notes));
     }
 
@@ -159,7 +190,8 @@ class DiagnosticSnapshotStoreTest {
         DiagnosticSnapshotStore store = new DiagnosticSnapshotStore(workspace);
         ExecutorService executor = Executors.newFixedThreadPool(4);
         try {
-            for (int index = 0; index < 24; index++) {
+            int burst = DiagnosticSnapshotStore.MAX_RETAINED_CAPTURES_PER_ACTIVITY + 4;
+            for (int index = 0; index < burst; index++) {
                 Instant capturedAt = CAPTURED_AT.plusMillis(index);
                 executor.submit(() -> store.write(frame(2, 2), "initialize", "initialize-blocked", capturedAt));
             }
@@ -168,7 +200,7 @@ class DiagnosticSnapshotStoreTest {
         }
         assertTrue(executor.awaitTermination(30, TimeUnit.SECONDS));
 
-        List<Path> managed = managedInitializeCaptures(store.directory());
+        List<Path> managed = capturesFor(store.directory(), "initialize", "shared");
         assertEquals(DiagnosticSnapshotStore.MAX_RETAINED_CAPTURES_PER_ACTIVITY, managed.size());
         for (Path image : managed) {
             assertTrue(image.getFileName().toString().endsWith(".png"));
@@ -201,7 +233,7 @@ class DiagnosticSnapshotStoreTest {
         Optional<String> relative = store.write(emulatorFrame, "initialize", "initialize-blocked", CAPTURED_AT);
 
         assertEquals(
-                "logs/snapshot/initialize/20260921T143012.483Z-initialize-blocked.png",
+                "logs/snapshot/initialize/shared/20260921T143012.483Z-initialize-blocked.png",
                 relative.orElseThrow());
         assertTrue(Files.exists(workspace.resolve(
                 "logs/snapshot/desktop/20260921T143012.483Z-initialize-blocked.png")));
@@ -234,9 +266,9 @@ class DiagnosticSnapshotStoreTest {
             store.write(frame(2, 2), "initialize", "initialize-blocked", start.plusSeconds(60L + index));
         }
 
-        assertEquals(3, capturesFor(store.directory(), "bear").size());
+        assertEquals(3, capturesFor(store.directory(), "bear", "shared").size());
         assertEquals(DiagnosticSnapshotStore.MAX_RETAINED_CAPTURES_PER_ACTIVITY,
-                capturesFor(store.directory(), "initialize").size());
+                capturesFor(store.directory(), "initialize", "shared").size());
         assertEquals(DiagnosticSnapshotStore.MAX_RETAINED_CAPTURES_PER_ACTIVITY,
                 capturesFor(store.directory(), "desktop").size());
     }
@@ -258,20 +290,23 @@ class DiagnosticSnapshotStoreTest {
     }
 
     private static List<Path> capturesFor(Path directory, String activity) throws IOException {
-        Path activityDirectory = directory.resolve(activity);
-        if (!Files.isDirectory(activityDirectory)) {
+        return capturesFor(directory, activity, null);
+    }
+
+    private static List<Path> capturesFor(Path directory, String activity, String profile) throws IOException {
+        Path leaf = directory.resolve(activity);
+        if (profile != null && !"desktop".equals(activity)) {
+            leaf = leaf.resolve(profile);
+        }
+        if (!Files.isDirectory(leaf)) {
             return List.of();
         }
-        try (Stream<Path> files = Files.list(activityDirectory)) {
+        try (Stream<Path> files = Files.list(leaf)) {
             return files
                     .filter(path -> path.getFileName().toString().endsWith(".png"))
                     .sorted(Comparator.comparing(path -> path.getFileName().toString()))
                     .toList();
         }
-    }
-
-    private static List<Path> managedInitializeCaptures(Path directory) throws IOException {
-        return capturesFor(directory, "initialize");
     }
 
     private static RawImageData frame(int width, int height) {

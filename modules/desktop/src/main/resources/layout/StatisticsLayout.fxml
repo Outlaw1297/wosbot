@@ -37,10 +37,12 @@
                             <TableView fx:constant="CONSTRAINED_RESIZE_POLICY" />
                         </columnResizePolicy>
                         <columns>
-                            <TableColumn fx:id="colTaskName" prefWidth="200.0" text="Task Name" />
-                            <TableColumn fx:id="colRuns" prefWidth="80.0" text="Runs" />
-                            <TableColumn fx:id="colAvgTime" prefWidth="120.0" text="Avg Time (s)" />
-                            <TableColumn fx:id="colTotalTime" prefWidth="120.0" text="Total Time (s)" />
+                            <TableColumn fx:id="colTaskName" prefWidth="180.0" text="Task Name" />
+                            <TableColumn fx:id="colRuns" prefWidth="70.0" text="Runs" />
+                            <TableColumn fx:id="colSuccess" prefWidth="70.0" text="Success" />
+                            <TableColumn fx:id="colFailed" prefWidth="70.0" text="Failed" />
+                            <TableColumn fx:id="colAvgTime" prefWidth="110.0" text="Avg Time (s)" />
+                            <TableColumn fx:id="colTotalTime" prefWidth="110.0" text="Total Time (s)" />
                             <TableColumn fx:id="colAvgOcr" prefWidth="100.0" text="Avg OCR Fail" />
                             <TableColumn fx:id="colAvgImg" prefWidth="100.0" text="Avg Img Fail" />
                             <TableColumn fx:id="colLastRun" prefWidth="150.0" text="Last Run" />

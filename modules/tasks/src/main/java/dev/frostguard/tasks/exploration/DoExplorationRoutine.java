@@ -127,7 +127,7 @@ public class DoExplorationRoutine extends DelayedTask {
                 return false;
             } else {
                 String snapshot = TaskDiagnosticSnapshots.capture(
-                        emuManager, EMULATOR_NUMBER, "doexploration", "battle-locked");
+                        emuManager, EMULATOR_NUMBER, "doexploration", "battle-locked", profile);
                 logWarning("Battle locked: Neither victory nor defeat appeared after battle animation"
                         + (snapshot.isBlank() ? "" : "; " + snapshot));
                 dismissFormationConfirmationIfPresent();

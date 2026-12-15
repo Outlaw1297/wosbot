@@ -15,6 +15,7 @@ import dev.frostguard.api.domain.OcrSettingsData;
 import dev.frostguard.api.domain.OcrSettingsData.TextLayout;
 import dev.frostguard.api.domain.PointData;
 import dev.frostguard.api.domain.RawImageData;
+import dev.frostguard.engine.nav.CommonOCRSettings;
 import dev.frostguard.engine.nav.SearchConfigConstants;
 import dev.frostguard.engine.schedule.DelayedTask;
 import dev.frostguard.engine.schedule.LaunchPoint;
@@ -87,23 +88,99 @@ public ChiefOrderRoutine(AccountDescriptor profile, TpDailyTaskEnum tpTask, Chie
 			return;
 		}
 
-		OrderSelection selection = chooseOrderType();
-		if (selection == OrderSelection.NOT_ON_SHELF) {
-			skipUntilLevelCounterpartChanges();
-			return;
-		}
-		if (selection != OrderSelection.SELECTED) {
-			manageTaskFailure("Order type not available (likely on cooldown)");
-			return;
-		}
-
-		switch (enactOrderFlow()) {
-			case ENACTED -> queueNextRun();
-			case BLOCKED -> {
-				// The book was opened and left unused. The next check is already scheduled.
+		try {
+			OrderSelection selection = chooseOrderType();
+			if (selection == OrderSelection.NOT_ON_SHELF) {
+				skipUntilLevelCounterpartChanges();
+				return;
 			}
-			case FAILED -> manageTaskFailure("Failed to enact order");
+			if (selection != OrderSelection.SELECTED) {
+				manageTaskFailure("Order type not available (likely on cooldown)");
+				return;
+			}
+
+			switch (enactOrderFlow()) {
+				case ENACTED -> queueNextRun();
+				case BLOCKED -> {
+					// The book was opened and left unused. The next check is already scheduled.
+				}
+				case FAILED -> manageTaskFailure("Failed to enact order");
+			}
+		} finally {
+			returnToCityHome();
 		}
+	}
+
+	private void returnToCityHome() {
+		try {
+			// ensureCorrectScreenLocation alone can leave the Chief Order shelf open when
+			// Home anchors still match under the overlay; dismiss the shelf explicitly first.
+			for (int attempt = 0; attempt < 4; attempt++) {
+				if (!isChiefOrderScreenOpen()) {
+					break;
+				}
+				logInfo(routineLogChiefOrderLine(
+						"Chief Order screen still open after pass; pressing Back to return to city Home."));
+				pressBack();
+				sleepTask(800);
+			}
+			navigationHelper.ensureCorrectScreenLocation(LaunchPoint.HOME, this::checkPreemption);
+		} catch (RuntimeException failure) {
+			logWarning(routineLogChiefOrderLine(
+					"Could not confirm city Home screen after Chief Order: " + failure.getMessage()));
+		}
+	}
+
+	private String readChiefOrderHeader() {
+		try {
+			String text = emuManager.readText(EMULATOR_NUMBER,
+					new PointData(180, 10), new PointData(540, 80),
+					CommonOCRSettings.BUTTON_LABEL_SETTINGS, true);
+			return text == null ? "" : text.trim();
+		} catch (Exception ignored) {
+			return "";
+		}
+	}
+
+	private boolean isChiefOrderScreenOpen() {
+		if (isChiefOrderHeaderText(readChiefOrderHeader())) {
+			return true;
+		}
+		try {
+			String body = emuManager.readText(EMULATOR_NUMBER,
+					new PointData(120, 320), new PointData(600, 780),
+					CommonOCRSettings.BUTTON_LABEL_SETTINGS, true);
+			return isChiefOrderDetailText(body);
+		} catch (Exception ignored) {
+			return false;
+		}
+	}
+
+	static boolean isChiefOrderHeaderText(String headerText) {
+		if (headerText == null || headerText.isBlank()) {
+			return false;
+		}
+		String normalized = headerText.toLowerCase(java.util.Locale.ROOT).replaceAll("[^a-z]", "");
+		return normalized.contains("chieforder") || normalized.contains("chieford");
+	}
+
+	static boolean isChiefOrderDetailText(String bodyText) {
+		if (bodyText == null || bodyText.isBlank()) {
+			return false;
+		}
+		String normalized = bodyText.toLowerCase(java.util.Locale.ROOT);
+		if (normalized.contains("chief order effect") || normalized.contains("chieforder effect")) {
+			return true;
+		}
+		return normalized.contains("on cooldown") && (normalized.contains("rush job")
+				|| normalized.contains("comprehensive care")
+				|| normalized.contains("urgent mobilization")
+				|| normalized.contains("productivity day")
+				|| normalized.contains("double time")
+				|| normalized.contains("crunch time")
+				|| normalized.contains("advanced training")
+				|| normalized.contains("festivities")
+				|| normalized.contains("dawn alliance"));
 	}
 
 private String routineLogChiefOrderLine(String note) {
@@ -338,7 +415,7 @@ private EnactResult enactOrderFlow() {
 		}
 
 		String snapshot = dev.frostguard.tasks.diagnostics.TaskDiagnosticSnapshots.capture(
-				emuManager, EMULATOR_NUMBER, "chieforder", "enact-missing");
+				emuManager, EMULATOR_NUMBER, "chieforder", "enact-missing", profile);
 		logError(routineLogChiefOrderLine("Chief Order Enact button not detected"
 				+ (snapshot.isBlank() ? "" : "; " + snapshot)));
 		return EnactResult.FAILED;

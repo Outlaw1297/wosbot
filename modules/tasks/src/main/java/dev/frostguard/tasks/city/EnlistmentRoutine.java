@@ -151,7 +151,7 @@ public class EnlistmentRoutine extends DelayedTask {
     private void capture(String situation) {
         String snapshot = TaskDiagnosticSnapshots.capture(
                 emuManager, EMULATOR_NUMBER, "enlistment", situation,
-                emuManager.peekLastFrame(EMULATOR_NUMBER));
+                emuManager.peekLastFrame(EMULATOR_NUMBER), profile);
         if (!snapshot.isBlank()) {
             logWarning("Enlistment diagnostic: " + snapshot);
         }

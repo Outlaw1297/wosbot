@@ -285,7 +285,7 @@ public class PetSkillsRoutine extends DelayedTask {
      */
     private void handleMenuOpenFailure() {
         String snapshot = TaskDiagnosticSnapshots.capture(
-                emuManager, EMULATOR_NUMBER, "petskills", "pets-button-missing");
+                emuManager, EMULATOR_NUMBER, "petskills", "pets-button-missing", profile);
         logWarning("Pets feature is unavailable on the confirmed Home screen. Retrying after game reset"
                 + (snapshot.isBlank() ? "" : "; " + snapshot) + ".");
         reschedule(GameTimeUtils.dailyResetTime());

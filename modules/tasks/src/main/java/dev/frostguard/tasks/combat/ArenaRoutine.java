@@ -35,6 +35,7 @@ import dev.frostguard.api.domain.OcrSettingsData;
 import dev.frostguard.engine.helper.TemplateSearchHelper.SearchConfig;
 import dev.frostguard.engine.schedule.DelayedTask;
 import dev.frostguard.engine.schedule.LaunchPoint;
+import dev.frostguard.engine.nav.CommonOCRSettings;
 import dev.frostguard.engine.nav.SidebarDestination;
 import dev.frostguard.engine.service.StatisticsService;
 import dev.frostguard.vision.color.GameColors;
@@ -409,6 +410,7 @@ public class ArenaRoutine extends DelayedTask {
 
     private boolean openChallengeList() {
         logDebug("Opening challenge list");
+        clearArenaEntryOverlays();
 
         ImageSearchResultData challengeResult = templateSearchHelper.locatePattern(
                 TemplatesEnum.ARENA_CHALLENGE_BUTTON_CURRENT,
@@ -428,6 +430,100 @@ public class ArenaRoutine extends DelayedTask {
         sleepTask(1000);
 
         return true;
+    }
+
+    /**
+     * Season-intro dialogue (Bahiti / Skip) and Def. Lineup tutorial cover the
+     * Challenge bar. Complete Skip → Def. Lineup → Skip → Save before treating
+     * Challenge as missing.
+     */
+    private void clearArenaEntryOverlays() {
+        boolean formationSaved = false;
+        for (int attempt = 1; attempt <= 8; attempt++) {
+            ImageSearchResultData challenge = templateSearchHelper.locatePattern(
+                    TemplatesEnum.ARENA_CHALLENGE_BUTTON_CURRENT,
+                    TRANSIENT_BUTTON_SEARCH);
+            if (!challenge.isFound()) {
+                challenge = templateSearchHelper.locatePattern(
+                        TemplatesEnum.ARENA_CHALLENGE_BUTTON,
+                        TRANSIENT_BUTTON_SEARCH);
+            }
+            if (challenge.isFound()) {
+                return;
+            }
+
+            String header = "";
+            try {
+                header = emuManager.readText(
+                        EMULATOR_NUMBER,
+                        new PointData(90, 15),
+                        new PointData(520, 75),
+                        CommonOCRSettings.BUTTON_LABEL_SETTINGS,
+                        true);
+            } catch (Exception ignored) {
+                header = "";
+            }
+            boolean defensive = header != null
+                    && header.toLowerCase(java.util.Locale.ROOT).replaceAll("[^a-z]", "")
+                            .contains("defensive")
+                    && header.toLowerCase(java.util.Locale.ROOT).replaceAll("[^a-z]", "")
+                            .contains("formation");
+
+            ImageSearchResultData skip = emuManager.locatePattern(
+                    EMULATOR_NUMBER,
+                    TemplatesEnum.SKIP_TUTORIAL_BUTTON,
+                    new PointData(537, 44),
+                    new PointData(715, 140),
+                    80.0);
+            if (skip != null && skip.isFound()) {
+                logInfo("Arena intro Skip control found; dismissing overlay attempt " + attempt + "/8.");
+                tapInside(skip);
+                sleepTask(800);
+                continue;
+            }
+
+            if (defensive) {
+                if (!formationSaved) {
+                    logInfo("Arena Defensive Formation Setup during entry; tapping Save attempt "
+                            + attempt + "/8.");
+                    tapInside(new PointData(480, 1170), new PointData(690, 1260));
+                    formationSaved = true;
+                    sleepTask(1200);
+                    continue;
+                }
+                logInfo("Arena Defensive Formation still open after Save; tapping Back attempt "
+                        + attempt + "/8.");
+                tapInside(new PointData(30, 20), new PointData(72, 60));
+                sleepTask(1000);
+                continue;
+            }
+
+            ImageSearchResultData hand = emuManager.locatePattern(
+                    EMULATOR_NUMBER,
+                    TemplatesEnum.SKIP_TUTORIAL_HAND,
+                    new PointData(450, 980),
+                    new PointData(719, 1279),
+                    80.0);
+            ImageSearchResultData mirror = emuManager.locatePattern(
+                    EMULATOR_NUMBER,
+                    TemplatesEnum.SKIP_TUTORIAL_HAND_MIRROR,
+                    new PointData(450, 980),
+                    new PointData(719, 1279),
+                    80.0);
+            if ((hand != null && hand.isFound()) || (mirror != null && mirror.isFound())) {
+                logInfo("Arena Def. Lineup hand found; tapping pointed control attempt "
+                        + attempt + "/8.");
+                PointData handPoint = hand != null && hand.isFound() ? hand.getPoint() : mirror.getPoint();
+                int offsetX = hand != null && hand.isFound() ? -73 : 73;
+                tapNear(new PointData(handPoint.getX() + offsetX, handPoint.getY() + 88), 8);
+                sleepTask(1200);
+                continue;
+            }
+
+            // Dialogue sheet advance when Skip/hand are absent but Challenge is still covered.
+            tapNear(new PointData(360, 1100), 8);
+            sleepTask(600);
+        }
     }
 
     private boolean readInitialAttempts() {

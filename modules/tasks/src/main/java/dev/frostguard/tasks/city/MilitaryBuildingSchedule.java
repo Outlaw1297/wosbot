@@ -11,6 +11,8 @@ final class MilitaryBuildingSchedule {
     enum VisitOutcome {
         IDLE,
         ACTION_DISPATCHED,
+        /** Infirmary already healing; wait for the visible countdown (or a short fallback). */
+        BUSY,
         UNKNOWN
     }
 
@@ -46,11 +48,34 @@ final class MilitaryBuildingSchedule {
                     VisitOutcome.ACTION_DISPATCHED,
                     Duration.ofMinutes(safeInterval),
                     "Action dispatched; interval " + safeInterval + "m");
+            case BUSY -> decideBusy(null, safeInterval);
             case UNKNOWN -> new ScheduleDecision(
                     VisitOutcome.UNKNOWN,
                     Duration.ofMinutes(safeRetry),
                     "Unknown visit outcome; retry in " + safeRetry + "m");
         };
+    }
+
+    /**
+     * Wait for an in-progress Infirmary heal. Uses the OCR countdown when readable;
+     * otherwise falls back to the configured heal interval (not the 5-minute UNKNOWN retry).
+     */
+    static ScheduleDecision decideBusy(Duration remaining, int fallbackMinutes) {
+        int safeFallback = Math.max(1, fallbackMinutes);
+        Duration delay;
+        String reason;
+        if (remaining != null && !remaining.isNegative() && !remaining.isZero()) {
+            delay = remaining.plusMinutes(1);
+            if (delay.compareTo(Duration.ofMinutes(2)) < 0) {
+                delay = Duration.ofMinutes(2);
+            }
+            reason = "Infirmary healing in progress; wait " + formatMinutes(delay)
+                    + " (countdown +1m margin)";
+        } else {
+            delay = Duration.ofMinutes(safeFallback);
+            reason = "Infirmary healing in progress; countdown unread; fallback " + safeFallback + "m";
+        }
+        return new ScheduleDecision(VisitOutcome.BUSY, delay, reason);
     }
 
     static LocalDateTime nextRun(ScheduleDecision decision, LocalDateTime now) {
@@ -80,5 +105,10 @@ final class MilitaryBuildingSchedule {
             return false;
         }
         return text.toLowerCase(Locale.ROOT).contains(expected.toLowerCase(Locale.ROOT));
+    }
+
+    private static String formatMinutes(Duration delay) {
+        long minutes = Math.max(1, delay.toMinutes());
+        return minutes + "m";
     }
 }

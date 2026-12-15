@@ -301,7 +301,7 @@ abstract class CityShieldRoutineBase extends DelayedTask {
     }
 
     String captureFailure(String type) {
-        return TaskDiagnosticSnapshots.capture(emuManager, EMULATOR_NUMBER, "cityshield", type);
+        return TaskDiagnosticSnapshots.capture(emuManager, EMULATOR_NUMBER, "cityshield", type, profile);
     }
 
     LocalDateTime rescheduleFromRemaining(LocalDateTime now, Duration remaining) {

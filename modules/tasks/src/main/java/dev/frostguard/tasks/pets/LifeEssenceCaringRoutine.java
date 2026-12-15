@@ -125,7 +125,7 @@ public class LifeEssenceCaringRoutine extends DelayedTask {
 		if (row.status() == SidebarRowLookup.Status.DESTINATION_ABSENT) {
 			LocalDateTime retryAt = LifeEssenceSchedule.absentRowPark(LocalDateTime.now());
 			String snapshot = TaskDiagnosticSnapshots.capture(
-					emuManager, EMULATOR_NUMBER, "lifeessencecaring", "row-absent");
+					emuManager, EMULATOR_NUMBER, "lifeessencecaring", "row-absent", profile);
 			logInfo("Life Essence row is absent from the Daily sidebar. Next check at "
 					+ retryAt
 					+ (snapshot.isBlank() ? "" : "; " + snapshot) + ".");
@@ -359,7 +359,7 @@ public class LifeEssenceCaringRoutine extends DelayedTask {
 			return true;
 		}
 		logRetryableWarning("Island ranking did not scroll. "
-				+ TaskDiagnosticSnapshots.capture(emuManager, EMULATOR_NUMBER, "lifeessence", "ranking-scroll"));
+				+ TaskDiagnosticSnapshots.capture(emuManager, EMULATOR_NUMBER, "lifeessence", "ranking-scroll", profile));
 		return false;
 	}
 

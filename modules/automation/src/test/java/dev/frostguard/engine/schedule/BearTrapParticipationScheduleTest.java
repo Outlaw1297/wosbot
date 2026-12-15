@@ -1,6 +1,7 @@
 package dev.frostguard.engine.schedule;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.time.Clock;
@@ -33,6 +34,8 @@ class BearTrapParticipationScheduleTest {
         assertEquals(2, plan.trapNumber());
         assertEquals(ConfigurationKeyEnum.BEAR_TRAP_TIMER_2_SCHEDULE_DATETIME_STRING, plan.scheduleKey());
         assertEquals(LocalDateTime.of(2026, 7, 29, 19, 50), plan.nextRun());
+        assertFalse(plan.prioritySlot());
+        assertFalse(plan.urgentForSlot());
     }
 
     @Test
@@ -75,6 +78,68 @@ class BearTrapParticipationScheduleTest {
                 profile,
                 Clock.systemUTC(),
                 ZoneId.of("UTC")).isEmpty());
+    }
+
+    @Test
+    void prioritySlotPullsArrivalBeforePreparationForInitializeAndRecall() {
+        AccountDescriptor profile = profileWithTrapTwo();
+        profile.setConfig(ConfigurationKeyEnum.BEAR_TRAP_EVENT_BOOL, true);
+        profile.setConfig(ConfigurationKeyEnum.BEAR_TRAP_PRIORITY_SLOT_BOOL, true);
+        profile.setConfig(ConfigurationKeyEnum.BEAR_TRAP_PRIORITY_LEAD_MINUTES_INT, 8);
+
+        BearTrapParticipationSchedule.Plan plan = BearTrapParticipationSchedule.resolve(
+                profile,
+                Clock.fixed(Instant.parse("2026-07-28T12:00:00Z"), ZoneId.of("UTC")),
+                ZoneId.of("UTC")).orElseThrow();
+
+        // Preparation opens 18:50 UTC; priority lead starts 8 minutes earlier.
+        assertEquals(LocalDateTime.of(2026, 7, 29, 18, 42), plan.nextRun());
+        assertTrue(plan.prioritySlot());
+        assertFalse(plan.urgentForSlot());
+        assertEquals(8, plan.priorityLeadMinutes());
+        assertEquals(0L, BearTrapParticipationSchedule.slotPriorityBoost(profile));
+        assertFalse(BearTrapParticipationSchedule.shouldClaimEmulatorNow(profile));
+    }
+
+    @Test
+    void prioritySlotBecomesUrgentAtArrivalAndBoostsSlotQueue() {
+        AccountDescriptor profile = profileWithTrapTwo();
+        profile.setConfig(ConfigurationKeyEnum.BEAR_TRAP_EVENT_BOOL, true);
+        profile.setConfig(ConfigurationKeyEnum.BEAR_TRAP_PRIORITY_SLOT_BOOL, true);
+        profile.setConfig(ConfigurationKeyEnum.BEAR_TRAP_PRIORITY_LEAD_MINUTES_INT, 8);
+
+        Clock atArrival = Clock.fixed(
+                Instant.parse("2026-07-29T18:42:00Z"),
+                ZoneId.of("UTC"));
+
+        BearTrapParticipationSchedule.Plan plan = BearTrapParticipationSchedule.resolve(
+                profile,
+                atArrival,
+                ZoneId.of("UTC")).orElseThrow();
+
+        assertEquals(LocalDateTime.of(2026, 7, 29, 18, 42), plan.nextRun());
+        assertTrue(plan.urgentForSlot());
+        assertEquals(BearTrapParticipationSchedule.URGENT_SLOT_PRIORITY_BOOST,
+                BearTrapParticipationSchedule.slotPriorityBoost(profile, atArrival, ZoneId.of("UTC")));
+        assertEquals(BearTrapParticipationSchedule.URGENT_TASK_PRIORITY,
+                BearTrapParticipationSchedule.taskPriority(profile, atArrival, ZoneId.of("UTC")));
+        assertTrue(BearTrapParticipationSchedule.shouldClaimEmulatorNow(profile, atArrival, ZoneId.of("UTC")));
+    }
+
+    @Test
+    void priorityDisabledKeepsNormalPreparationArrival() {
+        AccountDescriptor profile = profileWithTrapTwo();
+        profile.setConfig(ConfigurationKeyEnum.BEAR_TRAP_PRIORITY_SLOT_BOOL, false);
+        profile.setConfig(ConfigurationKeyEnum.BEAR_TRAP_PRIORITY_LEAD_MINUTES_INT, 20);
+
+        BearTrapParticipationSchedule.Plan plan = BearTrapParticipationSchedule.resolve(
+                profile,
+                Clock.fixed(Instant.parse("2026-07-28T12:00:00Z"), ZoneId.of("UTC")),
+                ZoneId.of("UTC")).orElseThrow();
+
+        assertEquals(LocalDateTime.of(2026, 7, 29, 18, 50), plan.nextRun());
+        assertEquals(0, plan.priorityLeadMinutes());
+        assertEquals(0L, BearTrapParticipationSchedule.slotPriorityBoost(profile));
     }
 
     private static AccountDescriptor profileWithTrapTwo() {

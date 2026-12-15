@@ -999,9 +999,14 @@ private TrainingTierSelector.TierState probeTroopTier(TemplatesEnum template) {
                 SearchConfigConstants.STRICT_MATCHING);
 
         if (!troop.isFound()) {
-            // Highest-tier search starts at the high end. A miss means scroll further
-            // toward higher cards (finger left), not back toward T1-T5.
-            swipe(TROOP_SCROLL_START_VALUE, TROOP_SCROLL_END_VALUE);
+            // After reset-to-higher-end, remaining misses are lower cards off the left.
+            // Finger left→right (towardLower) brings T1–T8 into view. The old 40px
+            // right→left nudge kept sliding the bar off the high end (Marksman T11–T1
+            // all-miss after Infantry, 2026-12-13 Woodhouse).
+            swipe(
+                    TrainingTroopTierBar.towardLowerFrom(),
+                    TrainingTroopTierBar.towardLowerTo(),
+                    TrainingTroopTierBar.RESET_DURATION_MS);
             sleepTask(200);
             emuManager.captureScreen(EMULATOR_NUMBER);
             return TrainingTierSelector.TierState.NOT_VISIBLE;

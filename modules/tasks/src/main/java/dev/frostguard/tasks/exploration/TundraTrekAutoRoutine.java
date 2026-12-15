@@ -126,7 +126,7 @@ public class TundraTrekAutoRoutine extends DelayedTask {
 
             LocalDateTime retryAt = TundraTrekSchedule.controlsUnavailablePark(LocalDateTime.now());
             String snapshot = TaskDiagnosticSnapshots.capture(
-                    emuManager, EMULATOR_NUMBER, "tundratrek", "idle-auto-unavailable");
+                    emuManager, EMULATOR_NUMBER, "tundratrek", "idle-auto-unavailable", profile);
             logWarning("Idle and Auto were both unavailable on the trek screen. Next check at "
                     + retryAt.format(DATETIME_FORMATTER)
                     + (snapshot.isBlank() ? "" : "; " + snapshot) + ".");
@@ -150,7 +150,7 @@ public class TundraTrekAutoRoutine extends DelayedTask {
         if (row.status() == SidebarRowLookup.Status.DESTINATION_ABSENT) {
             LocalDateTime retryAt = TundraTrekSchedule.absentRowPark(LocalDateTime.now());
             String snapshot = TaskDiagnosticSnapshots.capture(
-                    emuManager, EMULATOR_NUMBER, "tundratrek", "row-absent");
+                    emuManager, EMULATOR_NUMBER, "tundratrek", "row-absent", profile);
             logInfo("Tundra Trek row is absent from the Daily sidebar. Next check at "
                     + retryAt.format(DATETIME_FORMATTER)
                     + (snapshot.isBlank() ? "" : "; " + snapshot) + ".");
@@ -162,7 +162,7 @@ public class TundraTrekAutoRoutine extends DelayedTask {
         if (!navigationHelper.navigateToSidebarDestination(SidebarDestination.TUNDRA_TREK)) {
             LocalDateTime retryAt = TundraTrekSchedule.openFailedRetry(LocalDateTime.now());
             String snapshot = TaskDiagnosticSnapshots.capture(
-                    emuManager, EMULATOR_NUMBER, "tundratrek", "row-open-failed");
+                    emuManager, EMULATOR_NUMBER, "tundratrek", "row-open-failed", profile);
             logWarning("Tundra Trek row button did not open the trek. Next check at "
                     + retryAt.format(DATETIME_FORMATTER)
                     + (snapshot.isBlank() ? "" : "; " + snapshot) + ".");

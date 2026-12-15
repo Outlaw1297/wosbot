@@ -15,6 +15,8 @@ import dev.frostguard.engine.emulator.instance.*;
 import dev.frostguard.api.domain.*;
 import dev.frostguard.engine.input.TapInteractionService;
 import dev.frostguard.engine.schedule.QueuedEmulatorTask;
+import dev.frostguard.engine.calibration.AdaptiveCalibrationEngine;
+import dev.frostguard.engine.calibration.FrameEpochGuard;
 import dev.frostguard.engine.helper.SettledFrameScope;
 import dev.frostguard.engine.service.ConfigService;
 import dev.frostguard.vision.ocr.OcrException;
@@ -109,7 +111,16 @@ public class EmulatorController {
 
     // --- screen capture ---
 
-    public RawImageData captureScreen(String idx) { requireBackend(); return backend.captureScreenshot(idx); }
+    public RawImageData captureScreen(String idx) {
+        requireBackend();
+        long epoch = FrameEpochGuard.currentEpoch(idx);
+        long startNs = System.nanoTime();
+        RawImageData frame = backend.captureScreenshot(idx);
+        long elapsedMs = (System.nanoTime() - startNs) / 1_000_000L;
+        FrameEpochGuard.recordCapture(idx, epoch);
+        AdaptiveCalibrationEngine.obtain().recordScreencapLatency(idx, elapsedMs);
+        return frame;
+    }
 
     public RawImageData peekLastFrame(String idx) {
         requireBackend();
@@ -121,14 +132,17 @@ public class EmulatorController {
         return backend.lastFrameAgeMs(idx);
     }
 
-    /** Prefer a fresh last frame when younger than {@code maxAgeMs}; otherwise capture. */
+    /** Prefer a fresh last frame when younger than {@code maxAgeMs} and from the current input epoch; otherwise capture. */
     public RawImageData captureScreenOrReuse(String idx, long maxAgeMs) {
         requireBackend();
         RawImageData cached = backend.peekLastFrame(idx);
         if (cached != null && backend.lastFrameAgeMs(idx) <= Math.max(0L, maxAgeMs)) {
-            return cached;
+            if (FrameEpochGuard.isLastCaptureCurrent(idx)) {
+                return cached;
+            }
+            AdaptiveCalibrationEngine.obtain().recordStaleObservation(idx);
         }
-        return backend.captureScreenshot(idx);
+        return captureScreen(idx);
     }
 
     // --- input dispatch ---
@@ -143,33 +157,33 @@ public class EmulatorController {
 
     private void dispatchTap(String idx, PointData pt) {
         requireBackend();
-        SettledFrameScope.invalidateCurrent();
+        FrameEpochGuard.onInputDispatched(idx);
         LOG.info("{} tap ({},{}) dev {}", label(idx), pt.getX(), pt.getY(), idx);
         backend.touchArea(idx, pt, pt);
     }
 
     public void swipeScreen(String idx, PointData from, PointData to) {
         requireBackend();
-        SettledFrameScope.invalidateCurrent();
+        FrameEpochGuard.onInputDispatched(idx);
         LOG.info("{} swipe dev {}", label(idx), idx);
         backend.swipe(idx, from, to);
     }
 
     public void swipeScreen(String idx, PointData from, PointData to, int durationMs) {
         requireBackend();
-        SettledFrameScope.invalidateCurrent();
+        FrameEpochGuard.onInputDispatched(idx);
         LOG.info("{} swipe duration={}ms dev {}", label(idx), durationMs, idx);
         backend.swipe(idx, from, to, durationMs);
     }
 
     public void pressBack(String idx) {
         requireBackend();
-        SettledFrameScope.invalidateCurrent();
+        FrameEpochGuard.onInputDispatched(idx);
         LOG.info("{} back dev {}", label(idx), idx);
         backend.pressBackButton(idx);
     }
-    public void writeText(String idx, String t) { requireBackend(); LOG.info("{} text dev {}", label(idx), idx); backend.writeText(idx, t); }
-    public void clearText(String idx, int n)    { requireBackend(); LOG.info("{} erase {} dev {}", label(idx), n, idx); backend.clearText(idx, n); }
+    public void writeText(String idx, String t) { requireBackend(); FrameEpochGuard.onInputDispatched(idx); LOG.info("{} text dev {}", label(idx), idx); backend.writeText(idx, t); }
+    public void clearText(String idx, int n)    { requireBackend(); FrameEpochGuard.onInputDispatched(idx); LOG.info("{} erase {} dev {}", label(idx), n, idx); backend.clearText(idx, n); }
 
     // --- app management (direct delegates) ---
 

@@ -2,6 +2,16 @@
 
 Initialization distinguishes startup blockers before attempting recovery:
 
+- The English Tips dialog
+  `The account has been logged in on another device. Please sign in again on
+  this device.` (Contact Us / Reconnect) never taps Reconnect. Frostguard
+  stops the game, releases the slot, and reschedules. Config → Instance
+  Settings → `Logged-in-elsewhere leave-alone (minutes)` pauses every enabled
+  profile on that emulator when set above zero; `0` pauses only the detecting
+  profile (its reconnect minutes, else 15). Saved frames use
+  `logged-in-elsewhere`. Fixture:
+  `modules/tasks/src/test/resources/startup/logged-in-elsewhere-tips-20261213.png`.
+
 - The resource-pack dialog has separate orange `Enter Game` and blue
   `Download Now` actions. Frostguard selects `Download Now` and waits up to ten
   minutes for a home/world postcondition so tasks do not run with missing
@@ -44,7 +54,11 @@ Initialization distinguishes startup blockers before attempting recovery:
   for Welcome back, Getting Popular, unsaved-formation Confirmation (Exit only),
   System UI ANR (Close app then relaunch if needed), Android launcher (Search
   games → relaunch Whiteout Survival), Frontier/Tundra trek hub (top-left Back
-  only; never the Frontier tutorial hand), a closeable overlay, and the Trek
+  only; never the Frontier tutorial hand), Journey of Light launch promo (title
+  + Set Forth; tap the top-right X near y=266 — generic closeable overlays stop
+  at y=240), Arena of Expedition season tutorial or leftover ranking (header
+  OCR; Skip → Def. Lineup hand → Skip → Save → Back, else top-left Back),
+  Exploration (header OCR → top-left Back), a closeable overlay, and the Trek
   exit hint before that retry, because the content-update splash can change into
   one of those screens while the earlier checks are running. If Whiteout Survival
   still owns the Android foreground window, Frostguard first tries Fishing
@@ -109,7 +123,7 @@ The terminal log line and copied incident diagnostics both carry the
 workspace-relative path. The saved frame is the last decision frame, or one
 fresh capture marked best-effort when that frame is missing. Passive checks
 and startup states that recover do not save a frame. The shared store keeps
-the 20 newest captures of each activity, so an Initialize capture is not
+the 50 newest captures of each activity, so an Initialize capture is not
 deleted when another task such as Bear saves one, and the reverse is also true.
 When the global setting `DESKTOP_SNAPSHOT_ENABLED_BOOL` is on, the same event
 also saves one desktop image under activity `desktop` and the same type.

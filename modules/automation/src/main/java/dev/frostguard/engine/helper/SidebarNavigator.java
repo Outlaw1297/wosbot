@@ -10,6 +10,8 @@ import dev.frostguard.api.domain.AreaData;
 import dev.frostguard.api.domain.ImageSearchResultData;
 import dev.frostguard.api.domain.PointData;
 import dev.frostguard.api.domain.RawImageData;
+import dev.frostguard.engine.calibration.AdaptiveCalibrationEngine;
+import dev.frostguard.engine.calibration.TransitionCategory;
 import dev.frostguard.engine.emulator.EmulatorController;
 import dev.frostguard.engine.input.TapInteractionService;
 import dev.frostguard.engine.nav.CommonGameAreas;
@@ -373,9 +375,17 @@ public final class SidebarNavigator {
                 }
             }
             if (current.isEmpty()) {
-                collapseExpandedMarchPanelIfPresent();
+                // Expanded World marches can cover the handle with Add March Queue. Collapse and
+                // require a clear root observation before any trigger tap (upstream PR #447).
+                if (!ensureMarchPanelClearForSidebarTrigger()) {
+                    return false;
+                }
                 int triggerTaps = 0;
                 while (current.isEmpty() && triggerTaps < MAX_TRIGGER_TAPS) {
+                    if (locateCollapseCaret(emu.captureScreen(device)).isFound()) {
+                        log.warn("World march panel reappeared; refusing an obstructed sidebar trigger");
+                        return false;
+                    }
                     triggerTaps++;
                     log.debug("Sidebar closed/unknown; trigger tap " + triggerTaps + "/" + MAX_TRIGGER_TAPS
                             + " before selecting " + target);
@@ -516,6 +526,44 @@ public final class SidebarNavigator {
     }
 
     /**
+     * Collapse an obstructing World march panel and require two consecutive clear root
+     * observations before the sidebar handle is tapped. Returns false when collapse cannot
+     * be confirmed, so the caller never taps Add March Queue by mistake.
+     */
+    private boolean ensureMarchPanelClearForSidebarTrigger() {
+        RawImageData frame = emu.captureScreen(device);
+        if (frame == null) {
+            return false;
+        }
+        ImageSearchResultData caret = locateCollapseCaret(frame);
+        if (!caret.isFound()) {
+            return true;
+        }
+        log.info("Expanded World march panel detected; collapsing before opening the sidebar. caret="
+                + caret);
+        taps.tapInside(caret, 1, MARCH_COLLAPSE_SETTLE_MS);
+        int consecutiveClear = 0;
+        for (int check = 1; check <= TRANSITION_POLL_CHECKS; check++) {
+            if (Thread.currentThread().isInterrupted()) {
+                return false;
+            }
+            ScreenState observed = screenStates.read();
+            boolean ready = observed.section().isPresent()
+                    || (observed.rootScreen()
+                    && !locateCollapseCaret(emu.captureScreen(device)).isFound());
+            consecutiveClear = ready ? consecutiveClear + 1 : 0;
+            if (consecutiveClear >= 2) {
+                return true;
+            }
+            if (check < TRANSITION_POLL_CHECKS && !interruptibleWait(TRANSITION_POLL_MS)) {
+                return false;
+            }
+        }
+        log.warn("World march panel collapse was not confirmed; no sidebar trigger sent");
+        return false;
+    }
+
+    /**
      * The expanded list can sit higher than the original header box, and the
      * current caret does not match the older template. Search the left strip
      * for either caret and only tap a detected one.
@@ -567,7 +615,7 @@ public final class SidebarNavigator {
                 || emu.locatePattern(device, frame, TemplatesEnum.GAME_HOME_WORLD, threshold).isFound();
     }
 
-    private Optional<SidebarSection> selectedSection() {
+    Optional<SidebarSection> selectedSection() {
         return selectedSection(emu.captureScreen(device));
     }
 
@@ -594,7 +642,26 @@ public final class SidebarNavigator {
     }
 
     private TransitionObservation awaitSection(Predicate<Optional<SidebarSection>> accepted) {
-        return awaitSection(accepted, this::selectedSection, transitionWaiter);
+        AdaptiveCalibrationEngine calibration = AdaptiveCalibrationEngine.obtain();
+        long startNs = System.nanoTime();
+        Optional<SidebarSection> observed = Optional.empty();
+        for (int check = 1; check <= TRANSITION_POLL_CHECKS; check++) {
+            long attemptStartNs = System.nanoTime();
+            observed = selectedSection();
+            boolean matched = accepted.test(observed);
+            if (matched || check == TRANSITION_POLL_CHECKS) {
+                long totalMs = (System.nanoTime() - startNs) / 1_000_000L;
+                calibration.recordVerification(device, TransitionCategory.SIDEBAR_OPEN, totalMs, check, matched);
+                return new TransitionObservation(observed, check, false);
+            }
+            long attemptElapsedMs = (System.nanoTime() - attemptStartNs) / 1_000_000L;
+            long waitMs = calibration.nextPollDelayMs(
+                    device, TransitionCategory.SIDEBAR_OPEN, TRANSITION_POLL_MS, attemptElapsedMs, check);
+            if (waitMs > 0L && !transitionWaiter.waitFor(waitMs)) {
+                return new TransitionObservation(observed, check, true);
+            }
+        }
+        throw new IllegalStateException("Unreachable sidebar transition polling state");
     }
 
     static TransitionObservation awaitSection(Predicate<Optional<SidebarSection>> accepted,

@@ -1,6 +1,7 @@
 package dev.frostguard.tasks.diagnostics;
 
 import dev.frostguard.engine.error.ADBConnectionException;
+import dev.frostguard.engine.error.LoggedInElsewhereException;
 import dev.frostguard.engine.error.ProfileCooldownException;
 import dev.frostguard.engine.error.ProfileInReconnectStateException;
 import dev.frostguard.engine.error.StopExecutionException;
@@ -22,6 +23,7 @@ public final class TaskControlSignals {
             if (cause instanceof StopExecutionException stop) throw stop;
             if (cause instanceof TaskPreemptedException preempted) throw preempted;
             if (cause instanceof ProfileInReconnectStateException reconnect) throw reconnect;
+            if (cause instanceof LoggedInElsewhereException elsewhere) throw elsewhere;
             if (cause instanceof ProfileCooldownException cooldown) throw cooldown;
             if (cause instanceof ADBConnectionException adb) throw adb;
         }

@@ -15,7 +15,9 @@ public class EventsLayoutController extends AbstractProfileController {
 
     @FXML
     private CheckBox checkBoxTundraEvent, checkBoxTundraUseGems, checkBoxTundraSSR, checkBoxHeroMission,
-        checkBoxMercenaryEvent, checkBoxJourneyofLight, checkBoxMyriadBazaar, checkBoxTundraEventActivationHour;
+        checkBoxMercenaryEvent, checkBoxJourneyofLight, checkBoxJourneyUnlockSecondQueue,
+        checkBoxJourneyUnlockThirdQueue, checkBoxJourneyAssembleChests, checkBoxMyriadBazaar,
+        checkBoxTundraEventActivationHour;
 
     @FXML
     private TextField textfieldTundraActivationHour;
@@ -48,6 +50,12 @@ public class EventsLayoutController extends AbstractProfileController {
         checkBoxMappings.put(checkBoxHeroMission, ConfigurationKeyEnum.HERO_MISSION_EVENT_BOOL);
         checkBoxMappings.put(checkBoxMercenaryEvent, ConfigurationKeyEnum.MERCENARY_EVENT_BOOL);
         checkBoxMappings.put(checkBoxJourneyofLight, ConfigurationKeyEnum.JOURNEY_OF_LIGHT_BOOL);
+        checkBoxMappings.put(checkBoxJourneyUnlockSecondQueue,
+                ConfigurationKeyEnum.JOURNEY_OF_LIGHT_UNLOCK_SECOND_QUEUE_BOOL);
+        checkBoxMappings.put(checkBoxJourneyUnlockThirdQueue,
+                ConfigurationKeyEnum.JOURNEY_OF_LIGHT_UNLOCK_THIRD_QUEUE_BOOL);
+        checkBoxMappings.put(checkBoxJourneyAssembleChests,
+                ConfigurationKeyEnum.JOURNEY_OF_LIGHT_ASSEMBLE_CHESTS_BOOL);
         checkBoxMappings.put(checkBoxMyriadBazaar, ConfigurationKeyEnum.MYRIAD_BAZAAR_EVENT_BOOL);
 
         comboBoxMappings.put(comboBoxMercenaryFlag, ConfigurationKeyEnum.MERCENARY_FLAG_INT);
@@ -63,6 +71,9 @@ public class EventsLayoutController extends AbstractProfileController {
         );
         comboBoxHeroMissionFlag.disableProperty().bind(checkBoxHeroMission.selectedProperty().not());
         comboBoxMercenaryFlag.disableProperty().bind(checkBoxMercenaryEvent.selectedProperty().not());
+        checkBoxJourneyUnlockSecondQueue.disableProperty().bind(checkBoxJourneyofLight.selectedProperty().not());
+        checkBoxJourneyUnlockThirdQueue.disableProperty().bind(checkBoxJourneyofLight.selectedProperty().not());
+        checkBoxJourneyAssembleChests.disableProperty().bind(checkBoxJourneyofLight.selectedProperty().not());
     }
 
     private void prepareActivationTimeField() {

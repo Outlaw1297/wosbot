@@ -384,17 +384,53 @@ public class MarchHelper {
     }
 
     /**
-     * One reopen attempt after close when the first open fails — overnight Gather
-     * hit IllegalStateException when a transient overlay stole the first open.
+     * Reopen attempts after close when the first open fails. Overnight Gather hit
+     * IllegalStateException when Myriad Bazaar / Daily-stuck overlays stole the first open.
      */
     private boolean openLeftMenuSectionWithRetry(SidebarSection section) {
         if (sidebar.openSection(section)) {
             return true;
         }
-        log.warn("Sidebar section " + section + " did not open; closing and retrying once");
-        sidebar.close();
+        Optional<SidebarSection> observed = sidebar.selectedSection();
+        if (observed.isPresent()) {
+            log.warn("Sidebar section " + section + " did not open (observed=" + observed.get()
+                    + "); closing and retrying");
+            sidebar.close();
+            interruptibleWait(400);
+        } else if (emu != null) {
+            // No Home/World anchor usually means a full-screen overlay. Bounded Back
+            // clears Bazaar/Deals/Events before the second open attempt.
+            log.warn("Sidebar section " + section
+                    + " did not open (no root anchor); pressing Back up to 3 times then retrying");
+            for (int back = 1; back <= 3; back++) {
+                emu.pressBack(device);
+                interruptibleWait(500);
+                if (sidebar.openSection(section)) {
+                    return true;
+                }
+                if (sidebar.selectedSection().isPresent()) {
+                    sidebar.close();
+                    interruptibleWait(400);
+                    break;
+                }
+            }
+        } else {
+            log.warn("Sidebar section " + section + " did not open; closing and retrying once");
+            sidebar.close();
+        }
         interruptibleWait(600);
-        return sidebar.openSection(section);
+        if (sidebar.openSection(section)) {
+            return true;
+        }
+        // Final recovery: wrong tab (DAILY vs WILDERNESS) can stick after a partial open.
+        if (sidebar.selectedSection().isPresent() && sidebar.selectedSection().orElse(null) != section) {
+            log.warn("Sidebar still on " + sidebar.selectedSection().orElse(null)
+                    + " after recovery; closing and forcing one last open for " + section);
+            sidebar.close();
+            interruptibleWait(500);
+            return sidebar.openSection(section);
+        }
+        return false;
     }
 
     private void dismissLeftPanel() {

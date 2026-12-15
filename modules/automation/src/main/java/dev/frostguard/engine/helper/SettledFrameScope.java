@@ -4,6 +4,8 @@ import java.util.Objects;
 import java.util.function.Supplier;
 
 import dev.frostguard.api.domain.RawImageData;
+import dev.frostguard.engine.calibration.AdaptiveCalibrationEngine;
+import dev.frostguard.engine.calibration.FrameEpochGuard;
 import dev.frostguard.engine.emulator.EmulatorController;
 
 /**
@@ -19,6 +21,7 @@ public final class SettledFrameScope implements AutoCloseable {
 
     private final String deviceIndex;
     private RawImageData frame;
+    private long frameEpoch = -1L;
     private final SettledFrameScope previous;
 
     private SettledFrameScope(String deviceIndex, SettledFrameScope previous) {
@@ -54,11 +57,19 @@ public final class SettledFrameScope implements AutoCloseable {
         Objects.requireNonNull(capture, "capture");
         SettledFrameScope scope = CURRENT.get();
         if (scope != null && deviceIndex.equals(scope.deviceIndex) && scope.frame != null) {
-            return scope.frame;
+            if (FrameEpochGuard.isFrameCurrent(deviceIndex, scope.frameEpoch)) {
+                return scope.frame;
+            }
+            scope.frame = null;
+            scope.frameEpoch = -1L;
+            AdaptiveCalibrationEngine.obtain().recordStaleObservation(deviceIndex);
         }
+        long captureEpoch = FrameEpochGuard.currentEpoch(deviceIndex);
         RawImageData captured = Objects.requireNonNull(capture.get(), "capture returned null");
+        FrameEpochGuard.recordCapture(deviceIndex, captureEpoch);
         if (scope != null && deviceIndex.equals(scope.deviceIndex)) {
             scope.frame = captured;
+            scope.frameEpoch = captureEpoch;
         }
         return captured;
     }
@@ -68,6 +79,7 @@ public final class SettledFrameScope implements AutoCloseable {
         SettledFrameScope scope = CURRENT.get();
         if (scope != null) {
             scope.frame = null;
+            scope.frameEpoch = -1L;
         }
     }
 

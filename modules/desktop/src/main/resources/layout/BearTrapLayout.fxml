@@ -117,6 +117,22 @@
                             <CheckBox fx:id="checkBoxRecallTroops" maxWidth="Infinity"
                                       mnemonicParsing="false"
                                       text="Recall gathering troops before Bear Trap" />
+                            <CheckBox fx:id="checkBoxPrioritySlot" maxWidth="Infinity"
+                                      mnemonicParsing="false"
+                                      text="Priority slot for this account's Bear Trap" />
+                            <Label maxWidth="Infinity" styleClass="task-card-description"
+                                   text="Schedules this account early enough for Initialize and march recall, boosts emulator slot priority, and yields a sibling on the same emulator when the trap window starts."
+                                   wrapText="true" />
+                            <HBox alignment="CENTER_LEFT" spacing="10">
+                                <VBox spacing="4">
+                                    <Label styleClass="task-field-label" text="Priority lead (minutes)" />
+                                    <TextField fx:id="textFieldPriorityLead" prefWidth="100.0" promptText="8" />
+                                    <Label fx:id="labelPriorityLeadError" maxWidth="190.0" wrapText="true" />
+                                </VBox>
+                                <Label maxWidth="280" styleClass="task-card-description"
+                                       text="Extra minutes before preparation start for character switch and recall. Default 8."
+                                       wrapText="true" />
+                            </HBox>
                         </VBox>
                     </VBox>
 
@@ -165,6 +181,9 @@
                                wrapText="true" />
                         <Label styleClass="task-info-panel-bullet"
                                text="On a shared emulator, only the account marked as the priority joiner joins rallies. The trap does not switch characters until it ends."
+                               wrapText="true" />
+                        <Label styleClass="task-info-panel-bullet"
+                               text="Priority slot claims the emulator for the selected trap window: earlier schedule, Initialize handoff, and same-emulator yield from a sibling holding the device."
                                wrapText="true" />
                     </VBox>
                 </TitledPane>

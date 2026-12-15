@@ -1,12 +1,14 @@
 package dev.frostguard.engine.schedule;
 
 import java.time.Clock;
+import java.time.Duration;
 import java.time.Instant;
 import java.time.LocalDateTime;
 import java.time.ZoneId;
 import java.time.ZoneOffset;
 import java.time.format.DateTimeFormatter;
 import java.time.format.DateTimeParseException;
+import java.time.temporal.ChronoUnit;
 import java.util.Optional;
 
 import dev.frostguard.api.configs.ConfigurationKeyEnum;
@@ -19,6 +21,13 @@ public final class BearTrapParticipationSchedule {
 
     private static final int DEFAULT_TRAP_NUMBER = 1;
     private static final int DEFAULT_PREPARATION_MINUTES = 10;
+    private static final int DEFAULT_PRIORITY_LEAD_MINUTES = 8;
+    private static final int MAX_PRIORITY_LEAD_MINUTES = 60;
+    private static final int TRAP_DURATION_MINUTES = 30;
+    /** Same magnitude as city-shield urgency so priority Bear accounts claim slots first. */
+    public static final long URGENT_SLOT_PRIORITY_BOOST = 1_000_000L;
+    public static final int URGENT_TASK_PRIORITY = 930;
+
     private static final DateTimeFormatter CONFIG_DATE_TIME =
             DateTimeFormatter.ofPattern("dd-MM-uuuu HH:mm");
 
@@ -42,29 +51,118 @@ public final class BearTrapParticipationSchedule {
         }
         LocalDateTime activationUtc = configuredActivation.get();
 
-        Integer configuredPreparation = profile.getConfig(
-                ConfigurationKeyEnum.BEAR_TRAP_PREPARATION_TIME_INT,
-                Integer.class);
-        int preparationMinutes = configuredPreparation != null && configuredPreparation >= 0
-                ? configuredPreparation
-                : DEFAULT_PREPARATION_MINUTES;
+        int preparationMinutes = preparationMinutes(profile);
+        int priorityLeadMinutes = priorityLeadMinutes(profile);
+        boolean prioritySlot = prioritySlotEnabled(profile);
 
         var window = BearTrapHelper.calculateWindow(
                 activationUtc.toInstant(ZoneOffset.UTC),
                 preparationMinutes,
-                30,
+                TRAP_DURATION_MINUTES,
                 2,
                 clock);
-        Instant nextRunInstant = window.getState() == WindowState.INSIDE
-                ? clock.instant()
+
+        Instant now = clock.instant();
+        Instant preparationStart = window.getState() == WindowState.INSIDE
+                ? window.getCurrentWindowStart()
                 : window.getNextWindowStart();
+        Instant arrivalStart = prioritySlot
+                ? preparationStart.minus(priorityLeadMinutes, ChronoUnit.MINUTES)
+                : preparationStart;
+
+        Instant nextRunInstant;
+        if (window.getState() == WindowState.INSIDE || !arrivalStart.isAfter(now)) {
+            nextRunInstant = now;
+        } else {
+            nextRunInstant = arrivalStart;
+        }
+
+        Instant boostUntil = window.getState() == WindowState.INSIDE
+                ? window.getCurrentWindowEnd()
+                : preparationStart.plus(preparationMinutes + TRAP_DURATION_MINUTES, ChronoUnit.MINUTES);
+        boolean urgentForSlot = prioritySlot
+                && !now.isBefore(arrivalStart)
+                && now.isBefore(boostUntil);
 
         return Optional.of(new Plan(
                 trapNumber,
                 scheduleKey,
                 activationUtc,
                 preparationMinutes,
+                priorityLeadMinutes,
+                prioritySlot,
+                urgentForSlot,
                 LocalDateTime.ofInstant(nextRunInstant, queueZone)));
+    }
+
+    public static boolean prioritySlotEnabled(AccountDescriptor profile) {
+        return profile != null && Boolean.TRUE.equals(
+                profile.getConfig(ConfigurationKeyEnum.BEAR_TRAP_PRIORITY_SLOT_BOOL, Boolean.class));
+    }
+
+    public static int preparationMinutes(AccountDescriptor profile) {
+        Integer configured = profile == null
+                ? null
+                : profile.getConfig(ConfigurationKeyEnum.BEAR_TRAP_PREPARATION_TIME_INT, Integer.class);
+        if (configured == null || configured < 0) {
+            return DEFAULT_PREPARATION_MINUTES;
+        }
+        return configured;
+    }
+
+    public static int priorityLeadMinutes(AccountDescriptor profile) {
+        if (!prioritySlotEnabled(profile)) {
+            return 0;
+        }
+        Integer configured = profile.getConfig(
+                ConfigurationKeyEnum.BEAR_TRAP_PRIORITY_LEAD_MINUTES_INT, Integer.class);
+        if (configured == null || configured < 0) {
+            return DEFAULT_PRIORITY_LEAD_MINUTES;
+        }
+        return Math.min(configured, MAX_PRIORITY_LEAD_MINUTES);
+    }
+
+    public static long slotPriorityBoost(AccountDescriptor profile) {
+        return slotPriorityBoost(profile, Clock.systemUTC(), ZoneId.systemDefault());
+    }
+
+    static long slotPriorityBoost(AccountDescriptor profile, Clock clock, ZoneId queueZone) {
+        if (!prioritySlotEnabled(profile)) {
+            return 0L;
+        }
+        return resolve(profile, clock, queueZone)
+                .filter(Plan::urgentForSlot)
+                .map(plan -> URGENT_SLOT_PRIORITY_BOOST)
+                .orElse(0L);
+    }
+
+    public static int taskPriority(AccountDescriptor profile) {
+        return taskPriority(profile, Clock.systemUTC(), ZoneId.systemDefault());
+    }
+
+    static int taskPriority(AccountDescriptor profile, Clock clock, ZoneId queueZone) {
+        if (!prioritySlotEnabled(profile)) {
+            return 900;
+        }
+        return resolve(profile, clock, queueZone)
+                .filter(Plan::urgentForSlot)
+                .map(plan -> URGENT_TASK_PRIORITY)
+                .orElse(900);
+    }
+
+    /** True when this profile should take the emulator from a same-emulator sibling. */
+    public static boolean shouldClaimEmulatorNow(AccountDescriptor profile) {
+        return shouldClaimEmulatorNow(profile, Clock.systemUTC(), ZoneId.systemDefault());
+    }
+
+    static boolean shouldClaimEmulatorNow(AccountDescriptor profile, Clock clock, ZoneId queueZone) {
+        if (!prioritySlotEnabled(profile)) {
+            return false;
+        }
+        if (!Boolean.TRUE.equals(profile.getConfig(ConfigurationKeyEnum.BEAR_TRAP_EVENT_BOOL, Boolean.class))) {
+            return false;
+        }
+        return resolve(profile, clock, queueZone).map(Plan::urgentForSlot).orElse(false);
     }
 
     public static ConfigurationKeyEnum scheduleKey(int trapNumber) {
@@ -103,6 +201,9 @@ public final class BearTrapParticipationSchedule {
             ConfigurationKeyEnum scheduleKey,
             LocalDateTime activationUtc,
             int preparationMinutes,
+            int priorityLeadMinutes,
+            boolean prioritySlot,
+            boolean urgentForSlot,
             LocalDateTime nextRun) {
     }
 }

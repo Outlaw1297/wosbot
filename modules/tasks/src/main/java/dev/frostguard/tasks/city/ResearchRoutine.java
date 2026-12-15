@@ -265,7 +265,7 @@ public ResearchRoutine(AccountDescriptor profile, TpDailyTaskEnum tpTask) {
 
     private void scheduleUnknownQueueRetry(String reason) {
         LocalDateTime retryAt = LocalDateTime.now().plusMinutes(5);
-        String snapshot = TaskDiagnosticSnapshots.capture(emuManager, EMULATOR_NUMBER, "research", "queue-ocr");
+        String snapshot = TaskDiagnosticSnapshots.capture(emuManager, EMULATOR_NUMBER, "research", "queue-ocr", profile);
         logWarning(routineLogResearchLine("Research queue state is unknown; " + reason
                 + ". Retrying at " + retryAt.format(DATETIME_FORMATTER) + "; " + snapshot + "."));
         reschedule(retryAt);

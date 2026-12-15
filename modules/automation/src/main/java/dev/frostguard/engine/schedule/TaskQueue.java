@@ -39,8 +39,10 @@ import dev.frostguard.engine.emulator.QueuePositionListener;
 import dev.frostguard.engine.error.ADBConnectionException;
 import dev.frostguard.engine.error.ActionRequiredContext;
 import dev.frostguard.engine.error.HomeNotFoundException;
+import dev.frostguard.engine.error.LoggedInElsewhereException;
 import dev.frostguard.engine.error.ProfileCooldownException;
 import dev.frostguard.engine.error.ProfileInReconnectStateException;
+import dev.frostguard.engine.error.QuitDialogStuckException;
 import dev.frostguard.engine.error.StopExecutionException;
 import dev.frostguard.engine.input.TapInteractionService;
 import dev.frostguard.engine.schedule.inject.InjectionRule;
@@ -521,6 +523,7 @@ public class TaskQueue {
         }
         if (enforceSessionCap()) return;
         if (yieldExpiredTurn()) return;
+        if (yieldToPriorityBearPeer()) return;
 
         DelayedTask chosen = selectNextTask();
 
@@ -966,8 +969,14 @@ public class TaskQueue {
         } else if (ex instanceof HomeNotFoundException) {
             emitErrorTask(task, "Home not found: " + ex.getMessage());
             enqueue(DelayedTaskRegistry.create(TpDailyTaskEnum.INITIALIZE, profile));
+        } else if (ex instanceof QuitDialogStuckException) {
+            // Screen state is unknown with the dialog still open; recover like HomeNotFound.
+            emitErrorTask(task, "Quit dialog stuck: " + ex.getMessage());
+            enqueue(DelayedTaskRegistry.create(TpDailyTaskEnum.INITIALIZE, profile));
         } else if (ex instanceof StopExecutionException) {
             emitErrorTask(task, "Execution stopped: " + ex.getMessage());
+        } else if (ex instanceof LoggedInElsewhereException elsewhere) {
+            onLoggedInElsewhere(task, elsewhere);
         } else if (ex instanceof ProfileInReconnectStateException) {
             onReconnectNeeded((ProfileInReconnectStateException) ex);
         } else if (ex instanceof ADBConnectionException) {
@@ -1173,6 +1182,76 @@ public class TaskQueue {
         else { emitError("No reconnect time configured"); attemptReconnect(); }
     }
 
+    /**
+     * Account is active elsewhere. Never tap Reconnect. Pause this profile (and
+     * optionally every profile on the same emulator) until {@code retryAt}.
+     */
+    private void onLoggedInElsewhere(DelayedTask task, LoggedInElsewhereException elsewhere) {
+        LocalDateTime retryAt = elsewhere.getRetryAt();
+        emitErrorTask(task, "Logged in elsewhere: " + elsewhere.getMessage()
+                + "; leaveEmulatorAlone=" + elsewhere.leaveEmulatorAlone()
+                + "; retryAt=" + retryAt.format(TS_FMT)
+                + (elsewhere.getEvidencePath().isBlank() ? "" : "; snapshot=" + elsewhere.getEvidencePath()));
+        applyProfileCooldown(task, statusModel, retryAt);
+        boolean gameStopped = stopBlockedGameProcess(task);
+        boolean slotReleased = releaseBlockedProfileSlot(task);
+        emitInfoTask(task, "Logged-in-elsewhere resources settled: gameStopped=" + gameStopped
+                + ", slotReleased=" + slotReleased
+                + ", retryAt=" + retryAt.format(TS_FMT));
+        if (elsewhere.leaveEmulatorAlone()) {
+            pauseSiblingProfilesOnSameEmulator(retryAt);
+        }
+        broadcastStatus("LOGGED IN ELSEWHERE - retry " + retryAt.format(TS_FMT));
+    }
+
+    private void pauseSiblingProfilesOnSameEmulator(LocalDateTime until) {
+        if (profile == null || profile.getEmulatorNumber() == null || profile.getEmulatorNumber().isBlank()) {
+            return;
+        }
+        TaskDispatcher coordinator = ScheduleService.obtain().getCoordinator();
+        if (coordinator == null) {
+            return;
+        }
+        String emulator = profile.getEmulatorNumber();
+        int paused = 0;
+        for (AccountDescriptor other : ProfileRosterCache.accounts()) {
+            if (other == null || other.getId() == null || other.getId().equals(profile.getId())) {
+                continue;
+            }
+            if (!Boolean.TRUE.equals(other.getEnabled())) {
+                continue;
+            }
+            if (!emulator.equals(other.getEmulatorNumber())) {
+                continue;
+            }
+            TaskQueue sibling = coordinator.getQueue(other.getId());
+            if (sibling == null || !sibling.isActive()) {
+                continue;
+            }
+            sibling.applyExternalLeaveAlone(until, "logged-in-elsewhere leave-alone");
+            paused++;
+        }
+        emitInfo("Logged-in-elsewhere leave-alone paused " + paused
+                + " sibling profile(s) on emulator " + emulator + " until " + until.format(TS_FMT));
+    }
+
+    /** Used when another profile on this emulator saw the conflict Tips dialog. */
+    synchronized void applyExternalLeaveAlone(LocalDateTime until, String reason) {
+        if (until == null) {
+            return;
+        }
+        DelayedTask next = taskBacklog.peek();
+        if (next != null && (next.getScheduled() == null || next.getScheduled().isBefore(until))) {
+            next.reschedule(until);
+            recordScheduleAdjustment(next);
+        }
+        statusModel.setDelayUntil(until);
+        statusModel.setPaused(true);
+        statusModel.setReconnectAt(until);
+        emitInfo("Paused until " + until.format(TS_FMT) + " (" + reason + ")");
+        broadcastStatus("LEAVE ALONE - retry " + until.format(TS_FMT));
+    }
+
     private void attemptReconnect() {
         try {
             ImageSearchResultData r = deviceBridge.locatePattern(profile.getEmulatorNumber(), TemplatesEnum.GAME_HOME_RECONNECT, 90);
@@ -1287,10 +1366,17 @@ public class TaskQueue {
      * emulator already needs the global lease. Demand includes queued waiters
      * and profiles with due work that have not acquired a slot yet. Otherwise
      * the donor must free {@code MAX_RUNNING} capacity so those profiles can run.
+     * Priority Bear Trap claimants bypass that fairness gate so the trap slot
+     * is not missed while other emulators still have ordinary due work.
      */
     private boolean trySameEmulatorHandoff() {
         if (!hasEnabledSiblingOnSameEmulator()) {
             return false;
+        }
+        Optional<PeerSwitchCandidate> priorityBear = findPriorityBearClaimPeer();
+        if (priorityBear.isPresent()) {
+            handoverSlotToPeer(priorityBear.get());
+            return true;
         }
         Optional<PeerSwitchCandidate> peerCandidate = findBestOverduePeerOnSameEmulator();
         boolean otherEmulatorWaiters = deviceBridge.hasWaitingProfilesOnOtherEmulators(
@@ -1311,6 +1397,67 @@ public class TaskQueue {
         }
         handoverSlotToPeer(peerCandidate.get());
         return true;
+    }
+
+    /**
+     * Between tasks, free the device for a same-emulator sibling whose priority
+     * Bear Trap window has started. Does not interrupt a task already running.
+     */
+    private boolean yieldToPriorityBearPeer() {
+        if (runningContext != null) {
+            return false;
+        }
+        if (BearTrapParticipationSchedule.shouldClaimEmulatorNow(profile)) {
+            return false;
+        }
+        Optional<PeerSwitchCandidate> peer = findPriorityBearClaimPeer();
+        if (peer.isEmpty()) {
+            return false;
+        }
+        emitInfo("Priority Bear Trap needs this emulator - yielding to profile '"
+                + peer.get().account().getName() + "'.");
+        handoverSlotToPeer(peer.get());
+        markIdleUntilNextTurn();
+        return true;
+    }
+
+    private Optional<PeerSwitchCandidate> findPriorityBearClaimPeer() {
+        if (profile == null || profile.getEmulatorNumber() == null || profile.getEmulatorNumber().isBlank()) {
+            return Optional.empty();
+        }
+        if (BearTrapParticipationSchedule.shouldClaimEmulatorNow(profile)) {
+            return Optional.empty();
+        }
+
+        TaskDispatcher coordinator = ScheduleService.obtain().getCoordinator();
+        if (coordinator == null) {
+            return Optional.empty();
+        }
+
+        return ProfileRosterCache.accounts().stream()
+                .filter(other -> other != null && other.getId() != null && !other.getId().equals(profile.getId()))
+                .filter(other -> Boolean.TRUE.equals(other.getEnabled()))
+                .filter(other -> profile.getEmulatorNumber().equals(other.getEmulatorNumber()))
+                .filter(BearTrapParticipationSchedule::shouldClaimEmulatorNow)
+                .map(other -> {
+                    TaskQueue q = coordinator.getQueue(other.getId());
+                    if (q == null || !q.isActive()) {
+                        return null;
+                    }
+                    OverdueRunnableSnapshot snapshot = q.peekMostRelevantOverdueRunnableTask()
+                            .orElseGet(() -> new OverdueRunnableSnapshot(
+                                    TpDailyTaskEnum.BEAR_TRAP.name(),
+                                    TpDailyTaskEnum.BEAR_TRAP,
+                                    BearTrapParticipationSchedule.URGENT_TASK_PRIORITY,
+                                    0L,
+                                    LocalDateTime.now()));
+                    return new PeerSwitchCandidate(other, q, snapshot);
+                })
+                .filter(Objects::nonNull)
+                .max(Comparator
+                        .comparingInt((PeerSwitchCandidate c) -> c.overdue().taskPriority())
+                        .thenComparingLong(c -> c.account().getPriority())
+                        .thenComparingLong(c -> c.overdue().overdueSeconds()));
     }
 
     private void noteFinishedPass() {

@@ -103,8 +103,14 @@ class EventStripMenuVisitTest {
     }
 
     @Test
-    void tundraTruckRetriesAMissingTabOnceThenUsesItsRestTime() {
-        assertOneExtraVisitThenReset(new TundraProbe());
+    void tundraTruckMissingTabRestsUntilActivation() {
+        TundraProbe probe = new TundraProbe();
+        probe.respond(EventMenuOpenResult.TAB_ABSENT);
+        assertEquals(probe.rest(), probe.scheduledAt());
+        assertNull(probe.warning());
+        assertTrue(probe.info().contains("not available right now"));
+        assertTrue(probe.info().contains("Next visit at "));
+        assertTrue(probe.info().contains("snapshot=test"));
     }
 
     @Test
@@ -249,6 +255,7 @@ class EventStripMenuVisitTest {
     private static final class TundraProbe extends TundraTruckEventRoutine implements Probe {
         private LocalDateTime scheduledAt;
         private String warning;
+        private String info;
 
         private TundraProbe() {
             super(account(), TpDailyTaskEnum.EVENT_TUNDRA_TRUCK);
@@ -274,6 +281,10 @@ class EventStripMenuVisitTest {
             return warning;
         }
 
+        private String info() {
+            return info;
+        }
+
         @Override
         protected String diagnosticSnapshot(String type) {
             return "snapshot=test";
@@ -287,6 +298,11 @@ class EventStripMenuVisitTest {
         @Override
         public void logWarning(String message) {
             warning = message;
+        }
+
+        @Override
+        public void logInfo(String message) {
+            info = message;
         }
     }
 

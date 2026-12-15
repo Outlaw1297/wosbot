@@ -6,10 +6,13 @@ import dev.frostguard.api.domain.AreaData;
 import dev.frostguard.engine.diagnostics.DiagnosticSnapshotStore;
 import dev.frostguard.engine.emulator.EmulatorController;
 import dev.frostguard.engine.error.ActionRequiredContext;
+import dev.frostguard.engine.error.LoggedInElsewhereException;
 import dev.frostguard.engine.error.ProfileCooldownException;
 import dev.frostguard.engine.error.ProfileInReconnectStateException;
 import dev.frostguard.engine.error.StartupCaptureException;
 import dev.frostguard.engine.error.StopExecutionException;
+import dev.frostguard.engine.helper.LoggedInElsewhereClassifier;
+import dev.frostguard.engine.schedule.LoggedInElsewherePolicy;
 import dev.frostguard.api.domain.ImageSearchResultData;
 import dev.frostguard.api.domain.AccountDescriptor;
 import dev.frostguard.api.domain.PointData;
@@ -567,6 +570,7 @@ public class InitializeRoutine extends DelayedTask {
 	}
 
 	private boolean dismissVerifiedStartupDialog() {
+		raiseLoggedInElsewhereIfPresent();
 		if (dismissWelcomeBackIfPresent()) {
 			logInfo("Verified Welcome back dialog dismissed. Waiting for home/world postcondition.");
 			return true;
@@ -589,6 +593,18 @@ public class InitializeRoutine extends DelayedTask {
 		}
 		if (dismissTrekHubIfPresent()) {
 			logInfo("Verified trek hub Back dismissed. Waiting for home/world postcondition.");
+			return true;
+		}
+		if (dismissJourneyOfLightLaunchPromoIfPresent()) {
+			logInfo("Verified Journey of Light launch promo dismissed. Waiting for home/world postcondition.");
+			return true;
+		}
+		if (dismissArenaExpeditionScreenIfPresent()) {
+			logInfo("Verified Arena of Expedition tutorial/recovery dismissed. Waiting for home/world postcondition.");
+			return true;
+		}
+		if (dismissExplorationScreenIfPresent()) {
+			logInfo("Verified Exploration back arrow dismissed. Waiting for home/world postcondition.");
 			return true;
 		}
 		if (dismissCloseableStartupOverlayIfPresent()) {
@@ -1091,25 +1107,81 @@ public class InitializeRoutine extends DelayedTask {
 	}
 
 	/**
-	 * Checks for reconnect state popup.
-	 * 
-	 * <p>
-	 * If the reconnect popup is detected, throws ProfileInReconnectStateException
-	 * to notify the queue that the profile needs to reconnect before automation
-	 * can continue.
-	 * 
-	 * @throws ProfileInReconnectStateException if reconnect popup is found
+	 * Checks for the logged-in-elsewhere Tips dialog (Reconnect / Contact Us).
+	 * Never taps Reconnect — that would steal the other device's session.
+	 *
+	 * @throws LoggedInElsewhereException when the conflict dialog is present
 	 */
 	private void checkForReconnectState() {
-		RawImageData frame = captureStartupFrame("reconnect-state inspection");
+		raiseLoggedInElsewhereIfPresent();
+	}
+
+	/**
+	 * OCR body text is authoritative. The Reconnect button pattern is supporting
+	 * evidence when OCR is noisy.
+	 */
+	private void raiseLoggedInElsewhereIfPresent() {
+		RawImageData frame = captureStartupFrame("logged-in-elsewhere inspection");
+		String title = "";
+		String body = "";
+		try {
+			title = emuManager.readText(
+					EMULATOR_NUMBER,
+					new PointData(220, 430),
+					new PointData(500, 520),
+					CommonOCRSettings.BUTTON_LABEL_SETTINGS,
+					true);
+			body = emuManager.readText(
+					EMULATOR_NUMBER,
+					new PointData(110, 530),
+					new PointData(610, 760),
+					CommonOCRSettings.BUTTON_LABEL_SETTINGS,
+					true);
+		} catch (Exception ignored) {
+			// Pattern fallback below.
+		}
+		boolean ocrHit = LoggedInElsewhereClassifier.matches(title, body);
 		ImageSearchResultData reconnect = emuManager.locatePattern(
 				EMULATOR_NUMBER, frame, TemplatesEnum.GAME_HOME_RECONNECT, STARTUP_PATTERN_THRESHOLD);
-
-		if (reconnect.isFound()) {
-			throw new ProfileInReconnectStateException(
-					"Profile " + profile.getName() + " is in a reconnect state and cannot execute the task: "
-							+ taskName);
+		if (!ocrHit && !reconnect.isFound()) {
+			return;
 		}
+		if (!ocrHit && reconnect.isFound()) {
+			// Reconnect alone can still be this Tips dialog; require Contact Us OCR.
+			String buttons = "";
+			try {
+				buttons = emuManager.readText(
+						EMULATOR_NUMBER,
+						new PointData(80, 760),
+						new PointData(640, 920),
+						CommonOCRSettings.BUTTON_LABEL_SETTINGS,
+						true);
+			} catch (Exception ignored) {
+				return;
+			}
+			if (!LoggedInElsewhereClassifier.matchesContactUsButtons(buttons)) {
+				// Legacy reconnect-only UI without Contact Us — keep old exception.
+				throw new ProfileInReconnectStateException(
+						"Profile " + profile.getName() + " is in a reconnect state and cannot execute the task: "
+								+ taskName);
+			}
+		}
+
+		LocalDateTime retryAt = LoggedInElsewherePolicy.retryAt(profile);
+		boolean leaveEmulator = LoggedInElsewherePolicy.leaveEmulatorAlone();
+		StartupBlockerSnapshots.Retention snapshot = retainTerminalSnapshot(
+				StartupBlockerSnapshots.TYPE_LOGGED_IN_ELSEWHERE);
+		lastVerifiedStartupState = "logged-in-elsewhere Tips dialog";
+		logError("Account logged in elsewhere for profile=" + profile.getName()
+				+ ", leaveEmulatorAlone=" + leaveEmulator
+				+ ", retryAt=" + retryAt
+				+ ", snapshot=" + snapshot.logToken()
+				+ ", snapshotBasis=" + snapshot.basis() + ".");
+		throw new LoggedInElsewhereException(
+				"Account logged in on another device; leaving this session alone until " + retryAt,
+				retryAt,
+				leaveEmulator)
+				.withEvidencePath(snapshot.saved() ? snapshot.relativePath() : "");
 	}
 
 	/**
@@ -1193,6 +1265,18 @@ public class InitializeRoutine extends DelayedTask {
 					logInfo("Verified trek hub Back after bounded Android Back recovery.");
 					continue;
 				}
+				if (dismissJourneyOfLightLaunchPromoIfPresent()) {
+					logInfo("Verified Journey of Light launch promo after bounded Android Back recovery.");
+					continue;
+				}
+				if (dismissArenaExpeditionScreenIfPresent()) {
+					logInfo("Verified Arena of Expedition tutorial/recovery after bounded Android Back recovery.");
+					continue;
+				}
+				if (dismissExplorationScreenIfPresent()) {
+					logInfo("Verified Exploration back arrow after bounded Android Back recovery.");
+					continue;
+				}
 				if (dismissCloseableStartupOverlayIfPresent()) {
 					logInfo("Verified closeable startup overlay dismissed after bounded Android Back recovery.");
 				}
@@ -1204,6 +1288,228 @@ public class InitializeRoutine extends DelayedTask {
 
 		deferUnknownStartupBlocker(gameForeground);
 		return false;
+	}
+
+	/**
+	 * Journey of Light launch promo (Mallory 2026-12-13): title + Set Forth + white X
+	 * centred near (661, 266). Generic CloseCrossDetector rejects that Y (&gt; 240).
+	 * Never tap Set Forth — that enters the event instead of clearing startup.
+	 */
+	private boolean dismissJourneyOfLightLaunchPromoIfPresent() {
+		String title = "";
+		String body = "";
+		try {
+			title = emuManager.readText(
+					EMULATOR_NUMBER,
+					new PointData(120, 160),
+					new PointData(600, 260),
+					CommonOCRSettings.BUTTON_LABEL_SETTINGS,
+					true);
+			body = emuManager.readText(
+					EMULATOR_NUMBER,
+					new PointData(140, 900),
+					new PointData(580, 1120),
+					CommonOCRSettings.BUTTON_LABEL_SETTINGS,
+					true);
+		} catch (Exception ignored) {
+			return false;
+		}
+		if (!isJourneyOfLightLaunchPromoText(title, body)) {
+			return false;
+		}
+		lastVerifiedStartupState = "Journey of Light launch promo close control";
+		logInfo("Journey of Light launch promo verified; tapping the top-right close control.");
+		tapInside(new PointData(644, 250), new PointData(690, 290));
+		sleepTask(1000);
+		return true;
+	}
+
+	static boolean isJourneyOfLightLaunchPromoText(String titleText, String bodyText) {
+		String title = titleText == null ? "" : titleText.toLowerCase(java.util.Locale.ROOT).replaceAll("[^a-z]", "");
+		String body = bodyText == null ? "" : bodyText.toLowerCase(java.util.Locale.ROOT).replaceAll("[^a-z]", "");
+		boolean titled = title.contains("journey") && title.contains("light");
+		boolean setForth = body.contains("setforth") || body.contains("expedition");
+		return titled && setForth;
+	}
+
+	/**
+	 * Arena of Expedition left open, including the season Def. Lineup tutorial.
+	 * Skip → Def. Lineup → Skip → Save → Back; plain ranking without the hand
+	 * still uses header Back only.
+	 */
+	private boolean dismissArenaExpeditionScreenIfPresent() {
+		String header = readArenaStartupHeader();
+		ArenaExpeditionStartupRecovery.Screen screen = ArenaExpeditionStartupRecovery.classifyHeader(header);
+		if (screen == ArenaExpeditionStartupRecovery.Screen.NONE) {
+			return false;
+		}
+
+		boolean progressed = false;
+		boolean formationAlreadySaved = false;
+		int backsAfterSave = 0;
+		for (int step = 1; step <= ArenaExpeditionStartupRecovery.MAX_FLOW_STEPS; step++) {
+			checkPreemption();
+			header = readArenaStartupHeader();
+			screen = ArenaExpeditionStartupRecovery.classifyHeader(header);
+			if (screen == ArenaExpeditionStartupRecovery.Screen.NONE) {
+				break;
+			}
+
+			RawImageData frame = captureStartupFrame("Arena of Expedition tutorial inspection");
+			if (frame == null && usableStartupFrame(lastStartupFrame)) {
+				frame = lastStartupFrame;
+			}
+			ArenaExpeditionStartupRecovery.OverlayEvidence overlays =
+					ArenaExpeditionStartupRecovery.inspectOverlays(frame);
+			boolean saveLabelVisible = false;
+			if (screen == ArenaExpeditionStartupRecovery.Screen.DEFENSIVE_FORMATION
+					&& !formationAlreadySaved) {
+				saveLabelVisible = ArenaExpeditionStartupRecovery.looksLikeSaveLabel(
+						readArenaSaveLabel());
+			}
+			ArenaExpeditionStartupRecovery.NextAction action =
+					ArenaExpeditionStartupRecovery.decideNextAction(
+							screen, overlays, formationAlreadySaved);
+
+			if (action == ArenaExpeditionStartupRecovery.NextAction.TAP_SKIP) {
+				lastVerifiedStartupState = "Arena tutorial Skip";
+				logInfo("Arena tutorial Skip verified; dismissing intro step " + step + "/"
+						+ ArenaExpeditionStartupRecovery.MAX_FLOW_STEPS + ".");
+				if (overlays.skip() != null && overlays.skip().isFound()) {
+					tapInside(overlays.skip());
+				} else {
+					tapInside(
+							ArenaExpeditionStartupRecovery.SKIP_TOP_LEFT,
+							ArenaExpeditionStartupRecovery.SKIP_BOTTOM_RIGHT);
+				}
+				progressed = true;
+				sleepTask(1000);
+				continue;
+			}
+
+			if (action == ArenaExpeditionStartupRecovery.NextAction.TAP_DEF_LINEUP) {
+				lastVerifiedStartupState = "Arena Def. Lineup tutorial";
+				PointData handTarget = ArenaExpeditionStartupRecovery.handTapTarget(overlays);
+				if (handTarget != null) {
+					logInfo("Arena Def. Lineup hand verified; tapping pointed control step " + step + "/"
+							+ ArenaExpeditionStartupRecovery.MAX_FLOW_STEPS + ".");
+					tapNear(handTarget, 8);
+				} else {
+					logInfo("Arena Def. Lineup ROI tapped (no hand match) step " + step + "/"
+							+ ArenaExpeditionStartupRecovery.MAX_FLOW_STEPS + ".");
+					tapInside(
+							ArenaExpeditionStartupRecovery.DEF_LINEUP_TOP_LEFT,
+							ArenaExpeditionStartupRecovery.DEF_LINEUP_BOTTOM_RIGHT);
+				}
+				progressed = true;
+				sleepTask(1200);
+				continue;
+			}
+
+			if (action == ArenaExpeditionStartupRecovery.NextAction.TAP_SAVE) {
+				lastVerifiedStartupState = "Arena defensive formation Save";
+				logInfo("Defensive Formation Setup verified; tapping Save step " + step + "/"
+						+ ArenaExpeditionStartupRecovery.MAX_FLOW_STEPS
+						+ "; saveLabel=" + saveLabelVisible + ".");
+				tapInside(
+						ArenaExpeditionStartupRecovery.SAVE_TOP_LEFT,
+						ArenaExpeditionStartupRecovery.SAVE_BOTTOM_RIGHT);
+				formationAlreadySaved = true;
+				progressed = true;
+				backsAfterSave = 0;
+				sleepTask(1200);
+				continue;
+			}
+
+			if (action == ArenaExpeditionStartupRecovery.NextAction.TAP_BACK) {
+				if (screen == ArenaExpeditionStartupRecovery.Screen.DEFENSIVE_FORMATION) {
+					backsAfterSave++;
+					lastVerifiedStartupState = "Arena defensive formation Back";
+					logInfo("Defensive Formation Back after Save step " + step + "/"
+							+ ArenaExpeditionStartupRecovery.MAX_FLOW_STEPS + ".");
+				} else {
+					lastVerifiedStartupState = "Arena of Expedition header Back";
+					logInfo("Arena ranking verified without tutorial overlay; tapping Back step "
+							+ step + "/" + ArenaExpeditionStartupRecovery.MAX_FLOW_STEPS + ".");
+				}
+				tapInside(
+						ArenaExpeditionStartupRecovery.BACK_TOP_LEFT,
+						ArenaExpeditionStartupRecovery.BACK_BOTTOM_RIGHT);
+				progressed = true;
+				sleepTask(1000);
+				if (screen == ArenaExpeditionStartupRecovery.Screen.ARENA_OF_EXPEDITION
+						|| backsAfterSave >= 2) {
+					break;
+				}
+				continue;
+			}
+			break;
+		}
+		return progressed;
+	}
+
+	private String readArenaStartupHeader() {
+		try {
+			return emuManager.readText(
+					EMULATOR_NUMBER,
+					ArenaExpeditionStartupRecovery.HEADER_TOP_LEFT,
+					ArenaExpeditionStartupRecovery.HEADER_BOTTOM_RIGHT,
+					CommonOCRSettings.BUTTON_LABEL_SETTINGS,
+					true);
+		} catch (Exception ignored) {
+			return "";
+		}
+	}
+
+	private String readArenaSaveLabel() {
+		try {
+			return emuManager.readText(
+					EMULATOR_NUMBER,
+					ArenaExpeditionStartupRecovery.SAVE_LABEL_TOP_LEFT,
+					ArenaExpeditionStartupRecovery.SAVE_LABEL_BOTTOM_RIGHT,
+					CommonOCRSettings.BUTTON_LABEL_SETTINGS,
+					true);
+		} catch (Exception ignored) {
+			return "";
+		}
+	}
+
+	static boolean isArenaExpeditionHeaderText(String headerText) {
+		return ArenaExpeditionStartupRecovery.isArenaExpeditionHeaderText(headerText);
+	}
+
+	static boolean isDefensiveFormationHeaderText(String headerText) {
+		return ArenaExpeditionStartupRecovery.isDefensiveFormationHeaderText(headerText);
+	}
+
+	private boolean dismissExplorationScreenIfPresent() {
+		String header = "";
+		try {
+			header = emuManager.readText(
+					EMULATOR_NUMBER,
+					new PointData(90, 15),
+					new PointData(340, 75),
+					CommonOCRSettings.BUTTON_LABEL_SETTINGS,
+					true);
+		} catch (Exception ignored) {
+			return false;
+		}
+		if (!isExplorationHeaderText(header)) {
+			return false;
+		}
+		logInfo("Detected Exploration screen during startup recovery (header='" + header.trim()
+				+ "'); tapping top-left back arrow.");
+		tapInside(new PointData(30, 20), new PointData(72, 60));
+		sleepTask(1000);
+		return true;
+	}
+
+	static boolean isExplorationHeaderText(String headerText) {
+		if (headerText == null || headerText.isBlank()) {
+			return false;
+		}
+		String normalized = headerText.toLowerCase(java.util.Locale.ROOT).replaceAll("[^a-z]", "");
+		return normalized.contains("exploration");
 	}
 
 	private boolean isGameForeground() {
@@ -1272,7 +1578,8 @@ public class InitializeRoutine extends DelayedTask {
 				lastStartupFrame,
 				() -> captureStartupFrame("terminal startup snapshot"),
 				type,
-				Instant.now());
+				Instant.now(),
+				profile);
 		if (!retention.saved()) {
 			logWarning("Startup snapshot was not saved; cooldown continues without screen evidence.");
 		}

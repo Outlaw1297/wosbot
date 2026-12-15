@@ -73,7 +73,7 @@ class TaskDiagnosticSnapshotsTest {
         String result = TaskDiagnosticSnapshots.capture(
                 () -> frame, "nomadicmerchant", "resource-claim", new DiagnosticSnapshotStore(workspace));
 
-        assertTrue(result.startsWith("snapshot=logs/snapshot/nomadicmerchant/"), result);
+        assertTrue(result.startsWith("snapshot=logs/snapshot/nomadicmerchant/shared/"), result);
         String relativePath = result.substring("snapshot=".length());
         var snapshot = workspace.resolve(relativePath);
         assertTrue(Files.isRegularFile(snapshot), snapshot.toString());

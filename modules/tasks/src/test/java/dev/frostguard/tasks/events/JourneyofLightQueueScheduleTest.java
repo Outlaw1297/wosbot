@@ -39,4 +39,13 @@ class JourneyofLightQueueScheduleTest {
         assertEquals(NOW.plusMinutes(3), result.nextCheck());
         assertFalse(result.incomplete());
     }
+
+    @Test
+    void idleQueuesWithoutTimersUseBoundedRecheck() {
+        JourneyofLightRoutine.QueueSchedule result =
+                JourneyofLightRoutine.resolveQueueSchedule(NOW, List.of());
+
+        assertEquals(NOW.plusMinutes(30), result.nextCheck());
+        assertFalse(result.incomplete());
+    }
 }

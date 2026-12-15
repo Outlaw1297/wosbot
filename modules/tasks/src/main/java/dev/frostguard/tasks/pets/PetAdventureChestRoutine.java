@@ -343,7 +343,7 @@ public class PetAdventureChestRoutine extends DelayedTask {
 			case INSUFFICIENT_POWER -> {
 				LocalDateTime retryAt = LocalDateTime.now().plusHours(6);
 				String snapshot = TaskDiagnosticSnapshots.capture(
-						emuManager, EMULATOR_NUMBER, "petadventurechest", "insufficient-power");
+						emuManager, EMULATOR_NUMBER, "petadventurechest", "insufficient-power", profile);
 				logInfo("Pet Adventure requires more pet power. Next check at "
 						+ retryAt.format(DATETIME_FORMATTER)
 						+ (snapshot.isBlank() ? "" : "; " + snapshot));
@@ -357,7 +357,7 @@ public class PetAdventureChestRoutine extends DelayedTask {
 					markObserveOnly();
 					LocalDateTime nextCheck = unverifiedStartRecheck(LocalDateTime.now());
 					String snapshot = TaskDiagnosticSnapshots.capture(
-							emuManager, EMULATOR_NUMBER, "petadventurechest", result.snapshotType());
+							emuManager, EMULATOR_NUMBER, "petadventurechest", result.snapshotType(), profile);
 					logWarning(result.reason() + "; the next visit only re-reads. Next check at "
 							+ nextCheck.format(DATETIME_FORMATTER) + "; " + snapshot + ".");
 					reschedule(nextCheck);
@@ -506,7 +506,7 @@ public class PetAdventureChestRoutine extends DelayedTask {
 
 	private void scheduleUnknownChestRetry(String reason, String type) {
 		LocalDateTime retryTime = LocalDateTime.now().plusMinutes(NAVIGATION_RETRY_MINUTES);
-		String snapshot = TaskDiagnosticSnapshots.capture(emuManager, EMULATOR_NUMBER, "petadventurechest", type);
+		String snapshot = TaskDiagnosticSnapshots.capture(emuManager, EMULATOR_NUMBER, "petadventurechest", type, profile);
 		logWarning("Pet Adventure outcome is unknown: " + reason + "; retrying at "
 				+ retryTime.format(DATETIME_FORMATTER) + "; " + snapshot + ".");
 		reschedule(retryTime);

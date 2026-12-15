@@ -44,7 +44,7 @@ class StartupBlockerSnapshotsTest {
         assertEquals("decision-frame", retention.basis());
         assertEquals(0, freshCaptures.get());
         assertEquals(
-                "logs/snapshot/initialize/20260924T000334.136Z-initialize-blocked.png",
+                "logs/snapshot/initialize/shared/20260924T000334.136Z-initialize-blocked.png",
                 retention.relativePath());
         assertTrue(Files.exists(workspace.resolve(retention.relativePath())));
         assertEquals(2, ImageIO.read(workspace.resolve(retention.relativePath()).toFile()).getWidth());

@@ -292,17 +292,15 @@ public class DailyLabyrinthRoutine extends DelayedTask {
         }
 
         tapInside(normalChallengeResult);
-        sleepTask(300);
+        sleepTask(800);
 
-        // Try quick deploy first. The weekly prompt covers the page Deploy button.
-        ImageSearchResultData quickDeployResult = templateSearchHelper.locatePattern(
-                TemplatesEnum.LABYRINTH_QUICK_DEPLOY,
-                SearchConfigConstants.DEFAULT_SINGLE);
-        if (quickDeployResult.isFound()) {
-            logInfo("'Quick Deploy' button found. Deploying for the open labyrinth area.");
-            tapInside(quickDeployResult);
-            sleepTask(400);
-            confirmWeeklyQuickDeploy();
+        // Squad Config: Equalize is under Edit Formation. Quick Deploy fills squads
+        // without opening that editor.
+        if (tapLabyrinthQuickDeploy()) {
+            sleepTask(BATTLE_COMPLETION_DELAY);
+            if (confirmDeployLeft() && finishDeployLeave()) {
+                return true;
+            }
         }
 
         // Deploy troops
@@ -314,29 +312,19 @@ public class DailyLabyrinthRoutine extends DelayedTask {
             // frames stayed on this page after a false completion.
             if (hasEmptyHeroSlot()) {
                 String snapshot = TaskDiagnosticSnapshots.capture(
-                        emuManager, EMULATOR_NUMBER, "labyrinth", "deploy-incomplete-heroes");
+                        emuManager, EMULATOR_NUMBER, "labyrinth", "deploy-incomplete-heroes", profile);
                 logWarning("Labyrinth Deploy page is missing a hero slot; area is not counted as completed"
                         + (snapshot.isBlank() ? "" : "; " + snapshot) + ".");
                 return false;
             }
 
-            // Equalize fills the squads to capacity first. Deploying with spare capacity
-            // raises a "Continue anyway?" Confirmation the routine does not answer.
-            logInfo("Equalizing labyrinth squads before Deploy.");
-            if (!deploymentHelper.tapEqualize()) {
-                logWarning("Labyrinth Equalize button was not found; deploying with the current squad sizes.");
+            // One more Quick Deploy attempt before plain Deploy (Squad Config bottom-left).
+            if (tapLabyrinthQuickDeploy()) {
+                sleepTask(BATTLE_COMPLETION_DELAY);
+            } else {
+                logInfo("'Deploy' button found. Deploying troops for the open labyrinth area.");
+                tapInside(deployResult);
             }
-            sleepTask(MENU_NAVIGATION_DELAY);
-            ImageSearchResultData deployAfterEqualize = templateSearchHelper.locatePattern(
-                    TemplatesEnum.LABYRINTH_DEPLOY,
-                    SearchConfigConstants.DEFAULT_SINGLE);
-            if (!deployAfterEqualize.isFound()) {
-                logWarning("Labyrinth Deploy button disappeared after Equalize; area is not counted as completed.");
-                return false;
-            }
-
-            logInfo("'Deploy' button found. Deploying troops for the open labyrinth area.");
-            tapInside(deployAfterEqualize);
             sleepTask(BATTLE_COMPLETION_DELAY);
 
             // A missed Deploy tap leaves Land of Heroes open; Android Back does not leave it.
@@ -349,7 +337,7 @@ public class DailyLabyrinthRoutine extends DelayedTask {
                 }
                 if (hasEmptyHeroSlot()) {
                     String snapshot = TaskDiagnosticSnapshots.capture(
-                            emuManager, EMULATOR_NUMBER, "labyrinth", "deploy-incomplete-heroes");
+                            emuManager, EMULATOR_NUMBER, "labyrinth", "deploy-incomplete-heroes", profile);
                     logWarning("Labyrinth Deploy stayed open with an empty hero slot; area is not counted as completed"
                             + (snapshot.isBlank() ? "" : "; " + snapshot) + ".");
                     return false;
@@ -370,14 +358,14 @@ public class DailyLabyrinthRoutine extends DelayedTask {
             }
             if (!confirmDeployLeft()) {
                 String snapshot = TaskDiagnosticSnapshots.capture(
-                        emuManager, EMULATOR_NUMBER, "labyrinth", "deploy-unchanged");
+                        emuManager, EMULATOR_NUMBER, "labyrinth", "deploy-unchanged", profile);
                 logWarning("Labyrinth Deploy page remained open after retry; area is not counted as completed"
                         + (snapshot.isBlank() ? "" : "; " + snapshot) + ".");
                 return false;
             }
             if (!finishDeployLeave()) {
                 String snapshot = TaskDiagnosticSnapshots.capture(
-                        emuManager, EMULATOR_NUMBER, "labyrinth", "deploy-formation-stuck");
+                        emuManager, EMULATOR_NUMBER, "labyrinth", "deploy-formation-stuck", profile);
                 logWarning("Labyrinth left Deploy without battle/stage evidence; area is not counted as completed"
                         + (snapshot.isBlank() ? "" : "; " + snapshot) + ".");
                 dismissFormationConfirmationIfPresent();
@@ -485,6 +473,29 @@ public class DailyLabyrinthRoutine extends DelayedTask {
                         .withDelay(0)
                         .build());
         return emptySlot != null && emptySlot.isFound();
+    }
+
+    /**
+     * Squad Config bottom-left Quick Deploy fills underfilled squads. Template
+     * first; fixed ROI fallback measured on the 14 Dec 2026 Squad Config frame.
+     */
+    private boolean tapLabyrinthQuickDeploy() {
+        ImageSearchResultData quickDeploy = templateSearchHelper.locatePattern(
+                TemplatesEnum.LABYRINTH_QUICK_DEPLOY,
+                SearchConfigConstants.DEFAULT_SINGLE);
+        if (quickDeploy.isFound()) {
+            logInfo("'Quick Deploy' button found. Deploying for the open labyrinth area.");
+            tapInside(quickDeploy);
+            sleepTask(400);
+            confirmWeeklyQuickDeploy();
+            return true;
+        }
+        // Squad Config label can miss the cropped template; the control is still fixed.
+        logInfo("Quick Deploy template missed; tapping Squad Config Quick Deploy ROI.");
+        tapInside(new PointData(40, 1180), new PointData(340, 1260));
+        sleepTask(400);
+        confirmWeeklyQuickDeploy();
+        return true;
     }
 
     /**

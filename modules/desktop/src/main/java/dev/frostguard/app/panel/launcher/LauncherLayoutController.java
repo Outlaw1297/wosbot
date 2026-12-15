@@ -69,6 +69,7 @@ import dev.frostguard.app.panel.training.HealTroopsLayoutController;
 import dev.frostguard.app.panel.training.EnlistmentLayoutController;
 import dev.frostguard.app.panel.training.ResearchLayoutController;
 import dev.frostguard.app.panel.misc.CharacterLayoutController;
+import dev.frostguard.app.panel.misc.OverallStatisticsLayoutController;
 import dev.frostguard.app.panel.misc.StatisticsLayoutController;
 import dev.frostguard.app.panel.taskbuilder.TaskBuilderLayoutController;
 import dev.frostguard.app.panel.custom.CustomTasksLayoutController;
@@ -753,6 +754,8 @@ public class LauncherLayoutController implements IProfileLoadListener, StaminaCh
     private void initializeModules() { /* internal */
         //@formatter:off
         List<ModuleDefinition> modules = Arrays.asList(
+                new ModuleDefinition("OverallStatisticsLayout",   "Overall Stats",        MaterialDesignC.CHART_BOX_OUTLINE,          OverallStatisticsLayoutController::new),
+                new ModuleDefinition("StatisticsLayout",          "Statistics",           MaterialDesignV.VIEW_DASHBOARD_OUTLINE,     StatisticsLayoutController::new),
                 new ModuleDefinition("DummyLayout",               "Dummy Task",           MaterialDesignD.DATABASE_REMOVE_OUTLINE,    DummyLayoutController::new),
                 new ModuleDefinition("CityUpgradesLayout",        "City Upgrades",        MaterialDesignC.CITY_VARIANT_OUTLINE,       CityUpgradesLayoutController::new),
                 new ModuleDefinition("CityShieldLayout",         "City Shield",          MaterialDesignS.SHIELD_OUTLINE,             CityShieldLayoutController::new),
@@ -783,8 +786,7 @@ public class LauncherLayoutController implements IProfileLoadListener, StaminaCh
 
                 new ModuleDefinition("SkipTutorialLayout",       "Skip Tutorial",        MaterialDesignS.SKIP_NEXT_OUTLINE,          SkipTutorialLayoutController::new),
                 new ModuleDefinition("CharacterLayout",          "Character",            MaterialDesignA.ACCOUNT_OUTLINE,            CharacterLayoutController::new),
-                new ModuleDefinition("GameAnalyticsLayout",      "Game Data",            MaterialDesignV.VIEW_LIST_OUTLINE,          GameAnalyticsLayoutController::new),
-                new ModuleDefinition("StatisticsLayout",         "Statistics",           MaterialDesignV.VIEW_DASHBOARD_OUTLINE,     StatisticsLayoutController::new)
+                new ModuleDefinition("GameAnalyticsLayout",      "Game Data",            MaterialDesignV.VIEW_LIST_OUTLINE,          GameAnalyticsLayoutController::new)
         );
         //@formatter:on
 

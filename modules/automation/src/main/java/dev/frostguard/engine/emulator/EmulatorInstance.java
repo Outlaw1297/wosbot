@@ -242,7 +242,8 @@ public abstract class EmulatorInstance {
         } catch (Exception e) { return false; }
     }
 
-    static final int SCREENCAP_COMMAND_TIMEOUT_MS = 4000;
+    // Multi-emu load often truncates ~3.7MB RGBA under 4s; 8s gives headroom without IPC.
+    static final int SCREENCAP_COMMAND_TIMEOUT_MS = 8000;
 
     private static final ThreadLocal<ExposedByteArrayOutputStream> SCREENCAP_BUFFER =
             ThreadLocal.withInitial(() -> new ExposedByteArrayOutputStream(720 * 1280 * 4 + 64));
@@ -252,41 +253,66 @@ public abstract class EmulatorInstance {
         byte[] backingArray() { return buf; }
     }
 
+    private static final int SCREENCAP_RETRY_ATTEMPTS = 3;
+    private static final long SCREENCAP_RETRY_DELAY_MS = 300L;
+
     public RawImageData captureScreenshot(String idx) {
         String serial = getDeviceSerial(idx);
         if (serial == null) throw new ADBConnectionException("No serial for dev " + idx);
         ExposedByteArrayOutputStream buf = SCREENCAP_BUFFER.get();
-        buf.reset();
-        try {
-            IDevice d = getCachedDevice(idx);
-            if (d == null || !d.isOnline()) {
-                throw new ADBConnectionException("Device is offline");
+        Exception lastFailure = null;
+        int lastBytes = 0;
+        for (int attempt = 1; attempt <= SCREENCAP_RETRY_ATTEMPTS; attempt++) {
+            buf.reset();
+            try {
+                IDevice d = getCachedDevice(idx);
+                if (d == null || !d.isOnline()) {
+                    throw new ADBConnectionException("Device is offline");
+                }
+                d.executeShellCommand("screencap", new CollectingOutputReceiver() {
+                    @Override public void addOutput(byte[] data, int off, int len) { buf.write(data, off, len); }
+                }, SCREENCAP_COMMAND_TIMEOUT_MS, TimeUnit.MILLISECONDS);
+                int totalLen = buf.size();
+                if (totalLen < 12) {
+                    throw new RuntimeException("screencap too small");
+                }
+                byte[] raw = buf.backingArray();
+                int w = le32(raw, 0), h = le32(raw, 4), fmt = le32(raw, 8);
+                int bitsPerPixel = (fmt == 1) ? 32 : 16;
+                int bytesPerPixel = bitsPerPixel / 8;
+                int headerLength = totalLen - (w * h * bytesPerPixel);
+                if (headerLength < 12 || headerLength > 64) {
+                    headerLength = 12;
+                }
+                byte[] px = Arrays.copyOfRange(raw, headerLength, totalLen);
+                RawImageData frame = RawImageData.capture(px, w, h, bitsPerPixel);
+                lastFrame.put(idx, frame);
+                lastFrameCapturedAtMs.put(idx, System.currentTimeMillis());
+                ScreencapMetrics.recordCapture();
+                return frame;
+            } catch (Exception e) {
+                if (e instanceof InterruptedException) {
+                    Thread.currentThread().interrupt();
+                    throw new RuntimeException(captureFailureMessage(idx, serial, buf.size(), e), e);
+                }
+                lastFailure = e;
+                lastBytes = buf.size();
+                // Overnight bursts often saw receivedBytes=0 or truncated frames under load.
+                // Retry briefly before escalating to a hard task failure.
+                if (attempt < SCREENCAP_RETRY_ATTEMPTS) {
+                    try {
+                        Thread.sleep(SCREENCAP_RETRY_DELAY_MS * attempt);
+                    } catch (InterruptedException interrupted) {
+                        Thread.currentThread().interrupt();
+                        throw new RuntimeException(captureFailureMessage(idx, serial, lastBytes, e), e);
+                    }
+                }
             }
-            d.executeShellCommand("screencap", new CollectingOutputReceiver() {
-                @Override public void addOutput(byte[] data, int off, int len) { buf.write(data, off, len); }
-            }, SCREENCAP_COMMAND_TIMEOUT_MS, TimeUnit.MILLISECONDS);
-            int totalLen = buf.size();
-            if (totalLen < 12) throw new RuntimeException("screencap too small");
-            byte[] raw = buf.backingArray();
-            int w = le32(raw, 0), h = le32(raw, 4), fmt = le32(raw, 8);
-            int bitsPerPixel = (fmt == 1) ? 32 : 16;
-            int bytesPerPixel = bitsPerPixel / 8;
-            int headerLength = totalLen - (w * h * bytesPerPixel);
-            if (headerLength < 12 || headerLength > 64) {
-                headerLength = 12;
-            }
-            byte[] px = Arrays.copyOfRange(raw, headerLength, totalLen);
-            RawImageData frame = RawImageData.capture(px, w, h, bitsPerPixel);
-            lastFrame.put(idx, frame);
-            lastFrameCapturedAtMs.put(idx, System.currentTimeMillis());
-            ScreencapMetrics.recordCapture();
-            return frame;
-        } catch (Exception e) {
-            if (e instanceof InterruptedException) {
-                Thread.currentThread().interrupt();
-            }
-            throw new RuntimeException(captureFailureMessage(idx, serial, buf.size(), e), e);
         }
+        throw new RuntimeException(
+                captureFailureMessage(idx, serial, lastBytes, lastFailure) + "; attempts="
+                        + SCREENCAP_RETRY_ATTEMPTS,
+                lastFailure);
     }
 
     static String captureFailureMessage(String idx, String serial, int receivedBytes, Exception failure) {

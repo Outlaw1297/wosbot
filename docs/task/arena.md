@@ -1,7 +1,16 @@
 # Arena Routine Constraints
 
 `ArenaRoutine` automates challenge attacks only. It does not open, replace, or
-otherwise manage the Arena defense formation.
+otherwise manage the Arena defense formation after the one-time season tutorial.
+
+Before searching for Challenge, the visit clears season-intro overlays: Skip in
+`(537, 44)`–`(715, 140)` (same ROI as Skip Tutorial), the Def. Lineup tutorial
+hand in the lower-right ranking chrome, a second Skip on Defensive Formation
+Setup, then Save at `(480, 1170)`–`(690, 1260)` and Back. Initialize uses the
+same sequence when startup is stuck on Arena. A Bahiti dialogue covering
+Challenge (13 December 2026) and the Def. Lineup finger (14 December 2026
+initialize-blocked frames) are the failure modes this clears. Fixture:
+`modules/tasks/src/test/resources/startup/arena-expedition-def-lineup-hand-20261214.png`.
 
 Attack Quick Deploy is enabled by default for backward compatibility. Profiles
 may disable it to keep the saved attack formation when starting a challenge.

@@ -77,9 +77,16 @@ public class BankRoutine extends DelayedTask {
 	// Withdrawal screen close button area
 	private static final PointData CLOSE_BUTTON_POINT = new PointData(670, 40);
 
-	// Deposit confirmation coordinates
-	private static final PointData CONFIRM_SWIPE_START = new PointData(168, 762);
-	private static final PointData CONFIRM_SWIPE_END = new PointData(477, 760);
+	/**
+	 * Gem amount slider on the deposit dialog. The previous end at x=477 left
+	 * deposits under-funded; the track continues near the right edge / Max control.
+	 */
+	private static final PointData AMOUNT_SLIDER_START = new PointData(168, 762);
+	private static final PointData AMOUNT_SLIDER_END = new PointData(640, 760);
+	/** "Max" label beside the gem amount on the deposit dialog. */
+	private static final PointData MAX_GEMS_OCR_TOP_LEFT = new PointData(520, 700);
+	private static final PointData MAX_GEMS_OCR_BOTTOM_RIGHT = new PointData(700, 800);
+	private static final PointData MAX_GEMS_TAP = new PointData(620, 750);
 	private static final PointData CONFIRM_TAP_MIN = new PointData(410, 877);
 	private static final PointData CONFIRM_TAP_MAX = new PointData(589, 919);
 
@@ -171,7 +178,7 @@ public class BankRoutine extends DelayedTask {
 		logInfo("Navigating to bank");
 		if (navigationHelper.navigateToDeals(DealsTarget.BANK)) return true;
 		String snapshot = TaskDiagnosticSnapshots.capture(
-				emuManager, EMULATOR_NUMBER, "bank", "navigation-failed");
+				emuManager, EMULATOR_NUMBER, "bank", "navigation-failed", profile);
 		logWarning("Bank navigation failed; " + snapshot);
 		return false;
 	}
@@ -390,11 +397,48 @@ public class BankRoutine extends DelayedTask {
 	}
 
 	/**
-	 * Confirms the deposit by swiping and tapping confirmation button.
+	 * Maxes the gem deposit amount, then confirms.
+	 * The old confirm swipe stopped near x=477 and left deposits under-funded.
 	 */
 	private void confirmDeposit() {
-		swipe(CONFIRM_SWIPE_START, CONFIRM_SWIPE_END);
+		maxGemDepositAmount();
+		sleepTask(300);
 		tapInside(CONFIRM_TAP_MIN, CONFIRM_TAP_MAX);
+	}
+
+	private void maxGemDepositAmount() {
+		if (tapMaxGemsControlIfPresent()) {
+			logInfo("Bank deposit Max control tapped before confirm");
+			sleepTask(400);
+			return;
+		}
+		// Drag fully across the amount track; a short mid-track pull under-fills gems.
+		swipe(AMOUNT_SLIDER_START, AMOUNT_SLIDER_END);
+		sleepTask(200);
+		swipe(AMOUNT_SLIDER_START, AMOUNT_SLIDER_END);
+		sleepTask(300);
+		logInfo("Bank deposit amount slider dragged to the right end (Max OCR absent)");
+	}
+
+	private boolean tapMaxGemsControlIfPresent() {
+		try {
+			String label = emuManager.readText(
+					EMULATOR_NUMBER,
+					MAX_GEMS_OCR_TOP_LEFT,
+					MAX_GEMS_OCR_BOTTOM_RIGHT,
+					OcrSettingsData.assembler()
+							.textLayout(OcrSettingsData.TextLayout.SINGLE_LINE)
+							.charWhitelist("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz")
+							.build(),
+					true);
+			if (label != null && label.toLowerCase(java.util.Locale.ROOT).contains("max")) {
+				tapNear(MAX_GEMS_TAP, 8);
+				return true;
+			}
+		} catch (Exception ignored) {
+			// Fall through to the slider drag.
+		}
+		return false;
 	}
 
 	/**

@@ -91,6 +91,10 @@ protected void loadConfiguration() {
         loadConfiguration();
 
         if (!reachCrystalLaboratory()) {
+            if (isCrystalLabDestinationAbsent()) {
+                parkCrystalLabAbsentUntilReset();
+                return;
+            }
             scheduleNavigationRetry();
             return;
         }
@@ -315,6 +319,20 @@ boolean navigateToCrystalLaboratory() {
         return navigationHelper.navigateToSidebarDestination(SidebarDestination.CRYSTAL_LABORATORY);
     }
 
+    private boolean isCrystalLabDestinationAbsent() {
+        String reason = navigationHelper.lastCrystalLabFailureReason();
+        return reason != null && reason.equals("destination-absent");
+    }
+
+    private void parkCrystalLabAbsentUntilReset() {
+        consecutiveNavigationFailures = 0;
+        LocalDateTime retryAt = dailyResetTime();
+        logInfo(routineLogCrystalLaboratoryLine(
+                "Crystal Laboratory is not listed in the Daily sidebar (likely locked on this account). "
+                        + "Parking until daily reset at " + retryAt.format(DATETIME_FORMATTER) + "."));
+        reschedule(retryAt);
+    }
+
 private boolean locateAndClaimCrystal() {
         ImageSearchResultData claimResult = templateSearchHelper.locatePattern(
                 CRYSTAL_LAB_REFINE_BUTTON,
@@ -536,7 +554,7 @@ boolean hasMonday() {
             if (!isRetainableDiagnosticFrame(frame)) {
                 return "snapshot=unavailable; reason=capture-returned-no-valid-frame";
             }
-            var saved = store.write(frame, "crystallaboratory", type, Instant.now());
+            var saved = store.write(frame, "crystallaboratory", profile, type, Instant.now());
             return saved.map(path -> "snapshot=" + path)
                     .orElse("snapshot=unavailable; reason=write-failed");
         } catch (RuntimeException failure) {

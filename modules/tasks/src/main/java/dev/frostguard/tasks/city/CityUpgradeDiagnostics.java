@@ -1,5 +1,6 @@
 package dev.frostguard.tasks.city;
 
+import dev.frostguard.api.domain.AccountDescriptor;
 import dev.frostguard.api.domain.RawImageData;
 import dev.frostguard.engine.diagnostics.DiagnosticSnapshotStore;
 
@@ -16,6 +17,7 @@ final class CityUpgradeDiagnostics {
     private final Map<String, String> evidence = new LinkedHashMap<>();
     private int queue;
     private int attempt;
+    private AccountDescriptor profile;
 
     void begin(int queue, int attempt) {
         this.queue = queue;
@@ -44,6 +46,10 @@ final class CityUpgradeDiagnostics {
         return "queue=" + queue + "; attempt=" + attempt + "; stage=" + stage + "; evidence=" + evidence;
     }
 
+    void bindProfile(AccountDescriptor profile) {
+        this.profile = profile;
+    }
+
     String retain(Supplier<DiagnosticSnapshotStore> store, Supplier<RawImageData> capture, String type) {
         String basis = "decision-frame";
         RawImageData retained = frame;
@@ -61,7 +67,7 @@ final class CityUpgradeDiagnostics {
             }
         }
         try {
-            var saved = store.get().write(retained, "cityupgrade", type, timestamp);
+            var saved = store.get().write(retained, "cityupgrade", profile, type, timestamp);
             return "snapshot=" + saved.orElse("unavailable")
                     + "; snapshotBasis=" + (saved.isPresent() ? basis : "write-failed");
         } catch (RuntimeException failure) {

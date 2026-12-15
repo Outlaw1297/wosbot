@@ -7,6 +7,8 @@ import dev.frostguard.api.domain.ImageSearchResultData;
 import dev.frostguard.api.domain.PointData;
 import dev.frostguard.api.domain.RawImageData;
 import dev.frostguard.api.domain.AccountDescriptor;
+import dev.frostguard.engine.calibration.AdaptiveCalibrationEngine;
+import dev.frostguard.engine.calibration.TransitionCategory;
 import dev.frostguard.engine.emulator.EmulatorController;
 import dev.frostguard.engine.service.LoggingService;
 import dev.frostguard.vision.logging.ProfileContextLogger;
@@ -81,10 +83,13 @@ public class TemplateSearchHelper {
 
     private ImageSearchResultData retrySearch(TemplatesEnum tpl, SearchConfig cfg,
                                               boolean mono, boolean multiScale) {
+        AdaptiveCalibrationEngine calibration = AdaptiveCalibrationEngine.obtain();
+        long searchStartNs = System.nanoTime();
         ImageSearchResultData last = null;
         RawImageData frame = null;
         for (int a = 1; a <= cfg.getMaxAttempts(); a++) {
             preemptionHook.run();
+            long attemptStartNs = System.nanoTime();
             if (frame == null) {
                 frame = SettledFrameScope.currentOrCapture(emu, device);
             }
@@ -92,45 +97,66 @@ public class TemplateSearchHelper {
                     : mono ? doSearchGrey(tpl, cfg, frame)
                     : doSearch(tpl, cfg, frame);
             if (last != null && last.isFound()) {
+                long totalMs = (System.nanoTime() - searchStartNs) / 1_000_000L;
+                calibration.recordVerification(device, TransitionCategory.TEMPLATE_POLL, totalMs, a, true);
                 dbg(tpl.name() + (multiScale ? " (multi-scale)" : "") + " found @ attempt " + a);
                 return last;
             }
             if (a < cfg.getMaxAttempts()) {
                 long delay = cfg.getDelayBetweenAttempts();
                 if (delay > 0L) {
-                    sleepWithPreemption(delay);
+                    long attemptElapsedMs = (System.nanoTime() - attemptStartNs) / 1_000_000L;
+                    long effectiveDelay = calibration.nextPollDelayMs(
+                            device, TransitionCategory.TEMPLATE_POLL, delay, attemptElapsedMs, a);
+                    if (effectiveDelay > 0L) {
+                        sleepWithPreemption(effectiveDelay);
+                    }
                     frame = null;
                     SettledFrameScope.invalidateCurrent();
                 }
             }
         }
+        long totalMs = (System.nanoTime() - searchStartNs) / 1_000_000L;
+        calibration.recordVerification(device, TransitionCategory.TEMPLATE_POLL, totalMs, cfg.getMaxAttempts(), false);
         dbg(tpl.name() + (multiScale ? " (multi-scale)" : "") + " not found after " + cfg.getMaxAttempts() + " attempts");
         return last;
     }
 
     private List<ImageSearchResultData> retryMultiSearch(TemplatesEnum tpl, SearchConfig cfg,
                                                          boolean mono) {
+        AdaptiveCalibrationEngine calibration = AdaptiveCalibrationEngine.obtain();
+        long searchStartNs = System.nanoTime();
         List<ImageSearchResultData> last = null;
         RawImageData frame = null;
         for (int a = 1; a <= cfg.getMaxAttempts(); a++) {
             preemptionHook.run();
+            long attemptStartNs = System.nanoTime();
             if (frame == null) {
                 frame = SettledFrameScope.currentOrCapture(emu, device);
             }
             last = mono ? doMultiGrey(tpl, cfg, frame) : doMulti(tpl, cfg, frame);
             if (last != null && !last.isEmpty()) {
+                long totalMs = (System.nanoTime() - searchStartNs) / 1_000_000L;
+                calibration.recordVerification(device, TransitionCategory.TEMPLATE_POLL, totalMs, a, true);
                 dbg(tpl.name() + ": " + last.size() + " matches");
                 return last;
             }
             if (a < cfg.getMaxAttempts()) {
                 long delay = cfg.getDelayBetweenAttempts();
                 if (delay > 0L) {
-                    sleepWithPreemption(delay);
+                    long attemptElapsedMs = (System.nanoTime() - attemptStartNs) / 1_000_000L;
+                    long effectiveDelay = calibration.nextPollDelayMs(
+                            device, TransitionCategory.TEMPLATE_POLL, delay, attemptElapsedMs, a);
+                    if (effectiveDelay > 0L) {
+                        sleepWithPreemption(effectiveDelay);
+                    }
                     frame = null;
                     SettledFrameScope.invalidateCurrent();
                 }
             }
         }
+        long totalMs = (System.nanoTime() - searchStartNs) / 1_000_000L;
+        calibration.recordVerification(device, TransitionCategory.TEMPLATE_POLL, totalMs, cfg.getMaxAttempts(), false);
         dbg(tpl.name() + " multi not found after " + cfg.getMaxAttempts() + " attempts");
         return last;
     }

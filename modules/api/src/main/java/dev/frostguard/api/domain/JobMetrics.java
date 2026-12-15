@@ -16,6 +16,10 @@ public class JobMetrics implements Serializable {
     private String lastExecutedAt;
     private int ocrErrorCount;
     private int matchErrorCount;
+    /** Runs that completed without an escaping exception. Older JSON omits this (defaults to 0). */
+    private int successCount;
+    /** Runs that escaped with a non-preemption failure. Older JSON omits this (defaults to 0). */
+    private int failureCount;
 
     public JobMetrics() {}
 
@@ -25,6 +29,8 @@ public class JobMetrics implements Serializable {
         this.cumulativeTimeMs = 0;
         this.ocrErrorCount = 0;
         this.matchErrorCount = 0;
+        this.successCount = 0;
+        this.failureCount = 0;
     }
 
     public String getRoutineName() { return routineName; }
@@ -56,6 +62,12 @@ public class JobMetrics implements Serializable {
 
     public int getMatchErrorCount() { return matchErrorCount; }
     public void setMatchErrorCount(int count) { this.matchErrorCount = count; }
+
+    public int getSuccessCount() { return successCount; }
+    public void setSuccessCount(int count) { this.successCount = count; }
+
+    public int getFailureCount() { return failureCount; }
+    public void setFailureCount(int count) { this.failureCount = count; }
 
     // Legacy compatibility
     public String getTaskName() { return routineName; }

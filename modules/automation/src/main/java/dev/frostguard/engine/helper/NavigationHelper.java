@@ -5,12 +5,17 @@ import dev.frostguard.api.configs.TpMessageSeverityEnum;
 import dev.frostguard.api.domain.AccountDescriptor;
 import dev.frostguard.api.domain.AreaData;
 import dev.frostguard.api.domain.ImageSearchResultData;
+import dev.frostguard.api.domain.OcrSettingsData;
 import dev.frostguard.api.domain.PointData;
 import dev.frostguard.api.domain.RawImageData;
 import dev.frostguard.engine.diagnostics.DiagnosticSnapshotStore;
+import dev.frostguard.engine.calibration.AdaptiveCalibrationEngine;
+import dev.frostguard.engine.calibration.TransitionCategory;
 import dev.frostguard.engine.emulator.EmulatorController;
 import dev.frostguard.engine.error.HomeNotFoundException;
+import dev.frostguard.engine.error.LoggedInElsewhereException;
 import dev.frostguard.engine.error.ProfileInReconnectStateException;
+import dev.frostguard.engine.schedule.LoggedInElsewherePolicy;
 import dev.frostguard.engine.input.TapInteractionService;
 import dev.frostguard.engine.nav.ButtonConstants;
 import dev.frostguard.engine.nav.CommonGameAreas;
@@ -97,6 +102,7 @@ public class NavigationHelper {
     private final String device;
     private final TapInteractionService taps;
     private final ProfileContextLogger log;
+    private final AccountDescriptor profile;
     private final String accountName;
     private final LoggingService logs;
     private final SidebarNavigator sidebar;
@@ -109,6 +115,7 @@ public class NavigationHelper {
         this.taps = TapInteractionService.forController(emuManager, emulatorNumber);
         this.searcher = new TemplateSearchHelper(emuManager, emulatorNumber, profile);
         this.log = new ProfileContextLogger(NavigationHelper.class, profile);
+        this.profile = profile;
         this.accountName = profile.getName();
         this.logs = LoggingService.obtain();
         this.sidebar = new SidebarNavigator(emuManager, emulatorNumber, profile);
@@ -119,6 +126,7 @@ public class NavigationHelper {
 
     public boolean navigateToAllianceMenu(AllianceMenu menu) {
         taps.tapInside(ButtonConstants.BOTTOM_MENU_ALLIANCE_BUTTON);
+        interruptibleWait(1000);
 
         TemplatesEnum tpl;
         if (menu == AllianceMenu.WAR) tpl = TemplatesEnum.ALLIANCE_WAR_BUTTON;
@@ -131,9 +139,47 @@ public class NavigationHelper {
 
         ImageSearchResultData hit = searcher.locatePattern(tpl,
                 SearchConfigConstants.SINGLE_WITH_RETRIES);
+        // Amanda 2026-12-13: Alliance hub showed Tech with a red "25" badge; the
+        // default template miss left nav-failed while the button was on screen.
+        if (!hit.isFound() && menu == AllianceMenu.TECH) {
+            TemplateSearchHelper.SearchConfig relaxed = TemplateSearchHelper.SearchConfig.builder()
+                    .withMaxAttempts(2)
+                    .withDelay(300)
+                    .withThreshold(75)
+                    .build();
+            hit = searcher.locatePattern(tpl, relaxed);
+            if (!hit.isFound() && tapAllianceTechByLabel()) {
+                return true;
+            }
+        }
         if (!hit.isFound()) return false;
         taps.tapInside(hit, 1, 1000);
         return true;
+    }
+
+    /**
+     * OCR fallback when the Tech icon is occluded by a donation badge.
+     * Grid slot for Tech on the Alliance hub is the lower-middle right tile.
+     */
+    private boolean tapAllianceTechByLabel() {
+        try {
+            // Badge glare often wrecks default OCR; letter-only SPARSE recovers "Tech".
+            OcrSettingsData gridSettings = OcrSettingsData.builder()
+                    .textLayout(OcrSettingsData.TextLayout.SPARSE)
+                    .allowedGlyphs("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ ")
+                    .build();
+            String grid = emu.readText(device, new PointData(60, 560), new PointData(660, 1020), gridSettings);
+            String letters = grid == null ? ""
+                    : grid.toLowerCase(java.util.Locale.ROOT).replaceAll("[^a-z]", "");
+            if (!letters.contains("tech")) {
+                return false;
+            }
+            broadcastInfo("Alliance Tech label OCR confirmed; tapping the Tech grid slot");
+            taps.tapInside(new AreaData(new PointData(470, 760), new PointData(620, 900)), 1, 1000);
+            return true;
+        } catch (Exception ignored) {
+            return false;
+        }
     }
 
     public boolean navigateToLabyrinth() {
@@ -235,8 +281,18 @@ public class NavigationHelper {
 
     /** Completes the Crystal Laboratory city transition after its Daily sidebar destination is selected. */
     private boolean navigateToCrystalLaboratory() {
+        lastCrystalLabFailureReason = null;
         String finalFailure = null;
         for (int attempt = 1; attempt <= CRYSTAL_LAB_NAVIGATION_ATTEMPTS; attempt++) {
+            SidebarRowLookup.Status sidebarStatus = crystalLabSidebarProbe();
+            if (sidebarStatus == SidebarRowLookup.Status.DESTINATION_ABSENT) {
+                // Overnight retries kept hammering accounts where the Daily row is absent
+                // (locked / not unlocked). Surface that distinctly so the routine can park.
+                finalFailure = "destination-absent";
+                broadcastInfo("Crystal Laboratory row is absent from the Daily sidebar after a completed scan");
+                closeSidebarQuietly();
+                break;
+            }
             if (!navigateToDirectSidebarDestination(SidebarDestination.CRYSTAL_LABORATORY)) {
                 finalFailure = "sidebar-navigation-failed";
             } else {
@@ -250,6 +306,7 @@ public class NavigationHelper {
                     tapCrystalLabBuildingAnchor(anchor);
                     waitForCrystalLabTransition(CRYSTAL_LAB_CITY_SETTLE_MS);
                     if (isCrystalLabInterfaceVisible()) {
+                        lastCrystalLabFailureReason = null;
                         broadcastInfo("Crystal Laboratory destination verified");
                         return true;
                     }
@@ -257,19 +314,43 @@ public class NavigationHelper {
                 }
             }
 
-            if (attempt < CRYSTAL_LAB_NAVIGATION_ATTEMPTS) {
+            if (attempt < CRYSTAL_LAB_NAVIGATION_ATTEMPTS
+                    && !"destination-absent".equals(finalFailure)) {
                 broadcastWarn("Crystal Laboratory navigation attempt " + attempt + "/"
                         + CRYSTAL_LAB_NAVIGATION_ATTEMPTS + " was not confirmed; recovering Home");
                 ensureCorrectScreenLocation(LaunchPoint.HOME);
             }
         }
 
-        String snapshot = finalFailure == null || "sidebar-navigation-failed".equals(finalFailure)
+        String snapshot = finalFailure == null
+                || "sidebar-navigation-failed".equals(finalFailure)
+                || "destination-absent".equals(finalFailure)
                 ? "snapshot=not-applicable"
                 : retainCrystalLabDiagnosticSnapshot(finalFailure);
         broadcastWarn("Crystal Laboratory navigation failed after " + CRYSTAL_LAB_NAVIGATION_ATTEMPTS
                 + " bounded attempts; reason=" + finalFailure + "; " + snapshot);
+        lastCrystalLabFailureReason = finalFailure;
         return false;
+    }
+
+    /** Overridable for navigation state-machine tests. */
+    SidebarRowLookup.Status crystalLabSidebarProbe() {
+        return findSidebarDestinationRowWithStatus(SidebarDestination.CRYSTAL_LABORATORY).status();
+    }
+
+    private volatile String lastCrystalLabFailureReason;
+
+    /** Most recent Crystal Lab navigation failure reason for routine scheduling decisions. */
+    public String lastCrystalLabFailureReason() {
+        return lastCrystalLabFailureReason;
+    }
+
+    private void closeSidebarQuietly() {
+        try {
+            closeSidebar();
+        } catch (RuntimeException ignored) {
+            // Best-effort cleanup after an absent destination scan.
+        }
     }
 
     ImageSearchResultData locateCrystalLabBuildingAnchor() {
@@ -328,7 +409,7 @@ public class NavigationHelper {
             } catch (RuntimeException failure) {
                 return "snapshot=unavailable; reason=capture-returned-no-valid-frame";
             }
-            return diagnosticSnapshotStore().write(frame, "crystallaboratory", type, Instant.now())
+            return diagnosticSnapshotStore().write(frame, "crystallaboratory", profile, type, Instant.now())
                     .map(path -> "snapshot=" + path)
                     .orElse("snapshot=unavailable; reason=write-failed");
         } catch (RuntimeException failure) {
@@ -385,12 +466,16 @@ public class NavigationHelper {
      */
     public boolean openIntelFromWilderness() {
         ensureCorrectScreenLocation(LaunchPoint.WORLD);
+        if (isIntelScreenActive()) {
+            broadcastInfo("Intel screen already active before Wilderness shortcut");
+            return true;
+        }
         boolean tappedShortcut = false;
         for (int pass = 1; pass <= MAX_INTEL_NAV_PASSES; pass++) {
             ImageSearchResultData button = locateIntelShortcut();
             if (button == null || !button.isFound()) {
-                if (tappedShortcut && isIntelScreenActive()) {
-                    broadcastInfo("Intel destination verified after delayed Wilderness transition, pass "
+                if (isIntelScreenActive()) {
+                    broadcastInfo("Intel destination verified while Wilderness shortcut was absent, pass "
                             + pass + "/" + MAX_INTEL_NAV_PASSES);
                     return true;
                 }
@@ -457,23 +542,35 @@ public class NavigationHelper {
     }
 
     boolean isIntelScreenActive() {
+        AdaptiveCalibrationEngine calibration = AdaptiveCalibrationEngine.obtain();
+        long startNs = System.nanoTime();
         for (int probe = 1; probe <= 3; probe++) {
+            long attemptStartNs = System.nanoTime();
             ImageSearchResultData screenOne = searcher.locatePattern(TemplatesEnum.INTEL_SCREEN_1,
                     SearchConfigConstants.DEFAULT_SINGLE);
             if (screenOne != null && screenOne.isFound()) {
+                long totalMs = (System.nanoTime() - startNs) / 1_000_000L;
+                calibration.recordVerification(device, TransitionCategory.MENU_TRANSITION, totalMs, probe, true);
                 return true;
             }
             ImageSearchResultData screenTwo = searcher.locatePattern(TemplatesEnum.INTEL_SCREEN_2,
                     SearchConfigConstants.DEFAULT_SINGLE);
             if (screenTwo != null && screenTwo.isFound()) {
+                long totalMs = (System.nanoTime() - startNs) / 1_000_000L;
+                calibration.recordVerification(device, TransitionCategory.MENU_TRANSITION, totalMs, probe, true);
                 return true;
             }
             if (probe < 3) {
-                if (!waitForIntelTransition(350)) {
+                long attemptElapsedMs = (System.nanoTime() - attemptStartNs) / 1_000_000L;
+                long waitMs = calibration.nextPollDelayMs(
+                        device, TransitionCategory.MENU_TRANSITION, 350L, attemptElapsedMs, probe);
+                if (waitMs > 0L && !waitForIntelTransition(waitMs)) {
                     return false;
                 }
             }
         }
+        long totalMs = (System.nanoTime() - startNs) / 1_000_000L;
+        calibration.recordVerification(device, TransitionCategory.MENU_TRANSITION, totalMs, 3, false);
         return false;
     }
 
@@ -715,6 +812,34 @@ public class NavigationHelper {
         taps.tapInside(evtBtn);
         interruptibleWait(2000);
 
+        String headerOcr = readPanelHeaderText();
+        if (headerTextContains(headerOcr, "topup") || headerTextContains(headerOcr, "topupcenter")) {
+            broadcastWarn("Events tap opened Top-up Center instead of Events; dismissing; headerOcr='"
+                    + headerOcr + "'");
+            emu.pressBack(device);
+            interruptibleWait(800);
+            return EventMenuOpenResult.PANEL_CLOSED;
+        }
+
+        // Overnight Tundra frames already showed Events + My Truck, but flaky header OCR
+        // returned PANEL_CLOSED and aborted before the already-selected recovery path.
+        // Only hard-fail when the header clearly names a different full-screen panel.
+        if (!headerTextContains(headerOcr, "event")) {
+            if (looksLikeWrongEventsPanel(headerOcr)) {
+                broadcastWarn("Events panel header was not confirmed after tapping Events; headerOcr='"
+                        + headerOcr + "'");
+                return EventMenuOpenResult.PANEL_CLOSED;
+            }
+            broadcastWarn("Events header OCR inconclusive ('" + headerOcr
+                    + "'); continuing strip seek instead of aborting");
+        }
+
+        // Detect already-visible destination content BEFORE clearing the strip selection.
+        if (event == EventMenu.TUNDRA_TRUCK && isTundraTruckContentVisible()) {
+            broadcastInfo("Tundra Truck content already visible after opening Events");
+            return EventMenuOpenResult.REACHED;
+        }
+
         // clear existing selection
         taps.tapInside(new AreaData(new PointData(529, 27), new PointData(635, 63)), 5, 300);
         interruptibleWait(300);
@@ -729,6 +854,10 @@ public class NavigationHelper {
 
         ImageSearchResultData tab = seekEventTabAcrossStrip(event, tpl);
         if (!tab.isFound()) {
+            if (event == EventMenu.TUNDRA_TRUCK && isTundraTruckContentVisible()) {
+                broadcastInfo("Tundra Truck content visible after strip seek missed the tab");
+                return EventMenuOpenResult.REACHED;
+            }
             broadcastInfo("Event tab not present: " + event);
             return EventMenuOpenResult.TAB_ABSENT;
         }
@@ -737,6 +866,69 @@ public class NavigationHelper {
         interruptibleWait(1000);
         broadcastInfo("Reached " + event.name());
         return EventMenuOpenResult.REACHED;
+    }
+
+    private boolean isTundraTruckContentVisible() {
+        try {
+            String myTruck = emu.readText(device, new PointData(40, 240), new PointData(360, 330));
+            String departures = emu.readText(device, new PointData(180, 1125), new PointData(560, 1200));
+            return tundraTruckContentText(myTruck, departures);
+        } catch (Exception ignored) {
+            return false;
+        }
+    }
+
+    static boolean tundraTruckContentText(String myTruckText, String departuresText) {
+        String tab = myTruckText == null ? "" : myTruckText.toLowerCase(java.util.Locale.ROOT);
+        String dep = departuresText == null ? "" : departuresText.toLowerCase(java.util.Locale.ROOT);
+        return tab.contains("my truck")
+                || dep.contains("remaining departures")
+                || dep.contains("departures");
+    }
+
+    static boolean looksLikeWrongEventsPanel(String headerText) {
+        if (headerText == null || headerText.isBlank()) {
+            return false;
+        }
+        String normalized = headerText.toLowerCase(java.util.Locale.ROOT).replaceAll("[^a-z]", "");
+        return normalized.contains("topup")
+                || normalized.contains("deals")
+                || normalized.contains("alliance")
+                || normalized.contains("backpack")
+                || normalized.contains("heroes");
+    }
+
+    private String readPanelHeaderText() {
+        try {
+            String header = emu.readText(device, new PointData(70, 0), new PointData(500, 80));
+            return header == null ? "" : header.trim();
+        } catch (Exception ignored) {
+            return "";
+        }
+    }
+
+    private boolean isEventsPanelOpen() {
+        return panelHeaderContains("event");
+    }
+
+    private boolean isTopUpCenterOpen() {
+        return panelHeaderContains("topup") || panelHeaderContains("top-up") || panelHeaderContains("top up");
+    }
+
+    private boolean panelHeaderContains(String needle) {
+        if (needle == null || needle.isBlank()) {
+            return false;
+        }
+        return headerTextContains(readPanelHeaderText(), needle);
+    }
+
+    static boolean headerTextContains(String headerText, String needle) {
+        if (headerText == null || headerText.isBlank() || needle == null || needle.isBlank()) {
+            return false;
+        }
+        String normalizedHeader = headerText.toLowerCase(java.util.Locale.ROOT).replaceAll("[^a-z0-9]", "");
+        String normalizedNeedle = needle.toLowerCase(java.util.Locale.ROOT).replaceAll("[^a-z0-9]", "");
+        return !normalizedNeedle.isEmpty() && normalizedHeader.contains(normalizedNeedle);
     }
 
     private ImageSearchResultData seekEventTabAcrossStrip(EventMenu event, TemplatesEnum template) {
@@ -801,6 +993,17 @@ public class NavigationHelper {
             broadcastDebug("Trying unselected mobilization tab");
             return searcher.locatePattern(TemplatesEnum.ALLIANCE_MOBILIZATION_UNSELECTED_TAB, headerStrip);
         }
+        // Tundra Truck tab art drifts; a second pass at 80 catches the strip icon
+        // when King of Icefield (or another event) owns the body but the truck tab
+        // is still on the strip.
+        if (event == EventMenu.TUNDRA_TRUCK) {
+            TemplateSearchHelper.SearchConfig relaxed = TemplateSearchHelper.SearchConfig.builder()
+                    .withMaxAttempts(1)
+                    .withThreshold(80)
+                    .withCoordinates(EVENT_TAB_SEARCH_TOP_LEFT, EVENT_TAB_SEARCH_BOTTOM_RIGHT)
+                    .build();
+            return searcher.locatePattern(template, relaxed);
+        }
         return tab;
     }
 
@@ -828,10 +1031,10 @@ public class NavigationHelper {
         int pass = 1;
         while (pass <= budget) {
             checkpoint.run();
-            // detect reconnect
+            // Logged-in-elsewhere Tips (Contact Us / Reconnect). Never tap Reconnect.
             if (searcher.locatePattern(TemplatesEnum.GAME_HOME_RECONNECT,
                     SearchConfigConstants.DEFAULT_SINGLE).isFound()) {
-                throw new ProfileInReconnectStateException(accountName + " in reconnect state");
+                raiseLoggedInElsewhereFromNavigation();
             }
 
             boolean atHome = searcher.locatePattern(TemplatesEnum.GAME_HOME_FURNACE,
@@ -882,10 +1085,21 @@ public class NavigationHelper {
                 checkpoint.run();
                 emu.pressBack(device);
                 interruptibleWait(300);
+                dismissQuitGameDialogIfPresent();
             }
             pass++;
         }
         throw new HomeNotFoundException("Home not found after " + budget + " attempts");
+    }
+
+    /**
+     * Back on a bare screen raises the game's "Quit game?" confirmation. DelayedTask.pressBack()
+     * and this recovery loop both reuse this check after every Back.
+     *
+     * @return {@code true} when Cancel was tapped because the dialog was present
+     */
+    public boolean dismissQuitGameDialogIfPresent() {
+        return QuitDialogGuard.dismissIfPresent(emu, device);
     }
 
     // Require one immediate re-check before tapping a home/world anchor to reduce transient mis-taps.
@@ -979,6 +1193,36 @@ public class NavigationHelper {
         AreaData unfocusArea() {
             return unfocusArea;
         }
+    }
+
+    private void raiseLoggedInElsewhereFromNavigation() {
+        String body = "";
+        try {
+            body = emu.readText(device, new PointData(110, 530), new PointData(610, 760),
+                    CommonOCRSettings.BUTTON_LABEL_SETTINGS, true);
+        } catch (Exception ignored) {
+            // Pattern already matched Reconnect; OCR is supporting only.
+        }
+        if (!body.isBlank() && !LoggedInElsewhereClassifier.matchesBody(body)) {
+            String buttons = "";
+            try {
+                buttons = emu.readText(device, new PointData(80, 760), new PointData(640, 920),
+                        CommonOCRSettings.BUTTON_LABEL_SETTINGS, true);
+            } catch (Exception ignored) {
+                // fall through
+            }
+            if (!LoggedInElsewhereClassifier.matchesContactUsButtons(buttons)) {
+                throw new ProfileInReconnectStateException(accountName + " in reconnect state");
+            }
+        }
+        java.time.LocalDateTime retryAt = LoggedInElsewherePolicy.retryAt(profile);
+        boolean leaveEmulator = LoggedInElsewherePolicy.leaveEmulatorAlone();
+        log.warn("Account logged in elsewhere during navigation; leaveEmulatorAlone="
+                + leaveEmulator + ", retryAt=" + retryAt);
+        throw new LoggedInElsewhereException(
+                "Account logged in on another device; leaving this session alone until " + retryAt,
+                retryAt,
+                leaveEmulator);
     }
 
     public enum DealsDestinationResult { REACHED, PANEL_CLOSED, TAB_ABSENT }

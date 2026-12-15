@@ -16,11 +16,13 @@ is treated as unfinished and retried in one hour. The 9 November 2026 run
 tapped the purple plate at (461, 341) and searched again about 1.5 seconds
 later, while the overview was still on screen.
 
-Normal Challenge can open a weekly Quick Deploy explanation before Deploy is
-visible. The 9 November 2026 frame matches the Quick Deploy label at (513, 792)
-and shows an empty checkbox centered near (191, 712). That box is checked, then
-the dialog's Quick Deploy button is tapped. The page Deploy button is searched
-after the dialog closes. A prompt without the checkbox stays unresolved.
+Normal Challenge opens Squad Config. Equalize lives under Edit Formation, not
+on Squad Config itself. Quick Deploy (bottom-left) fills squads automatically,
+so the visit taps that instead of opening Edit Formation. The template is tried
+first; the fixed ROI `(40, 1180)`–`(340, 1260)` is the fallback. A weekly Quick
+Deploy explanation can cover the control first: the 9 November 2026 frame
+matches the label at (513, 792) with an empty checkbox near (191, 712). That
+box is checked, then the dialog's Quick Deploy is tapped.
 
 After Deploy, the visit waits for that button to leave. A still-visible Deploy
 page gets one retry; if it remains, the area is not counted completed and a

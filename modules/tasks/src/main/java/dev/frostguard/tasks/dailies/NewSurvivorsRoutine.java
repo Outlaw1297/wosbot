@@ -98,7 +98,7 @@ private boolean assignVisibleSlots(String section) {
 
 private void scheduleUnknownRetry(String reason, String type) {
         LocalDateTime retryAt = LocalDateTime.now().plusMinutes(5);
-        String snapshot = TaskDiagnosticSnapshots.capture(emuManager, EMULATOR_NUMBER, "newsurvivors", type);
+        String snapshot = TaskDiagnosticSnapshots.capture(emuManager, EMULATOR_NUMBER, "newsurvivors", type, profile);
         logWarning(routineLogNewSurvivorsLine(reason + "; retrying at "
                 + retryAt.format(DATETIME_FORMATTER) + "; " + snapshot + "."));
         reschedule(retryAt);

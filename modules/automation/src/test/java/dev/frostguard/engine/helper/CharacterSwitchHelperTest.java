@@ -82,6 +82,12 @@ class CharacterSwitchHelperTest {
     }
 
     @Test
+    void profileMissOnHomeRetriesTapInsteadOfBack() {
+        assertFalse(CharacterSwitchHelper.shouldPressBackAfterProfileMiss(true));
+        assertTrue(CharacterSwitchHelper.shouldPressBackAfterProfileMiss(false));
+    }
+
+    @Test
     void digitsOnlyStripsIdLabelNoise() {
         assertEquals("181743604", CharacterSwitchHelper.digitsOnly("ID: 181743604 &)"));
         assertEquals("181743604", CharacterSwitchHelper.digitsOnly("181743604"));

@@ -13,6 +13,11 @@ final class RepeatedResourceReplenishmentFlow {
          * cover the shortfall; gem Buy & Use must not be tapped.
          */
         REPLENISH_DISABLED,
+        /**
+         * Obtain more is open for a non-bag currency (e.g. Refined Fire Crystal)
+         * that has no Replenish All control, only pack/lab/merchant links.
+         */
+        REPLENISH_UNAVAILABLE,
         LIMIT_REACHED
     }
 
@@ -23,7 +28,7 @@ final class RepeatedResourceReplenishmentFlow {
         }
 
         boolean resourceShortfall() {
-            return outcome == Outcome.REPLENISH_DISABLED;
+            return outcome == Outcome.REPLENISH_DISABLED || outcome == Outcome.REPLENISH_UNAVAILABLE;
         }
     }
 
@@ -39,6 +44,11 @@ final class RepeatedResourceReplenishmentFlow {
 
         /** Classifies the footer when the blue Replenish All template misses. */
         ReplenishAllButton.State classifyReplenishAll();
+
+        /** Returns true when the "Obtain more" popup is confirmed visible on screen. */
+        default boolean isObtainMoreOpen() {
+            return false;
+        }
     }
 
     private RepeatedResourceReplenishmentFlow() {
@@ -61,6 +71,9 @@ final class RepeatedResourceReplenishmentFlow {
                     ReplenishAllButton.State state = ui.classifyReplenishAll();
                     if (state == ReplenishAllButton.State.DISABLED) {
                         return new Result(Outcome.REPLENISH_DISABLED, replenishedResources);
+                    }
+                    if (ui.isObtainMoreOpen()) {
+                        return new Result(Outcome.REPLENISH_UNAVAILABLE, replenishedResources);
                     }
                     return new Result(Outcome.REPLENISH_BUTTON_MISSING, replenishedResources);
                 }

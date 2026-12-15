@@ -505,7 +505,7 @@ public class MysteryShopRoutine extends DelayedTask {
         LocalDateTime next = MysteryShopDecisions.unconfirmedVisit(
                 LocalDateTime.now(), GameTimeUtils.dailyResetTime(), repeated);
         String snapshot = TaskDiagnosticSnapshots.capture(
-                emuManager, EMULATOR_NUMBER, "mysteryshop", snapshotType);
+                emuManager, EMULATOR_NUMBER, "mysteryshop", snapshotType, profile);
         logWarning(reason + ". Progress " + progress + " after " + failedDuring
                 + ". Next check at " + next.format(DATETIME_FORMATTER) + "; " + snapshot + ".");
         reschedule(next);

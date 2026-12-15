@@ -10,6 +10,7 @@ import dev.frostguard.api.domain.ImageSearchResultData;
 import dev.frostguard.api.domain.RawImageData;
 import dev.frostguard.engine.diagnostics.DiagnosticSnapshotStore;
 import dev.frostguard.engine.nav.SidebarDestination;
+import dev.frostguard.engine.nav.SidebarRowLookup;
 import dev.frostguard.engine.schedule.LaunchPoint;
 import java.io.IOException;
 import java.nio.file.Files;
@@ -72,6 +73,19 @@ class CrystalLaboratoryNavigationTest {
         assertEquals(0, navigation.tutorialDismissals);
         assertEquals(1, navigation.homeRecoveries);
         assertNull(navigation.snapshotType);
+        assertEquals("sidebar-navigation-failed", navigation.lastCrystalLabFailureReason());
+    }
+
+    @Test
+    void parksWhenCrystalLabRowIsAbsentFromDailySidebar() {
+        RecordingNavigation navigation = new RecordingNavigation(workspace, true, true);
+        navigation.destinationAbsent = true;
+
+        assertFalse(navigation.navigateToSidebarDestination(SidebarDestination.CRYSTAL_LABORATORY));
+        assertEquals(0, navigation.sidebarAttempts);
+        assertEquals(0, navigation.homeRecoveries);
+        assertEquals("destination-absent", navigation.lastCrystalLabFailureReason());
+        assertNull(navigation.snapshotType);
     }
 
     private static final class RecordingNavigation extends NavigationHelper {
@@ -79,6 +93,7 @@ class CrystalLaboratoryNavigationTest {
         private final boolean anchorFound;
         private final boolean interfaceVisible;
         private boolean sidebarAvailable = true;
+        private boolean destinationAbsent = false;
         private int sidebarAttempts;
         private int tutorialDismissals;
         private int anchorSearches;
@@ -93,6 +108,16 @@ class CrystalLaboratoryNavigationTest {
             this.workspace = workspace;
             this.anchorFound = anchorFound;
             this.interfaceVisible = interfaceVisible;
+        }
+
+        @Override
+        SidebarRowLookup.Status crystalLabSidebarProbe() {
+            if (destinationAbsent) {
+                return SidebarRowLookup.Status.DESTINATION_ABSENT;
+            }
+            return sidebarAvailable
+                    ? SidebarRowLookup.Status.FOUND
+                    : SidebarRowLookup.Status.SIDEBAR_UNAVAILABLE;
         }
 
         @Override

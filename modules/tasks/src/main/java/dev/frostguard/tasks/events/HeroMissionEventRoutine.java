@@ -220,7 +220,7 @@ public class HeroMissionEventRoutine extends DelayedTask {
     }
 
     String diagnosticSnapshot(String control) {
-        return TaskDiagnosticSnapshots.capture(emuManager, EMULATOR_NUMBER, "heromission", control);
+        return TaskDiagnosticSnapshots.capture(emuManager, EMULATOR_NUMBER, "heromission", control, profile);
     }
 
     HeroMissionVisitBudget visitBudget() {
@@ -302,7 +302,7 @@ public class HeroMissionEventRoutine extends DelayedTask {
             if (!button.isFound()) {
                 LocalDateTime retryAt = LocalDateTime.now().plusMinutes(5);
                 String snapshot = TaskDiagnosticSnapshots.capture(
-                        emuManager, EMULATOR_NUMBER, "heromission", "action-controls");
+                        emuManager, EMULATOR_NUMBER, "heromission", "action-controls", profile);
                 logWarning("Neither Trace nor Capture was detected; retrying at "
                         + retryAt.format(DATETIME_FORMATTER) + "; " + snapshot + ".");
                 reschedule(retryAt);
@@ -379,7 +379,7 @@ public class HeroMissionEventRoutine extends DelayedTask {
         DeploymentHelper.LaunchCheck launchCheck = deploymentHelper.verifyLaunchTransition();
         if (launchCheck != DeploymentHelper.LaunchCheck.WORLD_VERIFIED) {
             String snapshot = TaskDiagnosticSnapshots.capture(
-                    emuManager, EMULATOR_NUMBER, "heromission", "deployment-unknown");
+                    emuManager, EMULATOR_NUMBER, "heromission", "deployment-unknown", profile);
             logWarning("Hero Mission deployment was not verified (" + launchCheck
                     + "); stamina was not deducted. " + snapshot);
             reschedule(LocalDateTime.now().plusMinutes(5));

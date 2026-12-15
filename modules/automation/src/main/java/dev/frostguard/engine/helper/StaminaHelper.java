@@ -2,6 +2,7 @@ package dev.frostguard.engine.helper;
 
 import dev.frostguard.api.configs.TpMessageSeverityEnum;
 import dev.frostguard.api.domain.AccountDescriptor;
+import dev.frostguard.api.domain.PointData;
 import dev.frostguard.api.domain.RawImageData;
 import dev.frostguard.engine.diagnostics.DiagnosticSnapshotStore;
 import dev.frostguard.engine.emulator.EmulatorController;
@@ -21,6 +22,7 @@ import dev.frostguard.vision.ocr.ResilientOcrExecutor;
 import java.time.Instant;
 import java.time.LocalDateTime;
 import java.util.Optional;
+import java.util.regex.Pattern;
 
 // Orchestrates stamina tracking: OCR reads, regen delay computation,
 // availability gating, item top-ups, and travel time parsing.
@@ -31,6 +33,11 @@ public class StaminaHelper {
     private static final int STAMINA_OCR_ATTEMPTS = 5;
     private static final long STAMINA_OCR_RETRY_MS = 200L;
     private static final int STAMINA_DIALOG_OPEN_ATTEMPTS = 2;
+    private static final Pattern HUD_STAMINA_FRACTION =
+            Pattern.compile("([0-9]+|[1-9][0-9]{0,2}(?:,[0-9]{3})+)\\s*/\\s*[1-9][0-9]*");
+    // OCR can read an over-cap thousands separator as a slash, e.g. 3/723/200.
+    private static final Pattern HUD_STAMINA_MISREAD_GROUPING =
+            Pattern.compile("([1-9][0-9]{0,2}(?:/[0-9]{3})+)\\s*/\\s*200");
 
     private final EmulatorController device;
     private final String deviceSlot;
@@ -54,6 +61,30 @@ public class StaminaHelper {
         Integer readStamina(int attempts, long retryMs) throws Exception;
 
         void cleanup() throws Exception;
+    }
+
+    /**
+     * Parses HUD Obtain-more stamina, including over-cap thousands grouping
+     * and the OCR misread where the comma becomes a slash ({@code 3/723/200}).
+     * Adapted from Shederator/wosbot#448.
+     */
+    static Integer parseHudStamina(String text) {
+        if (text == null) {
+            return null;
+        }
+        String value = text.strip();
+        var fraction = HUD_STAMINA_FRACTION.matcher(value);
+        if (!fraction.matches()) {
+            fraction = HUD_STAMINA_MISREAD_GROUPING.matcher(value);
+            if (!fraction.matches()) {
+                return null;
+            }
+        }
+        try {
+            return Integer.parseInt(fraction.group(1).replace(",", "").replace("/", ""));
+        } catch (NumberFormatException ignored) {
+            return null;
+        }
     }
 
     public StaminaHelper(EmulatorController emuManager, String emulatorNumber,
@@ -104,9 +135,9 @@ public class StaminaHelper {
                         CommonGameAreas.STAMINA_OCR_AREA.topLeft(),
                         CommonGameAreas.STAMINA_OCR_AREA.bottomRight(),
                         attempts, retryMs,
-                        CommonOCRSettings.STAMINA_FRACTION_SETTINGS,
-                        RegexNumberParser::hasFractionSyntax,
-                        RegexNumberParser::numerator);
+                        CommonOCRSettings.HUD_STAMINA_FRACTION_SETTINGS,
+                        text -> parseHudStamina(text) != null,
+                        StaminaHelper::parseHudStamina);
             }
 
             @Override
@@ -137,14 +168,20 @@ public class StaminaHelper {
         long startMs = System.currentTimeMillis();
 
         try {
+            // Overnight stamina misses were Myriad Bazaar / other full-screen shops where the
+            // HUD can is not visible. Dismiss those before tapping stamina.
+            dismissBlockingOverlayBeforeHudRead();
+
             ensureStaminaDialogOpen();
 
             Integer reading = hudStaminaUi.readStamina(STAMINA_OCR_ATTEMPTS, STAMINA_OCR_RETRY_MS);
 
             if (reading == null) {
+                String header = readHudHeaderText();
                 String snapshot = retainStaminaOcrFailureSnapshot();
                 emitWarn("Stamina OCR failed after " + STAMINA_OCR_ATTEMPTS + " attempts (elapsed "
-                        + (System.currentTimeMillis() - startMs) + "ms); " + snapshot);
+                        + (System.currentTimeMillis() - startMs) + "ms); headerOcr='" + header
+                        + "'; " + snapshot);
             } else {
                 emitInfo("Stamina read: " + reading);
                 persistence.setStamina(accountKey, reading);
@@ -159,6 +196,54 @@ public class StaminaHelper {
                 emitDebug("Press-back cleanup error: " + ex.getMessage());
             }
         }
+    }
+
+    private void dismissBlockingOverlayBeforeHudRead() {
+        if (device == null || deviceSlot == null) {
+            return;
+        }
+        for (int attempt = 0; attempt < 3; attempt++) {
+            String header = readHudHeaderText();
+            if (!isBlockingHudOverlay(header)) {
+                return;
+            }
+            emitWarn("Dismissing overlay before stamina HUD read; headerOcr='" + header + "'");
+            device.pressBack(deviceSlot);
+            try {
+                Thread.sleep(700);
+            } catch (InterruptedException interrupted) {
+                Thread.currentThread().interrupt();
+                return;
+            }
+        }
+    }
+
+    private String readHudHeaderText() {
+        if (device == null || deviceSlot == null) {
+            return "";
+        }
+        try {
+            String text = device.readText(deviceSlot,
+                    new PointData(70, 0), new PointData(560, 90), null, true);
+            return text == null ? "" : text.trim();
+        } catch (Exception ignored) {
+            return "";
+        }
+    }
+
+    static boolean isBlockingHudOverlay(String headerText) {
+        if (headerText == null || headerText.isBlank()) {
+            return false;
+        }
+        String normalized = headerText.toLowerCase(java.util.Locale.ROOT).replaceAll("[^a-z0-9]", "");
+        return normalized.contains("myriadbazaar")
+                || normalized.contains("topup")
+                || normalized.contains("topupcenter")
+                || normalized.contains("deals")
+                || normalized.contains("events")
+                || normalized.contains("chieforder")
+                || normalized.contains("alliancewar")
+                || normalized.contains("backpack");
     }
 
     /**
@@ -229,7 +314,9 @@ public class StaminaHelper {
             } catch (RuntimeException failure) {
                 return "snapshot=unavailable; reason=capture-returned-no-valid-frame";
             }
-            return diagnosticSnapshotStore().write(frame, "stamina", "ocr-failed", Instant.now())
+            return diagnosticSnapshotStore().write(frame, "stamina",
+                            DiagnosticSnapshotStore.profileToken(accountLabel, accountKey),
+                            "ocr-failed", Instant.now())
                     .map(path -> "snapshot=" + path)
                     .orElse("snapshot=unavailable; reason=write-failed");
         } catch (RuntimeException failure) {

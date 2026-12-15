@@ -43,6 +43,25 @@ class MilitaryBuildingScheduleTest {
     }
 
     @Test
+    void busyUsesCountdownPlusMarginAndDoesNotUseUnknownRetry() {
+        MilitaryBuildingSchedule.ScheduleDecision decision = MilitaryBuildingSchedule.decideBusy(
+                Duration.ofHours(1).plusMinutes(21).plusSeconds(45), 60);
+
+        assertEquals(MilitaryBuildingSchedule.VisitOutcome.BUSY, decision.outcome());
+        assertEquals(Duration.ofHours(1).plusMinutes(22).plusSeconds(45), decision.delay());
+        assertTrue(decision.reason().toLowerCase().contains("healing in progress"));
+        assertFalse(decision.reason().toLowerCase().contains("unknown"));
+    }
+
+    @Test
+    void busyFallsBackToIntervalWhenCountdownUnread() {
+        MilitaryBuildingSchedule.ScheduleDecision decision = MilitaryBuildingSchedule.decideBusy(null, 60);
+
+        assertEquals(MilitaryBuildingSchedule.VisitOutcome.BUSY, decision.outcome());
+        assertEquals(Duration.ofMinutes(60), decision.delay());
+    }
+
+    @Test
     void ocrHelpersMatchCustomTaskBranches() {
         assertTrue(MilitaryBuildingSchedule.startsWithZero("0 / 120"));
         assertTrue(MilitaryBuildingSchedule.startsWithZero("012"));

@@ -121,8 +121,8 @@ public class TundraTruckEventRoutine extends DelayedTask {
 				return;
 		}
 
-		// Attempt navigation
-		boolean tabWasAbsent = false;
+		// Attempt navigation. Missing Tundra Truck tab means the event is not on
+		// this week's Events strip — rest, do not ERROR-retry the strip seek.
 		for (int attempt = 0; attempt < MAX_NAVIGATION_ATTEMPTS; attempt++) {
 			TundraNavigationResult result = navigateToTundraEvent();
 
@@ -144,16 +144,13 @@ public class TundraTruckEventRoutine extends DelayedTask {
 					return;
 
 				case TAB_ABSENT:
-					tabWasAbsent = true;
-					logError("Navigation failed (attempt " + (attempt + 1) + "/" + MAX_NAVIGATION_ATTEMPTS + ")");
-					if (attempt < MAX_NAVIGATION_ATTEMPTS - 1) {
-						sleepTask(300);
-						pressBack();
-					}
-					break;
+					sleepTask(300);
+					pressBack();
+					respondToMenu(EventMenuOpenResult.TAB_ABSENT);
+					return;
 
 				case PANEL_CLOSED:
-					logError("Navigation failed (attempt " + (attempt + 1) + "/" + MAX_NAVIGATION_ATTEMPTS + ")");
+					logWarning("Navigation failed (attempt " + (attempt + 1) + "/" + MAX_NAVIGATION_ATTEMPTS + ")");
 					if (attempt < MAX_NAVIGATION_ATTEMPTS - 1) {
 						sleepTask(300);
 						pressBack();
@@ -162,7 +159,7 @@ public class TundraTruckEventRoutine extends DelayedTask {
 			}
 		}
 
-		respondToMenu(tabWasAbsent ? EventMenuOpenResult.TAB_ABSENT : EventMenuOpenResult.PANEL_CLOSED);
+		respondToMenu(EventMenuOpenResult.PANEL_CLOSED);
 	}
 
 	/**
@@ -264,20 +261,49 @@ public class TundraTruckEventRoutine extends DelayedTask {
 			return;
 		}
 
-		EventMenuRetryState.Choice choice = menuRetry.choose(LocalDateTime.now(), activationRest());
-		String snapshot = diagnosticSnapshot("event-navigation");
-		if (!choice.resting()) {
-			logWarning("Tundra Truck tab was not in view. One more menu visit at "
-					+ choice.at().format(DATETIME_FORMATTER) + "; " + snapshot + ".");
-		} else {
-			logWarning("Tundra Truck tab was still not in view after the extra menu visit. Next visit at "
-					+ choice.at().format(DATETIME_FORMATTER) + "; event was not completed; " + snapshot + ".");
+		// TAB_ABSENT: Events opened and the strip seek missed Tundra Truck. The
+		// event is not available right now (often another body such as King of
+		// Icefield). Rest until activation/reset — never a five-minute false retry.
+		LocalDateTime rest = activationRest();
+		menuRetry.found();
+		String bodyHint = isOtherEventBodyVisible() ? "another Events body is visible; " : "";
+		logInfo("Tundra Truck tab is not available right now. " + bodyHint
+				+ "Next visit at " + rest.format(DATETIME_FORMATTER) + "; "
+				+ diagnosticSnapshot("event-navigation") + ".");
+		reschedule(rest);
+	}
+
+	private boolean isOtherEventBodyVisible() {
+		try {
+			String title = emuManager.readText(
+					EMULATOR_NUMBER,
+					new PointData(40, 220),
+					new PointData(680, 340));
+			String stage = emuManager.readText(
+					EMULATOR_NUMBER,
+					new PointData(40, 420),
+					new PointData(680, 520));
+			return isNonTundraEventBodyText(title, stage);
+		} catch (Exception ignored) {
+			return false;
 		}
-		reschedule(choice.at());
+	}
+
+	static boolean isNonTundraEventBodyText(String titleText, String stageText) {
+		String title = titleText == null ? "" : titleText.toLowerCase(java.util.Locale.ROOT);
+		String stage = stageText == null ? "" : stageText.toLowerCase(java.util.Locale.ROOT);
+		if (title.contains("my truck") || stage.contains("remaining departures")) {
+			return false;
+		}
+		return title.contains("king of icefield")
+				|| title.contains("icefield")
+				|| stage.contains("city construction")
+				|| title.contains("fortress")
+				|| title.contains("crazy joe");
 	}
 
 	protected String diagnosticSnapshot(String type) {
-		return TaskDiagnosticSnapshots.capture(emuManager, EMULATOR_NUMBER, "tundratruck", type);
+		return TaskDiagnosticSnapshots.capture(emuManager, EMULATOR_NUMBER, "tundratruck", type, profile);
 	}
 
 	protected LocalDateTime activationRest() {
@@ -306,8 +332,12 @@ public class TundraTruckEventRoutine extends DelayedTask {
 			return TundraNavigationResult.PANEL_CLOSED;
 		}
 		if (opened == EventMenuOpenResult.TAB_ABSENT) {
-			logWarning("Failed to navigate to Tundra Truck event");
-			return TundraNavigationResult.TAB_ABSENT;
+			if (isTundraTruckAlreadyVisible()) {
+				logInfo("Tundra Truck tab was already selected in Events panel");
+			} else {
+				logWarning("Failed to navigate to Tundra Truck event");
+				return TundraNavigationResult.TAB_ABSENT;
+			}
 		}
 
 		sleepTask(2000);
@@ -332,6 +362,33 @@ public class TundraTruckEventRoutine extends DelayedTask {
 		}
 
 		return TundraNavigationResult.SUCCESS;
+	}
+
+	private boolean isTundraTruckAlreadyVisible() {
+		// Broader than the old 48,215-255,285 box: overnight My Truck frames had the tab lower.
+		String tabText = readSimpleOcr(new PointData(40, 240), new PointData(360, 330));
+		String departuresText = readSimpleOcr(REMAINING_TRUCKS_OCR.topLeft(), REMAINING_TRUCKS_OCR.bottomRight());
+		boolean visible = isTundraTruckScreenText(tabText, departuresText);
+		if (!visible) {
+			logInfo("Tundra already-selected OCR miss; myTruck='" + tabText
+					+ "' departures='" + departuresText + "'");
+		}
+		return visible;
+	}
+
+	private String readSimpleOcr(PointData topLeft, PointData bottomRight) {
+		try {
+			return stringHelper.attemptRecognition(
+					topLeft, bottomRight, 1, 200L, null, s -> s != null && !s.isBlank(), s -> s);
+		} catch (Exception ignored) {
+			return "";
+		}
+	}
+
+	static boolean isTundraTruckScreenText(String myTruckTabText, String departuresText) {
+		String tab = myTruckTabText == null ? "" : myTruckTabText.toLowerCase(java.util.Locale.ROOT);
+		String dep = departuresText == null ? "" : departuresText.toLowerCase(java.util.Locale.ROOT);
+		return tab.contains("my truck") || dep.contains("remaining departures") || dep.contains("departures");
 	}
 
 	/**
@@ -425,7 +482,7 @@ public class TundraTruckEventRoutine extends DelayedTask {
 			if (truckCount == null) {
 				LocalDateTime retryAt = LocalDateTime.now().plusMinutes(5);
 				String snapshot = TaskDiagnosticSnapshots.capture(
-						emuManager, EMULATOR_NUMBER, "tundratruck", "remaining-count");
+						emuManager, EMULATOR_NUMBER, "tundratruck", "remaining-count", profile);
 				logWarning("Remaining truck count is unreadable; dispatch is paused until "
 						+ retryAt.format(DATETIME_FORMATTER) + "; " + snapshot + ".");
 				reschedule(retryAt);
@@ -460,7 +517,7 @@ public class TundraTruckEventRoutine extends DelayedTask {
 			TaskControlSignals.rethrowControlSignal(e);
 			LocalDateTime retryAt = LocalDateTime.now().plusMinutes(5);
 			String snapshot = TaskDiagnosticSnapshots.capture(
-					emuManager, EMULATOR_NUMBER, "tundratruck", "remaining-count-error");
+					emuManager, EMULATOR_NUMBER, "tundratruck", "remaining-count-error", profile);
 			logWarning("Truck availability could not be read; dispatch is paused until "
 					+ retryAt.format(DATETIME_FORMATTER) + "; " + snapshot + ".");
 			reschedule(retryAt);
@@ -832,13 +889,13 @@ public class TundraTruckEventRoutine extends DelayedTask {
 		} else if (leftTime.isPresent()) {
 			nextSchedule = now.plusMinutes(5);
 			String snapshot = TaskDiagnosticSnapshots.capture(
-					emuManager, EMULATOR_NUMBER, "tundratruck", "right-return-time");
+					emuManager, EMULATOR_NUMBER, "tundratruck", "right-return-time", profile);
 			logWarning("Left return time is known but the right slot is unknown; rechecking at "
 					+ nextSchedule.format(DATETIME_FORMATTER) + "; " + snapshot + ".");
 		} else if (rightTime.isPresent()) {
 			nextSchedule = now.plusMinutes(5);
 			String snapshot = TaskDiagnosticSnapshots.capture(
-					emuManager, EMULATOR_NUMBER, "tundratruck", "left-return-time");
+					emuManager, EMULATOR_NUMBER, "tundratruck", "left-return-time", profile);
 			logWarning("Right return time is known but the left slot is unknown; rechecking at "
 					+ nextSchedule.format(DATETIME_FORMATTER) + "; " + snapshot + ".");
 		} else {
@@ -847,7 +904,7 @@ public class TundraTruckEventRoutine extends DelayedTask {
 			}
 			nextSchedule = now.plusMinutes(5);
 			String snapshot = TaskDiagnosticSnapshots.capture(
-					emuManager, EMULATOR_NUMBER, "tundratruck", "return-timers");
+					emuManager, EMULATOR_NUMBER, "tundratruck", "return-timers", profile);
 			logWarning("Truck return times are unknown; retrying in five minutes; " + snapshot + ".");
 		}
 

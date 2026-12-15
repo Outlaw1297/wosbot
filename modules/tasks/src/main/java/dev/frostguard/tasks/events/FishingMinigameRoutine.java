@@ -207,7 +207,7 @@ public class FishingMinigameRoutine extends DelayedTask {
         if (type == null) {
             return "snapshot=skipped";
         }
-        return TaskDiagnosticSnapshots.capture(emuManager, EMULATOR_NUMBER, "fishing", type);
+        return TaskDiagnosticSnapshots.capture(emuManager, EMULATOR_NUMBER, "fishing", type, profile);
     }
 
     private int readFreeBait() {

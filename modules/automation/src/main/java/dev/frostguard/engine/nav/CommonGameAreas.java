@@ -88,6 +88,10 @@ public final class CommonGameAreas {
     public static final PointData SURVIVOR_STATUS_BAKERY_RESET_TO = point(351, 900);
     public static final PointData SURVIVOR_STATUS_FARM_SCROLL_FROM = point(344, 934);
     public static final PointData SURVIVOR_STATUS_FARM_SCROLL_TO = point(341, 600);
+
+    // Cancel on the "Quit game?" confirmation raised by Back on a bare screen.
+    // Measured from the live heal miss frame (720x1280); button spans roughly x=80..335, y=753..823.
+    public static final PointData QUIT_GAME_DIALOG_CANCEL = point(207, 789);
     public static final AreaData SURVIVOR_STATUS_FARM_NAME = region(140, 1023, 229, 1061);
     public static final AreaData SURVIVOR_STATUS_FARM_ENTRY = region(37, 1032, 124, 1118);
     public static final AreaData SURVIVOR_STATUS_FARM_GO = region(160, 936, 326, 985);
@@ -254,7 +258,8 @@ public final class CommonGameAreas {
     public static final AreaData RALLY_FLAG_BAR         = region(0, 88, 700, 158);
     // Equalize sits in the bottom button bar, but its x shifts once a profile unlocks the Balance
     // button beside it, so it is matched inside the bar rather than tapped at a fixed point.
-    public static final AreaData RALLY_BOTTOM_BUTTON_BAR      = region(0, 1130, 460, 1279);
+    // Widen past 460 so Balance-unlocked layouts still keep Equalize in the search ROI.
+    public static final AreaData RALLY_BOTTOM_BUTTON_BAR      = region(0, 1130, 560, 1279);
     public static final AreaData RALLY_TROOP_TRAINING_AREA    = region(190, 900, 530, 1060);
     public static final AreaData RALLY_MARCH_QUEUE_FULL_AREA  = region(220, 300, 500, 380);
     public static final PointData RALLY_MARCH_QUEUE_FULL_CLOSE = point(640, 338);

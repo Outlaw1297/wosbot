@@ -85,11 +85,12 @@ installed Stable and Nightly releases default to
 `~/.frostguard/workspaces/<channel>/<name>`. Each workspace keeps the global log
 at `logs/frostguard.log`, account logs as `logs/account_<name>_<id>.log`, and
 rotated archives under `logs/archive/`. Diagnostic frames are local PNGs
-under `logs/snapshot/<activity>/`, named by a UTC timestamp and a situation
-type. Each activity directory keeps its 20 newest captures. A desktop frame is saved with
-those captures only when the operator enables that global setting. The log
-references the workspace-relative path. Frostguard does not redact or upload
-those frames.
+under `logs/snapshot/<task>/<profile>/`, named by a UTC timestamp and a situation
+type. Profile folders make account-specific failures distinguishable from
+system-wide ones. Each task/profile directory keeps its 50 newest captures. A
+desktop frame is saved under `logs/snapshot/desktop/` only when the operator
+enables that global setting. The log references the workspace-relative path.
+Frostguard does not redact or upload those frames.
 
 State the evidence level whenever reporting a behavioral fix:
 

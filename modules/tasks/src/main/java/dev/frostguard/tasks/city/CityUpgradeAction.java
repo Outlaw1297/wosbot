@@ -24,20 +24,31 @@ final class CityUpgradeAction {
 
     private static final int SEARCH_LEFT = 150;
     private static final int SEARCH_TOP = 780;
-    private static final int SEARCH_RIGHT = 560;
+    private static final int SEARCH_RIGHT = 620;
     private static final int SEARCH_BOTTOM = 950;
-    private static final int MIN_PIXELS = 3500;
+    /** Evening Storehouse/War Academy frames under the guide hand sit near 2800–3800 fill. */
+    private static final int MIN_PIXELS = 2800;
     private static final int MAX_PIXELS = 7000;
-    private static final int MIN_WIDTH = 70;
+    /** Storehouse Upgrade after seam-split measured 69×120 under the hand. */
+    private static final int MIN_WIDTH = 65;
     /** Train can merge with the vehicle icon and reach about 138px. Two hexes are wider. */
     private static final int MAX_WIDTH = 150;
-    private static final int MIN_HEIGHT = 70;
+    private static final int MIN_HEIGHT = 65;
     private static final int MAX_HEIGHT = 120;
+    /** Typical Upgrade X after Details; Scale/Train sit further right. */
+    private static final int SINGLE_UPGRADE_MIN_X = 280;
+    private static final int SINGLE_UPGRADE_MAX_X = 420;
     private static final int MIN_GAP = 90;
     private static final int MAX_GAP = 170;
     private static final int BUSY_ROW_HEXES = 4;
     /** Finish and Speedup sit lower than Details and Train, about 70px on the busy row. */
     private static final int BUSY_ROW_Y_SPAN = 90;
+    /**
+     * War Academy Details sits higher than Upgrade/Fire Crystal (~60px on Amanda
+     * 2026-12-13 control-not-recognized). The old 30px outer-pair limit rejected
+     * that idle row as unaligned.
+     */
+    private static final int OUTER_HEX_Y_TOLERANCE = 70;
     /** White countdown digits on the full 720x1280 frame, measured on the active building. */
     private static final int CLOCK_LEFT = 300;
     private static final int CLOCK_TOP = 640;
@@ -103,9 +114,13 @@ final class CityUpgradeAction {
                 if (!blue[x][y] || seen[x][y]) {
                     continue;
                 }
-                Component component = flood(blue, seen, x, y, width, height);
+                Component component = flood(blue, seen, x, y, SEARCH_LEFT, x1, SEARCH_TOP, y1);
                 if (component.plausible()) {
                     hexes.add(component);
+                } else if (component.oversized()) {
+                    // Guide hand bridges adjacent hex fills into one blob (Storehouse
+                    // 2026-12-13). Split at the thinnest seam and keep pieces.
+                    hexes.addAll(splitOversized(blue, seen, component, SEARCH_LEFT, x1, SEARCH_TOP, y1, 0));
                 }
             }
         }
@@ -127,7 +142,8 @@ final class CityUpgradeAction {
             if (leftGap < MIN_GAP || leftGap > MAX_GAP || rightGap < MIN_GAP || rightGap > MAX_GAP) {
                 continue;
             }
-            if (Math.abs(left.centerY() - right.centerY()) > 30 || Math.abs(middle.centerY() - rowY) > 60) {
+            if (Math.abs(left.centerY() - right.centerY()) > OUTER_HEX_Y_TOLERANCE
+                    || Math.abs(middle.centerY() - rowY) > 60) {
                 continue;
             }
             int pixels = left.count + middle.count + right.count;
@@ -146,10 +162,27 @@ final class CityUpgradeAction {
         if (coveredMiddle != null) {
             return new Decision(coveredMiddle, false);
         }
+        // Hand-merged Storehouse rows often leave only the Upgrade hex plausible after
+        // seam splits; Details/Scale fragments stay undersized.
+        PointData loneUpgrade = loneUpgradeHex(hexes);
+        if (loneUpgrade != null) {
+            return new Decision(loneUpgrade, false);
+        }
         if (countdownVisible(frame)) {
             return new Decision(null, true);
         }
         return new Decision(null, false);
+    }
+
+    private static PointData loneUpgradeHex(List<Component> hexes) {
+        if (hexes.size() != 1) {
+            return null;
+        }
+        Component only = hexes.get(0);
+        if (only.centerX() < SINGLE_UPGRADE_MIN_X || only.centerX() > SINGLE_UPGRADE_MAX_X) {
+            return null;
+        }
+        return new PointData(only.centerX(), only.centerY());
     }
 
     /**
@@ -180,15 +213,21 @@ final class CityUpgradeAction {
     /**
      * Four single-slot hexes are Details, Finish, Speedup, and Train. Finish
      * and Speedup are lower, so the row is one band rather than one exact Y.
+     * War Academy also shows four idle hexes (Details/Upgrade/Fire Crystal/
+     * Flame Tech); those keep a flatter Y band, so require the inner pair to
+     * sit clearly below the outer pair before treating the row as busy.
      */
     private static boolean busyRow(List<Component> hexes) {
         for (int i = 0; i + BUSY_ROW_HEXES - 1 < hexes.size(); i++) {
             Component first = hexes.get(i);
+            Component second = hexes.get(i + 1);
+            Component third = hexes.get(i + 2);
+            Component fourth = hexes.get(i + 3);
             boolean spaced = true;
             int minY = first.centerY();
             int maxY = first.centerY();
+            Component previous = first;
             for (int step = 1; step < BUSY_ROW_HEXES; step++) {
-                Component previous = hexes.get(i + step - 1);
                 Component current = hexes.get(i + step);
                 int gap = current.centerX() - previous.centerX();
                 if (gap < MIN_GAP || gap > MAX_GAP) {
@@ -197,8 +236,15 @@ final class CityUpgradeAction {
                 }
                 minY = Math.min(minY, current.centerY());
                 maxY = Math.max(maxY, current.centerY());
+                previous = current;
             }
-            if (spaced && maxY - minY <= BUSY_ROW_Y_SPAN) {
+            if (!spaced || maxY - minY > BUSY_ROW_Y_SPAN) {
+                continue;
+            }
+            int outerY = (first.centerY() + fourth.centerY()) / 2;
+            int innerY = (second.centerY() + third.centerY()) / 2;
+            // Busy Finish/Speedup drop ~35–70px below Details/Train.
+            if (innerY >= outerY + 25) {
                 return true;
             }
         }
@@ -222,7 +268,7 @@ final class CityUpgradeAction {
                 if (gap < MIN_GAP * 2 || gap > MAX_GAP * 2) {
                     continue;
                 }
-                if (Math.abs(left.centerY() - right.centerY()) > 30) {
+                if (Math.abs(left.centerY() - right.centerY()) > OUTER_HEX_Y_TOLERANCE) {
                     continue;
                 }
                 if (hexBetween(hexes, left, right)) {
@@ -264,9 +310,124 @@ final class CityUpgradeAction {
         return blue > 150 && blue > red + 40 && blue > green + 20 && green > 70;
     }
 
-    private static Component flood(boolean[][] blue, boolean[][] seen, int startX, int startY,
-            int width, int height) {
-        int capacity = width * height;
+    private static final int MAX_SPLIT_DEPTH = 4;
+
+    private static List<Component> splitOversized(
+            boolean[][] blue,
+            boolean[][] seen,
+            Component oversized,
+            int xMin,
+            int xMax,
+            int yMin,
+            int yMax,
+            int depth) {
+        if (depth >= MAX_SPLIT_DEPTH) {
+            return List.of();
+        }
+        boolean splitVertically = oversized.width() >= oversized.height();
+        int seam = splitVertically ? valleyColumn(blue, oversized) : valleyRow(blue, oversized);
+        if (seam < 0) {
+            return List.of();
+        }
+        // Re-open the oversized region so band floods can run with a seam wall.
+        for (int y = oversized.minY; y <= oversized.maxY; y++) {
+            for (int x = oversized.minX; x <= oversized.maxX; x++) {
+                seen[x][y] = false;
+            }
+        }
+        List<Component> parts = new ArrayList<>();
+        if (splitVertically) {
+            collectInBand(blue, seen, parts, oversized.minX, seam, oversized.minY, oversized.maxY + 1, depth);
+            collectInBand(blue, seen, parts, seam + 1, oversized.maxX + 1, oversized.minY, oversized.maxY + 1, depth);
+        } else {
+            collectInBand(blue, seen, parts, oversized.minX, oversized.maxX + 1, oversized.minY, seam, depth);
+            collectInBand(blue, seen, parts, oversized.minX, oversized.maxX + 1, seam + 1, oversized.maxY + 1, depth);
+        }
+        return parts;
+    }
+
+    private static void collectInBand(
+            boolean[][] blue,
+            boolean[][] seen,
+            List<Component> parts,
+            int xMin,
+            int xMax,
+            int yMin,
+            int yMax,
+            int depth) {
+        for (int y = yMin; y < yMax; y++) {
+            for (int x = xMin; x < xMax; x++) {
+                if (!blue[x][y] || seen[x][y]) {
+                    continue;
+                }
+                Component part = flood(blue, seen, x, y, xMin, xMax, yMin, yMax);
+                if (part.plausible()) {
+                    parts.add(part);
+                } else if (part.oversized()) {
+                    parts.addAll(splitOversized(blue, seen, part, xMin, xMax, yMin, yMax, depth + 1));
+                }
+            }
+        }
+    }
+
+    /** Thinnest blue column inside an oversized blob — the hand bridge between hexes. */
+    private static int valleyColumn(boolean[][] blue, Component oversized) {
+        int left = oversized.minX + Math.max(8, MIN_WIDTH / 2);
+        int right = oversized.maxX - Math.max(8, MIN_WIDTH / 2);
+        if (left > right) {
+            return -1;
+        }
+        int bestX = -1;
+        int bestCount = Integer.MAX_VALUE;
+        for (int x = left; x <= right; x++) {
+            int column = 0;
+            for (int y = oversized.minY; y <= oversized.maxY; y++) {
+                if (blue[x][y]) {
+                    column++;
+                }
+            }
+            if (column < bestCount) {
+                bestCount = column;
+                bestX = x;
+            }
+        }
+        return bestX;
+    }
+
+    /** Thinnest blue row inside a tall oversized blob (hand + hex stacked). */
+    private static int valleyRow(boolean[][] blue, Component oversized) {
+        int top = oversized.minY + Math.max(8, MIN_HEIGHT / 2);
+        int bottom = oversized.maxY - Math.max(8, MIN_HEIGHT / 2);
+        if (top > bottom) {
+            return -1;
+        }
+        int bestY = -1;
+        int bestCount = Integer.MAX_VALUE;
+        for (int y = top; y <= bottom; y++) {
+            int row = 0;
+            for (int x = oversized.minX; x <= oversized.maxX; x++) {
+                if (blue[x][y]) {
+                    row++;
+                }
+            }
+            if (row < bestCount) {
+                bestCount = row;
+                bestY = y;
+            }
+        }
+        return bestY;
+    }
+
+    private static Component flood(
+            boolean[][] blue,
+            boolean[][] seen,
+            int startX,
+            int startY,
+            int xMin,
+            int xMax,
+            int yMin,
+            int yMax) {
+        int capacity = Math.max(1, (xMax - xMin) * (yMax - yMin));
         int[] xs = new int[capacity];
         int[] ys = new int[capacity];
         int head = 0;
@@ -276,25 +437,33 @@ final class CityUpgradeAction {
         tail++;
         seen[startX][startY] = true;
 
-        int xLimit = Math.min(width, SEARCH_RIGHT);
-        int yLimit = Math.min(height, SEARCH_BOTTOM);
         Component component = new Component(startX, startY);
         while (head < tail) {
             int x = xs[head];
             int y = ys[head];
             head++;
             component.include(x, y);
-            tail = enqueue(blue, seen, xs, ys, tail, x - 1, y, xLimit, yLimit);
-            tail = enqueue(blue, seen, xs, ys, tail, x + 1, y, xLimit, yLimit);
-            tail = enqueue(blue, seen, xs, ys, tail, x, y - 1, xLimit, yLimit);
-            tail = enqueue(blue, seen, xs, ys, tail, x, y + 1, xLimit, yLimit);
+            tail = enqueue(blue, seen, xs, ys, tail, x - 1, y, xMin, xMax, yMin, yMax);
+            tail = enqueue(blue, seen, xs, ys, tail, x + 1, y, xMin, xMax, yMin, yMax);
+            tail = enqueue(blue, seen, xs, ys, tail, x, y - 1, xMin, xMax, yMin, yMax);
+            tail = enqueue(blue, seen, xs, ys, tail, x, y + 1, xMin, xMax, yMin, yMax);
         }
         return component;
     }
 
-    private static int enqueue(boolean[][] blue, boolean[][] seen, int[] xs, int[] ys, int tail,
-            int x, int y, int xLimit, int yLimit) {
-        if (x < SEARCH_LEFT || y < SEARCH_TOP || x >= xLimit || y >= yLimit || !blue[x][y] || seen[x][y]) {
+    private static int enqueue(
+            boolean[][] blue,
+            boolean[][] seen,
+            int[] xs,
+            int[] ys,
+            int tail,
+            int x,
+            int y,
+            int xMin,
+            int xMax,
+            int yMin,
+            int yMax) {
+        if (x < xMin || y < yMin || x >= xMax || y >= yMax || !blue[x][y] || seen[x][y]) {
             return tail;
         }
         seen[x][y] = true;
@@ -351,6 +520,10 @@ final class CityUpgradeAction {
             return count >= MIN_PIXELS && count <= MAX_PIXELS
                     && width() >= MIN_WIDTH && width() <= MAX_WIDTH
                     && height() >= MIN_HEIGHT && height() <= MAX_HEIGHT;
+        }
+
+        private boolean oversized() {
+            return count > MAX_PIXELS || width() > MAX_WIDTH || height() > MAX_HEIGHT;
         }
     }
 }

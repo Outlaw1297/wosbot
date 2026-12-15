@@ -1,5 +1,6 @@
 package dev.frostguard.engine.diagnostics;
 
+import dev.frostguard.api.domain.AccountDescriptor;
 import dev.frostguard.api.domain.RawImageData;
 import dev.frostguard.api.runtime.WorkspacePaths;
 import dev.frostguard.vision.convert.ImageConverter;
@@ -28,16 +29,21 @@ import java.util.regex.Pattern;
 import java.util.stream.Stream;
 
 /**
- * Writes local diagnostic PNGs under {@code logs/snapshot/<activity>}.
- * Each activity has its own directory. The filename carries a UTC timestamp
- * and a failure type. Names never include profile names, device serials, or
- * exception text. Callers anonymize a frame before sharing it; this store
- * does not redact or upload.
+ * Writes local diagnostic PNGs under {@code logs/snapshot/<task>/<profile>/}.
+ * Task directories group by routine; profile directories show whether a failure is
+ * account-specific or system-wide. Filenames carry a UTC timestamp and situation
+ * type. Callers anonymize a frame before sharing it; this store does not redact
+ * or upload. Profile folder tokens are local-workspace identifiers only.
  */
 public final class DiagnosticSnapshotStore {
 
-    public static final int MAX_RETAINED_CAPTURES_PER_ACTIVITY = 20;
+    public static final int MAX_RETAINED_CAPTURES_PER_ACTIVITY = 50;
+    /** Temporary overnight Heal step-trace quota; remove when heal-trace captures are retired. */
+    public static final int MAX_RETAINED_HEAL_TRACE_CAPTURES = 100;
     static final String DESKTOP_ACTIVITY = "desktop";
+    static final String HEAL_TRACE_ACTIVITY = "healtrace";
+    /** Used when the caller has no account context. */
+    public static final String SHARED_PROFILE = "shared";
 
     private static final Logger logger = LoggerFactory.getLogger(DiagnosticSnapshotStore.class);
     static final DateTimeFormatter TIMESTAMP = DateTimeFormatter.ofPattern("yyyyMMdd'T'HHmmss.SSS'Z'")
@@ -45,6 +51,7 @@ public final class DiagnosticSnapshotStore {
     private static final Object WRITE_LOCK = new Object();
     private static final Pattern FLAT_CAPTURE = Pattern.compile(
             "^(\\d{8}T\\d{6}\\.\\d{3}Z)-([a-z0-9]+)-(.+)\\.png$");
+    private static final Pattern MANAGED_CAPTURE = Pattern.compile("\\d{8}T\\d{6}\\.\\d{3}Z-.+\\.png");
 
     private final Path workspaceRoot;
     private final BooleanSupplier diagnosticSnapshotsEnabled;
@@ -86,14 +93,26 @@ public final class DiagnosticSnapshotStore {
     }
 
     /**
-     * Saves one PNG and returns its workspace-relative path using {@code /}
-     * separators. {@code activity} names the calling task and becomes the
-     * directory under {@code logs/snapshot}. {@code type} names the situation.
-     * An unusable frame or any filesystem failure returns empty and leaves no
-     * partial file. Retention then keeps the newest captures in that directory
-     * and leaves every other activity untouched.
+     * Saves one PNG under {@code logs/snapshot/<task>/shared/} when no profile is known.
      */
     public Optional<String> write(RawImageData frame, String activity, String type, Instant capturedAt) {
+        return write(frame, activity, (AccountDescriptor) null, type, capturedAt);
+    }
+
+    /**
+     * Saves one PNG under {@code logs/snapshot/<task>/<profile>/}.
+     * Retention keeps the newest captures in that profile bucket only.
+     */
+    public Optional<String> write(RawImageData frame, String activity, AccountDescriptor profile,
+                                  String type, Instant capturedAt) {
+        return write(frame, activity, profileToken(profile), type, capturedAt);
+    }
+
+    /**
+     * Saves one PNG under {@code logs/snapshot/<task>/<profileToken>/}.
+     */
+    public Optional<String> write(RawImageData frame, String activity, String profileKey,
+                                  String type, Instant capturedAt) {
         if (capturedAt == null || !isEnabled()) {
             return Optional.empty();
         }
@@ -103,7 +122,7 @@ public final class DiagnosticSnapshotStore {
         } catch (RuntimeException failure) {
             return Optional.empty();
         }
-        Optional<String> saved = persist(image, activity, type, capturedAt);
+        Optional<String> saved = persist(image, activity, profileKey, type, capturedAt);
         if (saved.isPresent() && !DESKTOP_ACTIVITY.equals(activityToken(activity))) {
             accompanyDesktop(type, capturedAt);
         }
@@ -123,7 +142,7 @@ public final class DiagnosticSnapshotStore {
             if (image.isEmpty()) {
                 return Optional.empty();
             }
-            Optional<String> saved = persist(image.get(), DESKTOP_ACTIVITY, type, capturedAt);
+            Optional<String> saved = persist(image.get(), DESKTOP_ACTIVITY, SHARED_PROFILE, type, capturedAt);
             if (saved.isEmpty()) {
                 logger.warn("Desktop snapshot was captured but not saved.");
             }
@@ -159,18 +178,26 @@ public final class DiagnosticSnapshotStore {
         }
     }
 
-    private Optional<String> persist(BufferedImage image, String activity, String type, Instant capturedAt) {
+    private Optional<String> persist(BufferedImage image, String activity, String profileKey,
+                                     String type, Instant capturedAt) {
         String activityKey = activityToken(activity);
+        String profile = profileToken(profileKey);
         Path partial = null;
         try {
             synchronized (WRITE_LOCK) {
                 Path snapshotDirectory = directory();
                 Files.createDirectories(snapshotDirectory);
                 migrateFlatCaptures(snapshotDirectory);
-                Path activityDirectory = directory().resolve(activityKey);
+                Path activityDirectory = snapshotDirectory.resolve(activityKey);
                 Files.createDirectories(activityDirectory);
-                Path target = reserve(activityDirectory, fileName(type, capturedAt));
-                partial = activityDirectory.resolve(target.getFileName().toString() + ".partial");
+                // Desktop stays flat; do not fold its root PNGs into a profile bucket.
+                if (!DESKTOP_ACTIVITY.equals(activityKey)) {
+                    migrateActivityRootCaptures(activityDirectory);
+                }
+                Path leafDirectory = leafDirectory(activityDirectory, activityKey, profile);
+                Files.createDirectories(leafDirectory);
+                Path target = reserve(leafDirectory, fileName(type, capturedAt));
+                partial = leafDirectory.resolve(target.getFileName().toString() + ".partial");
                 if (!ImageIO.write(image, "png", partial.toFile())) {
                     Files.deleteIfExists(partial);
                     return Optional.empty();
@@ -178,11 +205,11 @@ public final class DiagnosticSnapshotStore {
                 moveIntoPlace(partial, target);
                 partial = null;
                 try {
-                    pruneActivity(activityDirectory);
+                    pruneActivity(leafDirectory, retentionLimit(activityKey));
                 } catch (IOException retentionFailure) {
                     // The saved capture stays referenceable when retention cannot run.
                 }
-                return Optional.of(relativePath(activityKey, target.getFileName().toString()));
+                return Optional.of(relativePath(activityKey, profile, target.getFileName().toString()));
             }
         } catch (RuntimeException | IOException failure) {
             if (partial != null) {
@@ -194,6 +221,14 @@ public final class DiagnosticSnapshotStore {
             }
             return Optional.empty();
         }
+    }
+
+    private static Path leafDirectory(Path activityDirectory, String activityKey, String profile) {
+        // Desktop stays flat under logs/snapshot/desktop/ so it does not look like an account.
+        if (DESKTOP_ACTIVITY.equals(activityKey)) {
+            return activityDirectory;
+        }
+        return activityDirectory.resolve(profile);
     }
 
     static String fileName(String type, Instant capturedAt) {
@@ -213,6 +248,38 @@ public final class DiagnosticSnapshotStore {
         return normalized.length() > 48 ? normalized.substring(0, 48) : normalized;
     }
 
+    /** Stable local folder name: {@code name-id} when possible, otherwise {@code shared}. */
+    public static String profileToken(AccountDescriptor profile) {
+        if (profile == null) {
+            return SHARED_PROFILE;
+        }
+        return profileToken(profile.getName(), profile.getId());
+    }
+
+    public static String profileToken(String displayName, Long accountId) {
+        String name = activityToken(displayName);
+        if (name.equals("unknown")) {
+            name = "profile";
+        }
+        if (accountId != null) {
+            return name + "-" + accountId;
+        }
+        return name.equals("profile") ? SHARED_PROFILE : name;
+    }
+
+    static String profileToken(String profileKey) {
+        if (profileKey == null || profileKey.isBlank()) {
+            return SHARED_PROFILE;
+        }
+        String normalized = profileKey.toLowerCase(Locale.ROOT).trim()
+                .replaceAll("[^a-z0-9\\-]+", "-")
+                .replaceAll("^-+|-+$", "");
+        if (normalized.isBlank()) {
+            return SHARED_PROFILE;
+        }
+        return normalized.length() > 64 ? normalized.substring(0, 64).replaceAll("-+$", "") : normalized;
+    }
+
     static String token(String value) {
         String normalized = value == null ? "" : value.toLowerCase(Locale.ROOT).trim();
         normalized = normalized.replaceAll("[^a-z0-9]+", "-").replaceAll("^-+|-+$", "");
@@ -226,7 +293,15 @@ public final class DiagnosticSnapshotStore {
     }
 
     static String relativePath(String activity, String fileName) {
-        return "logs/snapshot/" + activityToken(activity) + "/" + fileName;
+        return relativePath(activity, SHARED_PROFILE, fileName);
+    }
+
+    static String relativePath(String activity, String profile, String fileName) {
+        String activityKey = activityToken(activity);
+        if (DESKTOP_ACTIVITY.equals(activityKey)) {
+            return "logs/snapshot/" + activityKey + "/" + fileName;
+        }
+        return "logs/snapshot/" + activityKey + "/" + profileToken(profile) + "/" + fileName;
     }
 
     private static Path reserve(Path directory, String fileName) throws IOException {
@@ -272,25 +347,55 @@ public final class DiagnosticSnapshotStore {
             String groupedName = matcher.group(1) + "-" + matcher.group(3) + ".png";
             Path activityDirectory = snapshotRoot.resolve(activity);
             Files.createDirectories(activityDirectory);
-            moveIntoPlace(file, reserve(activityDirectory, groupedName));
+            Path shared = activityDirectory.resolve(SHARED_PROFILE);
+            Files.createDirectories(shared);
+            moveIntoPlace(file, reserve(shared, groupedName));
             touched.add(activity);
         }
         for (String activity : touched) {
-            pruneActivity(snapshotRoot.resolve(activity));
+            Path shared = snapshotRoot.resolve(activity).resolve(SHARED_PROFILE);
+            pruneActivity(shared, retentionLimit(activity));
         }
     }
 
-    private static void pruneActivity(Path directory) throws IOException {
-        Pattern managedActivity = Pattern.compile("\\d{8}T\\d{6}\\.\\d{3}Z-.+\\.png");
+    /** Pre-profile layout kept PNGs directly under the task folder; move them into {@code shared}. */
+    private static void migrateActivityRootCaptures(Path activityDirectory) throws IOException {
+        if (!Files.isDirectory(activityDirectory)) {
+            return;
+        }
+        List<Path> rootPngs;
+        try (Stream<Path> listed = Files.list(activityDirectory)) {
+            rootPngs = listed
+                    .filter(Files::isRegularFile)
+                    .filter(path -> MANAGED_CAPTURE.matcher(path.getFileName().toString()).matches())
+                    .toList();
+        }
+        if (rootPngs.isEmpty()) {
+            return;
+        }
+        Path shared = activityDirectory.resolve(SHARED_PROFILE);
+        Files.createDirectories(shared);
+        for (Path file : rootPngs) {
+            moveIntoPlace(file, reserve(shared, file.getFileName().toString()));
+        }
+    }
+
+    static int retentionLimit(String activityKey) {
+        return HEAL_TRACE_ACTIVITY.equals(activityKey)
+                ? MAX_RETAINED_HEAL_TRACE_CAPTURES
+                : MAX_RETAINED_CAPTURES_PER_ACTIVITY;
+    }
+
+    private static void pruneActivity(Path directory, int retain) throws IOException {
         List<Path> managed;
         try (Stream<Path> files = Files.list(directory)) {
             managed = files
                     .filter(Files::isRegularFile)
-                    .filter(path -> managedActivity.matcher(path.getFileName().toString()).matches())
+                    .filter(path -> MANAGED_CAPTURE.matcher(path.getFileName().toString()).matches())
                     .sorted(Comparator.comparing(path -> path.getFileName().toString()))
                     .toList();
         }
-        int excess = managed.size() - MAX_RETAINED_CAPTURES_PER_ACTIVITY;
+        int excess = managed.size() - retain;
         for (int index = 0; index < excess; index++) {
             Files.deleteIfExists(managed.get(index));
         }

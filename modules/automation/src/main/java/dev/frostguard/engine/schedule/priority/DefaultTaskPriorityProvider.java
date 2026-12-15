@@ -2,6 +2,7 @@ package dev.frostguard.engine.schedule.priority;
 
 import dev.frostguard.api.configs.ConfigurationKeyEnum;
 import dev.frostguard.api.configs.TpDailyTaskEnum;
+import dev.frostguard.engine.schedule.BearTrapParticipationSchedule;
 import dev.frostguard.engine.schedule.CityShieldSchedule;
 import dev.frostguard.engine.schedule.DelayedTask;
 
@@ -34,6 +35,10 @@ public class DefaultTaskPriorityProvider implements TaskPriorityProvider {
             return CityShieldSchedule.taskPriority(
                     task.getProfile(),
                     kind == TpDailyTaskEnum.CITY_SHIELD_EVENT);
+        }
+
+        if (kind == TpDailyTaskEnum.BEAR_TRAP) {
+            return BearTrapParticipationSchedule.taskPriority(task.getProfile());
         }
 
         // Check the static lookup first

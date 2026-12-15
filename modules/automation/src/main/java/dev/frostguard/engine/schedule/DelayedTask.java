@@ -11,6 +11,7 @@ import dev.frostguard.engine.error.HomeNotFoundException;
 import dev.frostguard.vision.logging.ProfileContextLogger;
 import dev.frostguard.api.domain.AreaData;
 import dev.frostguard.api.domain.ImageSearchResultData;
+import dev.frostguard.api.domain.JobExecutionOutcome;
 import dev.frostguard.api.domain.PointData;
 import dev.frostguard.api.domain.AccountDescriptor;
 import dev.frostguard.api.domain.OcrSettingsData;
@@ -24,11 +25,13 @@ import dev.frostguard.engine.input.TapJitterPolicy;
 import dev.frostguard.engine.service.LoggingService;
 import dev.frostguard.engine.service.ConfigService;
 import dev.frostguard.engine.service.ScheduleService;
+import dev.frostguard.engine.service.StatisticsService;
 import dev.frostguard.engine.service.StaminaService;
 import dev.frostguard.engine.service.BotOcrEngine;
 import dev.frostguard.engine.nav.CommonOCRSettings;
 import dev.frostguard.engine.helper.*;
 import dev.frostguard.engine.error.StopExecutionException;
+import dev.frostguard.engine.error.TaskPreemptedException;
 import dev.frostguard.engine.schedule.preempt.PreemptionToken;
 import dev.frostguard.engine.schedule.inject.InjectionRule;
 
@@ -169,44 +172,55 @@ public abstract class DelayedTask implements Runnable, Delayed, StaminaWaitSched
         long t0 = System.currentTimeMillis();
         int baselineOcr = this.currentOcrFailures;
         int baselineTemplate = this.templateSearchHelper.getFailedSearches();
+        JobExecutionOutcome outcome = JobExecutionOutcome.NEUTRAL;
 
         try (SettledFrameScope ignored = SettledFrameScope.open(emuManager, EMULATOR_NUMBER)) {
-            // lifecycle tasks skip validation entirely
-            if (tpTask == TpDailyTaskEnum.INITIALIZE
-                    || tpTask == TpDailyTaskEnum.SKIP_TUTORIAL
-                    || tpTask == TpDailyTaskEnum.CREATE_CHARACTER) {
+            try {
+                // lifecycle tasks skip validation entirely
+                if (tpTask == TpDailyTaskEnum.INITIALIZE
+                        || tpTask == TpDailyTaskEnum.SKIP_TUTORIAL
+                        || tpTask == TpDailyTaskEnum.CREATE_CHARACTER) {
+                    execute();
+                    outcome = JobExecutionOutcome.SUCCESS;
+                    return;
+                }
+
+                verifyGameProcessActive();
+                navigationHelper.ensureCorrectScreenLocation(getRequiredStartLocation());
+
+                if (switchedProfileOnEmulator) {
+                    // Changed by pernerch | Date: 2026-07-02 | Why: refresh stamina immediately on
+                    // profile handover so downstream task logic always starts from current account data.
+                    logInfo("Profile switch detected on emulator " + EMULATOR_NUMBER + ". Refreshing stamina from HUD.");
+                    staminaHelper.updateStaminaFromHud();
+                }
+
+                if (consumesStamina() && StaminaService.getServices().requiresUpdate(profile.getId())) {
+                    staminaHelper.updateStaminaFromHud();
+                }
+
                 execute();
-                return;
+
+                if (shouldUpdateConfig) {
+                    persistChangedProfileSettings(configBeforeExecution);
+                }
+
+                sleepTask(2000);
+                navigationHelper.ensureCorrectScreenLocation(LaunchPoint.ANY);
+                outcome = JobExecutionOutcome.SUCCESS;
+            } catch (TaskPreemptedException preempted) {
+                outcome = JobExecutionOutcome.NEUTRAL;
+                throw preempted;
+            } catch (RuntimeException failure) {
+                outcome = JobExecutionOutcome.FAILURE;
+                throw failure;
             }
-
-            verifyGameProcessActive();
-            navigationHelper.ensureCorrectScreenLocation(getRequiredStartLocation());
-
-            if (switchedProfileOnEmulator) {
-                // Changed by pernerch | Date: 2026-07-02 | Why: refresh stamina immediately on
-                // profile handover so downstream task logic always starts from current account data.
-                logInfo("Profile switch detected on emulator " + EMULATOR_NUMBER + ". Refreshing stamina from HUD.");
-                staminaHelper.updateStaminaFromHud();
-            }
-
-            if (consumesStamina() && StaminaService.getServices().requiresUpdate(profile.getId())) {
-                staminaHelper.updateStaminaFromHud();
-            }
-
-            execute();
-
-            if (shouldUpdateConfig) {
-                persistChangedProfileSettings(configBeforeExecution);
-            }
-
-            sleepTask(2000);
-            navigationHelper.ensureCorrectScreenLocation(LaunchPoint.ANY);
         } finally {
             long elapsed = System.currentTimeMillis() - t0;
             int ocrDelta = this.currentOcrFailures - baselineOcr;
             int templateDelta = this.templateSearchHelper.getFailedSearches() - baselineTemplate;
-            dev.frostguard.engine.service.StatisticsService.obtain()
-                    .logJobExecution(profile, taskName, elapsed, ocrDelta, templateDelta);
+            StatisticsService.obtain()
+                    .logJobExecution(profile, taskName, elapsed, ocrDelta, templateDelta, outcome);
         }
     }
 
@@ -396,6 +410,10 @@ public abstract class DelayedTask implements Runnable, Delayed, StaminaWaitSched
     public void pressBack() {
         checkPreemption();
         emuManager.pressBack(EMULATOR_NUMBER);
+        // Back on a bare Home/World screen raises "Quit game?"; Cancel it before the next action.
+        if (navigationHelper != null) {
+            navigationHelper.dismissQuitGameDialogIfPresent();
+        }
     }
 
     // ── interruptible sleep with injection ───────────────────────────
@@ -570,7 +588,7 @@ public abstract class DelayedTask implements Runnable, Delayed, StaminaWaitSched
                 return "snapshot=unavailable; reason=no-frame";
             }
             return new DiagnosticSnapshotStore(WorkspacePaths.current().root())
-                    .write(frame, activity, level, Instant.now())
+                    .write(frame, activity, profile, level, Instant.now())
                     .map(path -> "snapshot=" + path)
                     .orElse("snapshot=unavailable; reason=write-failed");
         } catch (RuntimeException failure) {

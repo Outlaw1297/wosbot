@@ -43,11 +43,23 @@
                 </HBox>
                 <VBox styleClass="task-section-inner">
                     <Label wrapText="true" styleClass="task-card-description" 
-                           text="Automatically participate in Journey of Light event" />
+                           text="Dispatch expeditions, read queue timers, and optionally unlock paid queues or assemble treasures" />
                     <Separator style="-fx-opacity: 0.25;" />
-                    <Label wrapText="true" style="-fx-font-style: italic;" 
-                           styleClass="task-card-description" 
-                           text="No additional configuration required" />
+                    <GridPane vgap="10" hgap="15">
+                        <columnConstraints>
+                            <ColumnConstraints percentWidth="50" />
+                            <ColumnConstraints percentWidth="50" />
+                        </columnConstraints>
+                        <CheckBox text="Unlock 2nd queue (2000 gems)" mnemonicParsing="false"
+                                  fx:id="checkBoxJourneyUnlockSecondQueue"
+                                  GridPane.rowIndex="0" GridPane.columnIndex="0" />
+                        <CheckBox text="Unlock 3rd queue (10000 gems)" mnemonicParsing="false"
+                                  fx:id="checkBoxJourneyUnlockThirdQueue"
+                                  GridPane.rowIndex="0" GridPane.columnIndex="1" />
+                        <CheckBox text="Assemble chests" mnemonicParsing="false"
+                                  fx:id="checkBoxJourneyAssembleChests"
+                                  GridPane.rowIndex="1" GridPane.columnIndex="0" />
+                    </GridPane>
                 </VBox>
             </VBox>
 
