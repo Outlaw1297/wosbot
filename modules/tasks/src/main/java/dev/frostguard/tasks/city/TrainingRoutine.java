@@ -4,10 +4,12 @@ import dev.frostguard.api.configs.TemplatesEnum;
 import dev.frostguard.api.configs.TpDailyTaskEnum;
 import dev.frostguard.api.domain.*;
 import dev.frostguard.engine.nav.SearchConfigConstants;
+import dev.frostguard.engine.nav.SidebarDestination;
 import dev.frostguard.engine.schedule.DelayedTask;
 import dev.frostguard.engine.schedule.LaunchPoint;
 import dev.frostguard.engine.service.ConfigService;
 import dev.frostguard.engine.service.TaskManagementService;
+import dev.frostguard.tasks.diagnostics.TaskDiagnosticSnapshots;
 import dev.frostguard.vision.convert.GameTimeUtils;
 import dev.frostguard.vision.convert.RegexNumberParser;
 import dev.frostguard.vision.ocr.ResilientOcrExecutor;
@@ -24,18 +26,6 @@ import static dev.frostguard.api.configs.TemplatesEnum.*;
 import static dev.frostguard.engine.nav.LeftMenuTextSettings.*;
 
 public class TrainingRoutine extends DelayedTask {
-
-private static final AreaData INFANTRY_AREA_VALUE = new AreaData(
-            new PointData(161, 563),
-            new PointData(289, 588));
-
-private static final AreaData LANCER_AREA_VALUE = new AreaData(
-            new PointData(161, 636),
-            new PointData(289, 664));
-
-private static final AreaData MARKSMAN_AREA_VALUE = new AreaData(
-            new PointData(161, 708),
-            new PointData(289, 739));
 
 private static final PointData TRAINING_CAMP_TAP_MIN_VALUE = new PointData(310, 650);
 
@@ -110,9 +100,12 @@ private static final int MAX_SUNFIRE_TAB_SWIPES_LIMIT = 3;
 
 private static final int TAB_RESET_SWIPES_VALUE = 2;
 
-private List<AreaData> queuesToCheck;
-
 private List<TroopTypeShape> enabledTroopTypes;
+
+/** Set while any enabled, unreserved queue could not be read; caps the next run. */
+private boolean unresolvedQueueRow;
+
+private String unresolvedQueueSnapshot;
 
 private boolean trainInfantry;
 
@@ -166,7 +159,7 @@ protected void loadConfiguration() {
         loadConfiguration();
         buildQueuesListFlow();
 
-        if (queuesToCheck.isEmpty()) {
+        if (enabledTroopTypes.isEmpty()) {
             manageNoQueuesSelected();
             return;
         }
@@ -599,11 +592,17 @@ private List<Integer> retryUnknownQueuesOnceFlow(
 
         for (int queueIndex : unknownIndices) {
             TroopTypeShape troopType = enabledTroopTypes.get(queueIndex);
-            AreaData queueArea = queuesToCheck.get(queueIndex);
 
             logDebug(routineLogTrainingLine("Retrying queue: " + troopType.name()));
 
-            QueueSlot newInfo = inspectQueueState(queueArea, troopType);
+            // The row may be scrolled out of view; scan the sidebar for its icon first.
+            if (!scanSidebarForRow(troopType).isFound()) {
+                logInfo(routineLogTrainingLine(troopType.name() + " row icon not found after a sidebar scan"));
+                stillUnknown.add(queueIndex);
+                continue;
+            }
+            emuManager.captureScreen(EMULATOR_NUMBER);
+            QueueSlot newInfo = inspectQueueState(troopType);
 
             if (newInfo.status() != QueueMood.UNKNOWN) {
                 logInfo(routineLogTrainingLine("Queue " + troopType.name() + " resolved to: " + newInfo.status()));
@@ -722,7 +721,7 @@ private void deferToEarliestCompletion(List<LocalDateTime> completionTimes) {
 
         if (candidates.isEmpty()) {
             logInfo(routineLogTrainingLine("Zero completion times extracted. Planning next run retry soon."));
-            reschedule(LocalDateTime.now().plusMinutes(TRAINING_BUTTON_RETRY_MINUTES_VALUE));
+            scheduleNextRun(LocalDateTime.now().plusMinutes(TRAINING_BUTTON_RETRY_MINUTES_VALUE));
             return;
         }
 
@@ -742,7 +741,7 @@ private void deferToEarliestCompletion(List<LocalDateTime> completionTimes) {
                             "Training completes %d min before appointment. Waiting for appointment at %s to maximize bonus.",
                             minutesUntilAppointment,
                             appointmentTime.format(DATETIME_FORMATTER))));
-                    reschedule(appointmentTime);
+                    scheduleNextRun(appointmentTime);
                     return;
                 }
 
@@ -756,7 +755,7 @@ private void deferToEarliestCompletion(List<LocalDateTime> completionTimes) {
         }
 
         logInfo(routineLogTrainingLine("Planning next run to earliest completion: " + earliest.format(DATETIME_FORMATTER)));
-        reschedule(earliest);
+        scheduleNextRun(earliest);
     }
 
 private Integer extractMaxTroopCountFlow() {
@@ -787,11 +786,13 @@ private Integer extractMaxTroopCountFlow() {
             if (!inTrainingInterface) {
                 navigationHelper.ensureCorrectScreenLocation(LaunchPoint.HOME);
                 marchHelper.openLeftMenuCitySection(true);
-                AreaData areaToTap = resolvePipelineArea(queue.type());
-                tapInside(areaToTap.topLeft(), areaToTap.bottomRight(), 1, 500);
-                tapInside(TRAINING_CAMP_TAP_MIN_VALUE, TRAINING_CAMP_TAP_MAX_VALUE, 10, 100);
-                if (openUpTrainingInterface()) {
-                    inTrainingInterface = true;
+                AreaData areaToTap = TrainingSidebarRow.textArea(scanSidebarForRow(queue.type()));
+                if (areaToTap != null) {
+                    tapInside(areaToTap.topLeft(), areaToTap.bottomRight(), 1, 500);
+                    tapInside(TRAINING_CAMP_TAP_MIN_VALUE, TRAINING_CAMP_TAP_MAX_VALUE, 10, 100);
+                    if (openUpTrainingInterface()) {
+                        inTrainingInterface = true;
+                    }
                 }
             } else {
                 logInfo(routineLogTrainingLine("Switching to tab: " + queue.type().name()));
@@ -903,7 +904,7 @@ private boolean manageAllTrainingQueues(List<QueueSlot> queues) {
             logInfo(routineLogTrainingLine("All queues TRAINING. Planning next run to earliest completion: " +
                     nextReadyTime.get().format(DATETIME_FORMATTER)));
 
-            reschedule(nextReadyTime.get());
+            scheduleNextRun(nextReadyTime.get());
             marchHelper.closeLeftMenu();
             return true;
         } else {
@@ -914,12 +915,17 @@ private boolean manageAllTrainingQueues(List<QueueSlot> queues) {
 
 private void logUnresolvedQueuesFlow(List<Integer> unknownIndices) {
         if (!unknownIndices.isEmpty()) {
-            logWarning(routineLogTrainingLine("After " + MAX_QUEUE_STATUS_RETRIES_LIMIT + " retries, " +
-                    unknownIndices.size() + " queues still have UNKNOWN status."));
-
-            for (int index : unknownIndices) {
-                logWarning(routineLogTrainingLine("Queue " + enabledTroopTypes.get(index).name() + " remains UNKNOWN"));
+            unresolvedQueueRow = true;
+            if (unresolvedQueueSnapshot == null) {
+                // The sidebar is still open here, so the frame shows the rows that could not be read.
+                unresolvedQueueSnapshot = TaskDiagnosticSnapshots.capture(
+                        emuManager, EMULATOR_NUMBER, "training", "queue-row-unknown", profile);
             }
+            List<String> unknownNames = unknownIndices.stream()
+                    .map(index -> enabledTroopTypes.get(index).name())
+                    .toList();
+            logWarning(routineLogTrainingLine("After " + MAX_QUEUE_STATUS_RETRIES_LIMIT
+                    + " retries, queue state is still unknown for " + unknownNames));
         } else {
             logInfo(routineLogTrainingLine("All queues finished cleanly identified after retries."));
         }
@@ -1204,7 +1210,7 @@ private boolean manageUpgradingQueues(List<QueueSlot> queues) {
                             + nextCheck.format(DATETIME_FORMATTER)
                             + " (earliest known training/construction event; 10-minute fallback only if unknown)."));
 
-            reschedule(nextCheck);
+            scheduleNextRun(nextCheck);
             return true;
         }
 
@@ -1253,7 +1259,14 @@ private LocalDateTime trainSingleQueueFlow(QueueSlot queue) {
         promotionCompletionTime = null;
         isPromotionTraining = false;
 
-        AreaData areaToTap = resolvePipelineArea(queue.type());
+        AreaData areaToTap = TrainingSidebarRow.textArea(scanSidebarForRow(queue.type()));
+        if (areaToTap == null) {
+            // Tapping a remembered position could open a different building.
+            logWarning(routineLogTrainingLine(queue.type().name()
+                    + " row icon not found in the sidebar; training not started"));
+            unresolvedQueueRow = true;
+            return null;
+        }
 
         logInfo(routineLogTrainingLine("Preparing to train " + queue.type().name()));
         tapInside(areaToTap.topLeft(), areaToTap.bottomRight(), 1, 500);
@@ -1295,7 +1308,7 @@ private boolean manageSoonReadyQueue(List<QueueSlot> queues) {
                     SOON_READY_THRESHOLD_MINUTES_VALUE,
                     queue.readyAt().format(DATETIME_FORMATTER))));
 
-            reschedule(queue.readyAt());
+            scheduleNextRun(queue.readyAt());
             return true;
         }
 
@@ -1369,17 +1382,32 @@ private Optional<LocalDateTime> earliestReservationCheck() {
                 .min(LocalDateTime::compareTo);
     }
 
-private AreaData resolvePipelineArea(TroopTypeShape type) {
-        return switch (type) {
-            case INFANTRY -> INFANTRY_AREA_VALUE;
-            case LANCER -> LANCER_AREA_VALUE;
-            case MARKSMAN -> MARKSMAN_AREA_VALUE;
-        };
+/**
+ * An unread queue may be idle. Any later plan would leave it unchecked until then,
+ * so an unresolved row caps the next run at the short retry.
+ */
+static LocalDateTime capForUnresolvedRow(LocalDateTime planned, LocalDateTime now, boolean unresolvedRow) {
+        if (!unresolvedRow) {
+            return planned;
+        }
+        LocalDateTime retry = now.plusMinutes(TRAINING_BUTTON_RETRY_MINUTES_VALUE);
+        return planned == null || planned.isAfter(retry) ? retry : planned;
+    }
+
+private void scheduleNextRun(LocalDateTime planned) {
+        LocalDateTime next = capForUnresolvedRow(planned, LocalDateTime.now(), unresolvedQueueRow);
+        if (!Objects.equals(next, planned)) {
+            logWarning(routineLogTrainingLine("Expected every enabled camp row in the City sidebar; at least one"
+                    + " row was missing or unreadable. Next run " + next.format(DATETIME_FORMATTER)
+                    + " instead of " + (planned == null ? "none" : planned.format(DATETIME_FORMATTER))
+                    + "; snapshot=" + (unresolvedQueueSnapshot == null ? "none" : unresolvedQueueSnapshot)));
+        }
+        reschedule(next);
     }
 
 private void manageNoReadyQueues() {
         logInfo(routineLogTrainingLine("Zero queues are ready for training. Planning next run check shortly."));
-        reschedule(LocalDateTime.now().plusMinutes(TRAINING_BUTTON_RETRY_MINUTES_VALUE));
+        scheduleNextRun(LocalDateTime.now().plusMinutes(TRAINING_BUTTON_RETRY_MINUTES_VALUE));
     }
 
 private void inputTroopCountFlow(int count) {
@@ -1391,19 +1419,17 @@ private void inputTroopCountFlow(int count) {
     }
 
 private void buildQueuesListFlow() {
-        queuesToCheck = new ArrayList<>();
         enabledTroopTypes = new ArrayList<>();
+        unresolvedQueueRow = false;
+        unresolvedQueueSnapshot = null;
 
         if (trainInfantry) {
-            queuesToCheck.add(INFANTRY_AREA_VALUE);
             enabledTroopTypes.add(TroopTypeShape.INFANTRY);
         }
         if (trainLancer) {
-            queuesToCheck.add(LANCER_AREA_VALUE);
             enabledTroopTypes.add(TroopTypeShape.LANCER);
         }
         if (trainMarksman) {
-            queuesToCheck.add(MARKSMAN_AREA_VALUE);
             enabledTroopTypes.add(TroopTypeShape.MARKSMAN);
         }
     }
@@ -1431,40 +1457,40 @@ private boolean pressEventsButton() {
         return true;
     }
 
-private AreaData resolveDynamicQueueArea(AreaData fallbackArea, TroopTypeShape troopType) {
+private static SidebarDestination campRow(TroopTypeShape troopType) {
+        return switch (troopType) {
+            case INFANTRY -> SidebarDestination.INFANTRY_CAMP;
+            case LANCER -> SidebarDestination.LANCER_CAMP;
+            case MARKSMAN -> SidebarDestination.MARKSMAN_CAMP;
+        };
+    }
+
+/** Locates the camp row in the last captured frame; {@code null} when its icon is not visible. */
+private AreaData locateQueueRow(TroopTypeShape troopType) {
         RawImageData frame = emuManager.peekLastFrame(EMULATOR_NUMBER);
         if (frame == null) {
-            return fallbackArea;
+            return null;
         }
-        TemplatesEnum icon = switch (troopType) {
-            case INFANTRY -> dev.frostguard.engine.nav.SidebarDestination.INFANTRY_CAMP.rowIcon();
-            case LANCER -> dev.frostguard.engine.nav.SidebarDestination.LANCER_CAMP.rowIcon();
-            case MARKSMAN -> dev.frostguard.engine.nav.SidebarDestination.MARKSMAN_CAMP.rowIcon();
-        };
-        ImageSearchResultData hit = locateSidebarTroopIcon(frame, icon);
-        if (hit != null && hit.isFound() && hit.getPoint() != null) {
-            int centerY = hit.getPoint().getY();
-            return new AreaData(
-                    new PointData(161, Math.max(0, centerY - 15)),
-                    new PointData(289, Math.min(1279, centerY + 25)));
-        }
-        return fallbackArea;
-    }
-
-private ImageSearchResultData locateSidebarTroopIcon(RawImageData frame, TemplatesEnum icon) {
-        return emuManager.locatePattern(
+        ImageSearchResultData icon = emuManager.locatePattern(
                 EMULATOR_NUMBER,
                 frame,
-                icon,
-                dev.frostguard.engine.nav.CommonGameAreas.SIDEBAR_ROW_ICON_COLUMN.topLeft(),
-                dev.frostguard.engine.nav.CommonGameAreas.SIDEBAR_ROW_ICON_COLUMN.bottomRight(),
-                85);
+                campRow(troopType).rowIcon(),
+                TrainingSidebarRow.ICON_COLUMN.topLeft(),
+                TrainingSidebarRow.ICON_COLUMN.bottomRight(),
+                TrainingSidebarRow.ICON_THRESHOLD);
+        return TrainingSidebarRow.textArea(icon);
     }
 
-private QueueSlot inspectQueueState(AreaData queueArea, TroopTypeShape troopType) {
-        AreaData effectiveArea = resolveDynamicQueueArea(queueArea, troopType);
+/** Scrolls the City sidebar until the camp row icon is visible, or reports a miss. */
+private ImageSearchResultData scanSidebarForRow(TroopTypeShape troopType) {
+        ImageSearchResultData hit = navigationHelper.findSidebarRow(campRow(troopType));
+        return hit == null ? ImageSearchResultData.miss() : hit;
+    }
+
+private QueueSlot inspectQueueState(TroopTypeShape troopType) {
+        AreaData effectiveArea = locateQueueRow(troopType);
         if (effectiveArea == null) {
-            logWarning(routineLogTrainingLine("Could not locate " + troopType.name() + " row in sidebar"));
+            logInfo(routineLogTrainingLine(troopType.name() + " row icon is not visible in the sidebar; state unknown"));
             return new QueueSlot(troopType, QueueMood.UNKNOWN, null);
         }
         OcrSettingsData[] keywordSettings = {
@@ -1540,8 +1566,7 @@ private List<QueueSlot> inspectAllQueues() {
 
             emuManager.captureScreen(EMULATOR_NUMBER);
 
-            for (int i = 0; i < queuesToCheck.size(); i++) {
-                AreaData queueArea = queuesToCheck.get(i);
+            for (int i = 0; i < enabledTroopTypes.size(); i++) {
                 TroopTypeShape troopType = enabledTroopTypes.get(i);
 
                 Optional<LocalDateTime> cooldownUntil = reservationUntil(troopType);
@@ -1554,7 +1579,7 @@ private List<QueueSlot> inspectAllQueues() {
                 }
 
                 logInfo(routineLogTrainingLine("Analyzing queue for " + troopType.name()));
-                QueueSlot queueInfo = inspectQueueState(queueArea, troopType);
+                QueueSlot queueInfo = inspectQueueState(troopType);
                 result.add(queueInfo);
             }
 

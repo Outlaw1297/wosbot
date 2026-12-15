@@ -1,6 +1,7 @@
 package dev.frostguard.tasks.city;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNull;
 
 import java.time.LocalDateTime;
 import java.util.List;
@@ -58,5 +59,34 @@ class TrainingRoutineSchedulingTest {
                 NOW, List.of(trainingCompletion), null, null);
 
         assertEquals(trainingCompletion, wakeup);
+    }
+
+    @Test
+    void unresolvedRowPullsALaterPlanForwardToTheShortRetry() {
+        LocalDateTime laterCompletion = NOW.plusHours(3);
+
+        LocalDateTime next = TrainingRoutine.capForUnresolvedRow(laterCompletion, NOW, true);
+
+        assertEquals(NOW.plusMinutes(5), next);
+    }
+
+    @Test
+    void unresolvedRowKeepsAnEarlierPlan() {
+        LocalDateTime soonCompletion = NOW.plusMinutes(2);
+
+        assertEquals(soonCompletion, TrainingRoutine.capForUnresolvedRow(soonCompletion, NOW, true));
+    }
+
+    @Test
+    void unresolvedRowWithoutAPlanStillRetriesSoon() {
+        assertEquals(NOW.plusMinutes(5), TrainingRoutine.capForUnresolvedRow(null, NOW, true));
+    }
+
+    @Test
+    void resolvedQueuesKeepThePlannedRun() {
+        LocalDateTime laterCompletion = NOW.plusHours(3);
+
+        assertEquals(laterCompletion, TrainingRoutine.capForUnresolvedRow(laterCompletion, NOW, false));
+        assertNull(TrainingRoutine.capForUnresolvedRow(null, NOW, false));
     }
 }
