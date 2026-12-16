@@ -18,8 +18,8 @@ sold-out check reports them as sold out rather than absent.
 The expert discount banner moves the grid down by 121 px.
 `AllianceShopCardLocator` owns the grid geometry.
 
-On two accounts' Week tabs, the weekly cards are Mythic Hero Shards at 2, Pet
-Food at 3, Pet Chest at 4, and Transfer Pass at 5. These hints only set which
+On two accounts' Week tabs, the weekly cards are Scene Fragments at 1, Mythic
+Hero Shards at 2, Pet Food at 3, Pet Chest at 4, and Transfer Pass at 5. These hints only set which
 card is searched first; a hint never authorizes a purchase. The older fixed
 slots were one card off, so purchases logged under one item name bought the
 neighbouring card.

@@ -23,6 +23,7 @@ public enum AllianceShopItemEnum implements PrioritizableItemData {
     MYTHIC_HERO_SHARDS ("Mythic Hero Shards",  500_000,  Availability.WEEKLY),
     PET_CHEST          ("Pet Chest",           100_000,  Availability.WEEKLY),
     PET_FOOD           ("Pet Food",            66_650,   Availability.WEEKLY),
+    SCENE_FRAGMENTS    ("Scene Fragments",     80_000,   Availability.WEEKLY),
     TERRITORY_TELEPORT ("Territory Teleport",  67_000,   Availability.BOTH),
     TRANSFER_PASS      ("Transfer Pass",       500_000,  Availability.WEEKLY),
     VIP_XP_10          ("10 VIP XP",           670,      Availability.BOTH),

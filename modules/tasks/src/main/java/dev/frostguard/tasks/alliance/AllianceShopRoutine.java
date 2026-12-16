@@ -432,6 +432,7 @@ private TemplatesEnum resolveItemTemplate(AllianceShopItemEnum item) {
             case MYTHIC_HERO_SHARDS -> ALLIANCE_SHOP_MYTHIC_HERO_SHARD;
             case PET_CHEST -> ALLIANCE_SHOP_PET_CHEST;
             case PET_FOOD -> ALLIANCE_SHOP_PET_FOOD;
+            case SCENE_FRAGMENTS -> ALLIANCE_SHOP_SCENE_FRAGMENT;
         };
     }
 

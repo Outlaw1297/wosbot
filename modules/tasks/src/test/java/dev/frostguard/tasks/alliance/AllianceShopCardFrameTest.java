@@ -29,7 +29,8 @@ import dev.frostguard.vision.match.OpenCvPatternLocator;
 /**
  * Live Alliance Shop frames, 720x1280. The 2026-12-16 frames have the expert
  * discount banner and nothing bought yet. The 2026-11-30 frame is a different
- * account without the banner, with Pet Food and Pet Chest already sold out.
+ * account without the banner, with Scene Fragments, Pet Food and Pet Chest
+ * already sold out.
  * The scrolled Today frame shows the fourth card row that the nine-card grid
  * never reaches. The VIP frames show a sold-out 100 pack and, from a second
  * character with a 10% banner, a 10 pack on Week card 8.
@@ -44,6 +45,7 @@ class AllianceShopCardFrameTest {
     private static final String WEEK_VIP_TEN = "/alliance/shop-week-vip10-other-character-20261216.png";
 
     private static final List<TemplatesEnum> ITEM_TEMPLATES = List.of(
+            TemplatesEnum.ALLIANCE_SHOP_SCENE_FRAGMENT,
             TemplatesEnum.ALLIANCE_SHOP_MYTHIC_HERO_SHARD,
             TemplatesEnum.ALLIANCE_SHOP_PET_FOOD,
             TemplatesEnum.ALLIANCE_SHOP_PET_CHEST,
@@ -66,6 +68,8 @@ class AllianceShopCardFrameTest {
     void weekTabFindsEachWeeklyItemOnItsOwnCardFirst() throws IOException {
         RawImageData frame = frame(WEEK);
 
+        assertEquals(1, firstMatchingCard(frame, true, AllianceShopItemEnum.SCENE_FRAGMENTS,
+                TemplatesEnum.ALLIANCE_SHOP_SCENE_FRAGMENT));
         assertEquals(2, firstMatchingCard(frame, true, AllianceShopItemEnum.MYTHIC_HERO_SHARDS,
                 TemplatesEnum.ALLIANCE_SHOP_MYTHIC_HERO_SHARD));
         assertEquals(3, firstMatchingCard(frame, true, AllianceShopItemEnum.PET_FOOD,
@@ -80,6 +84,8 @@ class AllianceShopCardFrameTest {
     void soldOutCardsOnAnotherAccountWithoutTheBannerAreStillIdentified() throws IOException {
         RawImageData frame = frame(WEEK_SOLD_OUT);
 
+        assertEquals(1, firstMatchingCard(frame, false, AllianceShopItemEnum.SCENE_FRAGMENTS,
+                TemplatesEnum.ALLIANCE_SHOP_SCENE_FRAGMENT));
         assertEquals(2, firstMatchingCard(frame, false, AllianceShopItemEnum.MYTHIC_HERO_SHARDS,
                 TemplatesEnum.ALLIANCE_SHOP_MYTHIC_HERO_SHARD));
         assertEquals(3, firstMatchingCard(frame, false, AllianceShopItemEnum.PET_FOOD,
@@ -93,6 +99,7 @@ class AllianceShopCardFrameTest {
     @Test
     void noItemTemplateMatchesAnotherItemsCard() throws IOException {
         Map<TemplatesEnum, List<Integer>> week = Map.of(
+                TemplatesEnum.ALLIANCE_SHOP_SCENE_FRAGMENT, List.of(1),
                 TemplatesEnum.ALLIANCE_SHOP_MYTHIC_HERO_SHARD, List.of(2),
                 TemplatesEnum.ALLIANCE_SHOP_PET_FOOD, List.of(3),
                 TemplatesEnum.ALLIANCE_SHOP_PET_CHEST, List.of(4),
