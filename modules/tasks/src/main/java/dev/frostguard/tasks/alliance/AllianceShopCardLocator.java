@@ -81,6 +81,7 @@ final class AllianceShopCardLocator {
      */
     static Integer preferredCardHint(AllianceShopItemEnum item) {
         return switch (item) {
+            case SCENE_FRAGMENTS -> 1;
             case MYTHIC_HERO_SHARDS -> 2;
             case PET_FOOD -> 3;
             case PET_CHEST -> 4;

@@ -13,6 +13,7 @@ class AllianceShopCardLocatorTest {
 
     @Test
     void preferredHintsOnlyCoverWeeklySlotsSeenOnLiveFrames() {
+        assertEquals(1, AllianceShopCardLocator.preferredCardHint(AllianceShopItemEnum.SCENE_FRAGMENTS));
         assertEquals(2, AllianceShopCardLocator.preferredCardHint(AllianceShopItemEnum.MYTHIC_HERO_SHARDS));
         assertEquals(3, AllianceShopCardLocator.preferredCardHint(AllianceShopItemEnum.PET_FOOD));
         assertEquals(4, AllianceShopCardLocator.preferredCardHint(AllianceShopItemEnum.PET_CHEST));
