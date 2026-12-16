@@ -2,11 +2,9 @@ package dev.frostguard.tasks.alliance;
 
 import dev.frostguard.api.configs.AllianceShopItemEnum;
 import dev.frostguard.api.domain.AreaData;
-import dev.frostguard.api.domain.OcrSettingsData;
 import dev.frostguard.api.domain.PointData;
 import java.util.ArrayList;
 import java.util.List;
-import java.util.regex.Pattern;
 
 /**
  * Pure helpers for Alliance Shop card identity.
@@ -44,11 +42,12 @@ final class AllianceShopCardLocator {
     private static final int DENOMINATION_WIDTH = 105;
     private static final int DENOMINATION_HEIGHT = 55;
 
-    static final OcrSettingsData VIP_DENOMINATION_OCR = OcrSettingsData.assembler()
-            .charWhitelist("0123456789")
-            .textLayout(OcrSettingsData.TextLayout.SINGLE_LINE)
-            .build();
-    static final Pattern VIP_DENOMINATION_PATTERN = Pattern.compile(".*?(\\d{2,3}).*");
+    // VIP pack labels are matched as images: Linux Tesseract read the "100"
+    // label as "00". Each label scores 99-100 on its own pack (a sold-out 100
+    // pack included). The 100 label scores 66 on a 10 pack, but the 10 label
+    // scores 90-91 on a 100 pack because it matches the first two digits, so
+    // the 100 label is checked first.
+    static final int VIP_LABEL_THRESHOLD = 95;
 
     private AllianceShopCardLocator() {
     }
@@ -120,11 +119,19 @@ final class AllianceShopCardLocator {
     }
 
     /**
-     * Accepts an OCR denomination only when it exactly matches the requested
-     * VIP pack size. Rejects null and near-miss values such as 1 or 110.
+     * Accepts a denomination only when it exactly matches the requested VIP
+     * pack size. Rejects null and near-miss values such as 1 or 110.
      */
-    static boolean vipDenominationMatches(Integer ocrValue, AllianceShopItemEnum item) {
+    static boolean vipDenominationMatches(Integer denomination, AllianceShopItemEnum item) {
         Integer expected = expectedVipDenomination(item);
-        return expected != null && ocrValue != null && ocrValue.equals(expected);
+        return expected != null && denomination != null && denomination.equals(expected);
+    }
+
+    /** The 100 label wins because the 10 label also matches inside "100". */
+    static Integer vipDenominationFromLabels(boolean hundredLabel, boolean tenLabel) {
+        if (hundredLabel) {
+            return 100;
+        }
+        return tenLabel ? 10 : null;
     }
 }

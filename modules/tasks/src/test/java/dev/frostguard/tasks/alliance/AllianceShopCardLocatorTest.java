@@ -32,6 +32,14 @@ class AllianceShopCardLocatorTest {
     }
 
     @Test
+    void hundredLabelWinsBecauseTheTenLabelMatchesInsideIt() {
+        assertEquals(100, AllianceShopCardLocator.vipDenominationFromLabels(true, true));
+        assertEquals(100, AllianceShopCardLocator.vipDenominationFromLabels(true, false));
+        assertEquals(10, AllianceShopCardLocator.vipDenominationFromLabels(false, true));
+        assertNull(AllianceShopCardLocator.vipDenominationFromLabels(false, false));
+    }
+
+    @Test
     void vipDenominationRequiresExactPackSize() {
         assertTrue(AllianceShopCardLocator.requiresVipDenomination(AllianceShopItemEnum.VIP_XP_10));
         assertTrue(AllianceShopCardLocator.requiresVipDenomination(AllianceShopItemEnum.VIP_XP_100));

@@ -24,16 +24,15 @@ import dev.frostguard.api.domain.AreaData;
 import dev.frostguard.api.domain.ImageSearchResultData;
 import dev.frostguard.api.domain.PointData;
 import dev.frostguard.api.domain.RawImageData;
-import dev.frostguard.vision.convert.RegexNumberParser;
 import dev.frostguard.vision.match.OpenCvPatternLocator;
-import dev.frostguard.vision.ocr.OcrEngine;
 
 /**
  * Live Alliance Shop frames, 720x1280. The 2026-12-16 frames have the expert
  * discount banner and nothing bought yet. The 2026-11-30 frame is a different
  * account without the banner, with Pet Food and Pet Chest already sold out.
  * The scrolled Today frame shows the fourth card row that the nine-card grid
- * never reaches.
+ * never reaches. The VIP frames show a sold-out 100 pack and, from a second
+ * character with a 10% banner, a 10 pack on Week card 8.
  */
 class AllianceShopCardFrameTest {
 
@@ -41,6 +40,8 @@ class AllianceShopCardFrameTest {
     private static final String TODAY = "/alliance/shop-today-expert-20261216.png";
     private static final String TODAY_SCROLLED = "/alliance/shop-today-scrolled-expert-20261216.png";
     private static final String WEEK_SOLD_OUT = "/alliance/shop-week-soldout-20261130.png";
+    private static final String TODAY_VIP_SOLD_OUT = "/alliance/shop-today-vip-soldout-20261216.png";
+    private static final String WEEK_VIP_TEN = "/alliance/shop-week-vip10-other-character-20261216.png";
 
     private static final List<TemplatesEnum> ITEM_TEMPLATES = List.of(
             TemplatesEnum.ALLIANCE_SHOP_MYTHIC_HERO_SHARD,
@@ -103,18 +104,10 @@ class AllianceShopCardFrameTest {
     }
 
     @Test
-    void vipPackOnTodayCardEightReadsAsTheHundredPack() throws Exception {
-        RawImageData frame = frame(TODAY);
-        AreaData area = AllianceShopCardLocator.vipDenominationArea(8, true);
-
-        String text = OcrEngine.recognizeText(frame, area.topLeft(), area.bottomRight(),
-                AllianceShopCardLocator.VIP_DENOMINATION_OCR);
-
-        assertTrue(RegexNumberParser.conformsTo(text, AllianceShopCardLocator.VIP_DENOMINATION_PATTERN),
-                "denomination OCR: '" + text + "'");
-        Integer denomination = RegexNumberParser.extractByPattern(text,
-                AllianceShopCardLocator.VIP_DENOMINATION_PATTERN);
-        assertTrue(AllianceShopCardLocator.vipDenominationMatches(denomination, AllianceShopItemEnum.VIP_XP_100));
+    void vipPackSizeComesFromItsLabelOnEveryPlatform() throws IOException {
+        assertEquals(100, vipDenomination(frame(TODAY), 8));
+        assertEquals(100, vipDenomination(frame(TODAY_VIP_SOLD_OUT), 8));
+        assertEquals(10, vipDenomination(frame(WEEK_VIP_TEN), 8));
     }
 
     @Test
@@ -134,6 +127,20 @@ class AllianceShopCardFrameTest {
             assertTrue(score(unscrolled, true, card, TemplatesEnum.ALLIANCE_SHOP_RECALL_MARCH)
                     < AllianceShopCardLocator.ITEM_ICON_THRESHOLD, "card " + card);
         }
+    }
+
+    private static Integer vipDenomination(RawImageData frame, int card) {
+        AreaData area = AllianceShopCardLocator.vipDenominationArea(card, true);
+        boolean hundred = labelScore(frame, area, TemplatesEnum.ALLIANCE_SHOP_100_VIP_XP)
+                >= AllianceShopCardLocator.VIP_LABEL_THRESHOLD;
+        boolean ten = !hundred && labelScore(frame, area, TemplatesEnum.ALLIANCE_SHOP_10_VIP_XP)
+                >= AllianceShopCardLocator.VIP_LABEL_THRESHOLD;
+        return AllianceShopCardLocator.vipDenominationFromLabels(hundred, ten);
+    }
+
+    private static double labelScore(RawImageData frame, AreaData area, TemplatesEnum label) {
+        return OpenCvPatternLocator.locatePattern(frame, label.getTemplate(),
+                area.topLeft(), area.bottomRight(), 0).getMatchPercentage();
     }
 
     private static Integer firstMatchingCard(RawImageData frame, boolean expertUnlocked,

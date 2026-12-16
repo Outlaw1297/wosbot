@@ -25,8 +25,10 @@ slots were one card off, so purchases logged under one item name bought the
 neighbouring card.
 
 VIP 10 and VIP 100 packs share one icon (`ALLIANCE_SHOP_VIP_XP`). After a VIP
-match, OCR of the pack size in the upper icon band must read exactly `10` or
-`100` for the requested pack.
+match, the pack size comes from matching the "100" and "10" label crops in the
+upper icon band, not OCR: Linux Tesseract read the "100" label as "00". The
+"10" label also matches inside "100", so the "100" label is checked first. The
+size must equal the requested pack.
 
 When no enabled priority is identified on any card, the routine logs one
 warning with an `allianceshop/no-item-identified` snapshot. A broken template

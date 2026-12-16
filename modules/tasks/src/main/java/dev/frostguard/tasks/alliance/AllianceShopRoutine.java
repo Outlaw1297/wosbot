@@ -591,14 +591,20 @@ private boolean vipDenominationConfirmed(int cardIndex, AllianceShopItemEnum ite
 private Integer scanVipDenomination(int cardIndex) {
         AreaData denominationArea = AllianceShopCardLocator.vipDenominationArea(cardIndex, expertUnlocked);
 
-        return integerHelper.attemptRecognition(
-                denominationArea.topLeft(),
-                denominationArea.bottomRight(),
-                RETRIES_OCR_VALUE,
-                200L,
-                AllianceShopCardLocator.VIP_DENOMINATION_OCR,
-                text -> RegexNumberParser.conformsTo(text, AllianceShopCardLocator.VIP_DENOMINATION_PATTERN),
-                text -> RegexNumberParser.extractByPattern(text, AllianceShopCardLocator.VIP_DENOMINATION_PATTERN));
+        boolean hundred = vipLabelPresent(ALLIANCE_SHOP_100_VIP_XP, denominationArea);
+        boolean ten = !hundred && vipLabelPresent(ALLIANCE_SHOP_10_VIP_XP, denominationArea);
+        return AllianceShopCardLocator.vipDenominationFromLabels(hundred, ten);
+    }
+
+private boolean vipLabelPresent(TemplatesEnum label, AreaData denominationArea) {
+        return templateSearchHelper.locatePattern(
+                label,
+                SearchConfig.builder()
+                        .withMaxAttempts(2)
+                        .withDelay(200L)
+                        .withThreshold(AllianceShopCardLocator.VIP_LABEL_THRESHOLD)
+                        .withArea(denominationArea)
+                        .build()).isFound();
     }
 
 private AreaData resolveItemArea(int cardNumber) {
