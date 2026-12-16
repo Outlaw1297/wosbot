@@ -142,6 +142,12 @@ public final class CommonGameAreas {
 
     public static final AreaData SIDEBAR_CONTENT = region(10, 300, 440, 880);
     public static final AreaData SIDEBAR_ROW_ICON_COLUMN = region(15, 300, 80, 880);
+    // Building Queue rows at the top of an unscrolled City sidebar: the title
+    // ("Infantry Camp Upgrading") sits above the countdown bar.
+    public static final AreaData BUILDING_QUEUE_1_TITLE = region(95, 343, 358, 372);
+    public static final AreaData BUILDING_QUEUE_1_TIMER = region(95, 370, 358, 407);
+    public static final AreaData BUILDING_QUEUE_2_TITLE = region(95, 416, 358, 445);
+    public static final AreaData BUILDING_QUEUE_2_TIMER = region(95, 443, 358, 480);
     public static final PointData SIDEBAR_RESET_FROM = point(360, 350);
     public static final PointData SIDEBAR_RESET_TO = point(360, 820);
     public static final PointData SIDEBAR_SCROLL_FROM = point(360, 800);

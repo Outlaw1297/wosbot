@@ -260,7 +260,7 @@ enum QueueMood {
 
     }
 
-private record QueueSnapshot(UpgradeBuildingsRoutine.QueueMood status, String timeRemaining) {
+private record QueueSnapshot(UpgradeBuildingsRoutine.QueueMood status, Duration timeRemaining) {
     }
 
 private record QueueReadout(int queueNumber, AreaData queueArea, UpgradeBuildingsRoutine.QueueSnapshot state) {
@@ -271,7 +271,7 @@ private record QueueReadout(int queueNumber, AreaData queueArea, UpgradeBuilding
             sb.append("Queue ").append(queueNumber).append(": ");
             sb.append(state.status);
             if (state.timeRemaining != null) {
-                sb.append(" (").append(state.timeRemaining).append(")");
+                sb.append(" (").append(GameTimeUtils.formatDuration(state.timeRemaining)).append(")");
             }
             return sb.toString();
         }
@@ -539,15 +539,11 @@ private void deferBasedOnBusyQueues(List<QueueReadout> queueResults) {
 
         QueueReadout shortestBusyQueue = queueResults.stream()
                 .filter(result -> result.state.status == QueueMood.BUSY && result.state.timeRemaining != null)
-                .min((q1, q2) -> {
-                    long time1 = decodeTimeToMinutes(q1.state.timeRemaining);
-                    long time2 = decodeTimeToMinutes(q2.state.timeRemaining);
-                    return Long.compare(time1, time2);
-                })
+                .min((q1, q2) -> q1.state.timeRemaining.compareTo(q2.state.timeRemaining))
                 .orElse(null);
 
         if (shortestBusyQueue != null) {
-            long minutesToWait = decodeTimeToMinutes(shortestBusyQueue.state.timeRemaining);
+            long minutesToWait = shortestBusyQueue.state.timeRemaining.toMinutes();
             LocalDateTime rescheduleTime = CityUpgradeSchedule.constructionRetry(LocalDateTime.now(), minutesToWait);
 
             if (minutesToWait > 30) {
@@ -561,7 +557,7 @@ private void deferBasedOnBusyQueues(List<QueueReadout> queueResults) {
             }
 
             logInfo(routineLogUpgradeBuildingsLine("Shortest busy queue: Queue " + shortestBusyQueue.queueNumber +
-                    " with " + shortestBusyQueue.state.timeRemaining + " remaining"));
+                    " with " + GameTimeUtils.formatDuration(shortestBusyQueue.state.timeRemaining) + " remaining"));
             logInfo(routineLogUpgradeBuildingsLine("Planning next run task for: " + rescheduleTime));
 
             this.reschedule(rescheduleTime);
@@ -577,7 +573,7 @@ private void deferBasedOnBusyQueues(List<QueueReadout> queueResults) {
 private Optional<LocalDateTime> earliestConstructionSlot(List<QueueReadout> queues, LocalDateTime now) {
         return queues.stream()
                 .filter(result -> result.state.status == QueueMood.BUSY && result.state.timeRemaining != null)
-                .map(result -> decodeTimeToMinutes(result.state.timeRemaining))
+                .map(result -> result.state.timeRemaining.toMinutes())
                 .min(Long::compare)
                 .map(minutes -> CityUpgradeSchedule.constructionRetry(now, minutes));
     }
@@ -803,88 +799,6 @@ private void tapAround(PointData center, int radius, int delayMs) {
                 delayMs);
     }
 
-private long decodeTimeToMinutes(String timeString) {
-        if (timeString == null || timeString.isEmpty()) {
-            return 0;
-        }
-
-        try {
-            long totalMinutes = 0;
-            String timePart = timeString.trim();
-
-
-            if (timePart.toLowerCase().contains("d")) {
-                String[] daysPart = timePart.toLowerCase().split("d");
-                if (daysPart.length > 0) {
-                    String daysStr = daysPart[0].replaceAll("[^0-9]", "");
-                    if (!daysStr.isEmpty()) {
-                        int days = Integer.parseInt(daysStr);
-                        totalMinutes += (long) days * 24 * 60;
-
-                    }
-                }
-
-
-                if (daysPart.length > 1) {
-                    timePart = daysPart[1].trim();
-                } else {
-                    return totalMinutes;
-                }
-            }
-
-
-            timePart = timePart.replaceAll("[^0-9:]", "");
-
-            if (timePart.isEmpty()) {
-                return totalMinutes;
-            }
-
-
-            if (timePart.contains(":")) {
-
-
-                String[] timeParts = timePart.split(":");
-                if (timeParts.length >= 2) {
-
-
-                    if (!timeParts[0].isEmpty()) {
-                        int hours = Integer.parseInt(timeParts[0]);
-                        totalMinutes += hours * 60L;
-                    }
-
-
-                    if (!timeParts[1].isEmpty()) {
-                        int minutes = Integer.parseInt(timeParts[1]);
-                        totalMinutes += minutes;
-                    }
-                }
-            } else {
-
-
-                if (timePart.length() >= 4) {
-
-
-                    String hoursStr = timePart.substring(0, 2);
-                    int hours = Integer.parseInt(hoursStr);
-                    totalMinutes += hours * 60L;
-
-
-                    String minutesStr = timePart.substring(2, 4);
-                    int minutes = Integer.parseInt(minutesStr);
-                    totalMinutes += minutes;
-                }
-            }
-
-            return totalMinutes;
-
-        } catch (Exception e) {
-            CityUpgradeFlow.rethrowControlSignal(e);
-            logError(routineLogUpgradeBuildingsLine("Error parsing time string '" + timeString + "': " + e.getMessage()));
-            return 15;
-
-        }
-    }
-
 private FailureReason startBuildingAction(String actionName, ImageSearchResultData upgrade) {
         diagnostics.stage("open-" + actionName + "-dialog");
         logInfo(routineLogUpgradeBuildingsLine("Starting building " + actionName + "; target=" + upgrade));
@@ -1053,7 +967,7 @@ private void logQueueStateFlow(int queueIndex, UpgradeBuildingsRoutine.QueueSnap
                 logInfo(routineLogUpgradeBuildingsLine("Queue " + queueIndex + " is IDLE - available for use"));
                 break;
             case BUSY:
-                logInfo(routineLogUpgradeBuildingsLine("Queue " + queueIndex + " is BUSY - Time remaining: " + state.timeRemaining));
+                logInfo(routineLogUpgradeBuildingsLine("Queue " + queueIndex + " is BUSY - Time remaining: " + GameTimeUtils.formatDuration(state.timeRemaining)));
                 break;
             case NOT_PURCHASED:
                 logInfo(routineLogUpgradeBuildingsLine("Queue " + queueIndex + " is NOT PURCHASED - needs to be acquired"));
@@ -1083,7 +997,7 @@ private UpgradeBuildingsRoutine.QueueSnapshot inspectQueueState(AreaData queueAr
 
             OcrSettingsData[] settingsToTry = {
                     WHITE_SETTINGS,
-                    WHITE_NUMBERS,
+                    WHITE_DAY_DURATION,
                     RED_SETTINGS,
                     ORANGE_SETTINGS,
             };
@@ -1116,13 +1030,13 @@ private UpgradeBuildingsRoutine.QueueSnapshot inspectQueueState(AreaData queueAr
                 }
 
 
-                if (ocrText.matches(".*(\\d+d\\s*)?\\d{6}.*")) {
-
-
-                    String cleanedTime = ocrText.replaceAll("[^0-9d]", "").trim();
-                    if (!cleanedTime.isEmpty()) {
-                        return new UpgradeBuildingsRoutine.QueueSnapshot(UpgradeBuildingsRoutine.QueueMood.BUSY, cleanedTime);
-                    }
+                Duration remaining = BuildingQueueTimer.parse(ocrText);
+                if (remaining != null) {
+                    return new UpgradeBuildingsRoutine.QueueSnapshot(UpgradeBuildingsRoutine.QueueMood.BUSY, remaining);
+                }
+                if (BuildingQueueTimer.looksLikeTimer(ocrText)) {
+                    logInfo(routineLogUpgradeBuildingsLine("Queue timer OCR '" + ocrText
+                            + "' is not a complete countdown (missing day count?); not using it"));
                 }
             }
 

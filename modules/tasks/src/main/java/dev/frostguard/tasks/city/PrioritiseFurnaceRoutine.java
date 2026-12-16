@@ -16,6 +16,7 @@ import dev.frostguard.vision.convert.ImageConverter;
 import dev.frostguard.engine.nav.SearchConfigConstants;
 import dev.frostguard.engine.schedule.DelayedTask;
 import dev.frostguard.engine.schedule.LaunchPoint;
+import java.time.Duration;
 import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -204,7 +205,7 @@ FurnaceUpgradeHandoff.Outcome attemptFurnaceUpgrade() {
 
                     OcrSettingsData[] settingsToTry = {
                             WHITE_SETTINGS,
-                            WHITE_NUMBERS,
+                            WHITE_DAY_DURATION,
                             RED_SETTINGS,
                             ORANGE_SETTINGS,
                     };
@@ -223,16 +224,13 @@ FurnaceUpgradeHandoff.Outcome attemptFurnaceUpgrade() {
                         logDebug(routineLogPrioritiseFurnaceLine("OCR result with ocrPreset " + ocrPreset.getClass().getSimpleName() + ": '" + ocrText
                                 + "'"));
 
-                        if (ocrText.matches(".*(\\d+d\\s*)?\\d{6}.*")) {
-
-
-                            String cleanedTime = ocrText.replaceAll("[^0-9d]", "").trim();
-                            if (!cleanedTime.isEmpty()) {
-                                minutesToWait = decodeTimeToMinutes(cleanedTime);
-                                timeFound = true;
-                                logInfo(routineLogPrioritiseFurnaceLine("OCR finished cleanly. Time detected: " + cleanedTime + " (" + minutesToWait + " minutes)"));
-                                break;
-                            }
+                        Duration upgradeTime = BuildingQueueTimer.parse(ocrText);
+                        if (upgradeTime != null) {
+                            minutesToWait = upgradeTime.toMinutes();
+                            timeFound = true;
+                            logInfo(routineLogPrioritiseFurnaceLine("OCR finished cleanly. Time detected: "
+                                    + GameTimeUtils.formatDuration(upgradeTime) + " (" + minutesToWait + " minutes)"));
+                            break;
                         }
                     }
                     if (!timeFound) {
@@ -587,7 +585,7 @@ private enum QueueMood {
 
     }
 
-private record QueueSnapshot(QueueMood status, String timeRemaining) {
+private record QueueSnapshot(QueueMood status, Duration timeRemaining) {
     }
 
 private record QueueReadout(int queueNumber, AreaData queueArea, QueueSnapshot state) {
@@ -598,7 +596,7 @@ private record QueueReadout(int queueNumber, AreaData queueArea, QueueSnapshot s
             sb.append("Queue ").append(queueNumber).append(": ");
             sb.append(state.status);
             if (state.timeRemaining != null) {
-                sb.append(" (").append(state.timeRemaining).append(")");
+                sb.append(" (").append(GameTimeUtils.formatDuration(state.timeRemaining)).append(")");
             }
             return sb.toString();
         }
@@ -620,15 +618,11 @@ private void deferBasedOnBusyQueues(List<QueueReadout> queueResults) {
 
         QueueReadout shortestBusyQueue = queueResults.stream()
                 .filter(result -> result.state.status == QueueMood.BUSY && result.state.timeRemaining != null)
-                .min((q1, q2) -> {
-                    long time1 = decodeTimeToMinutes(q1.state.timeRemaining);
-                    long time2 = decodeTimeToMinutes(q2.state.timeRemaining);
-                    return Long.compare(time1, time2);
-                })
+                .min((q1, q2) -> q1.state.timeRemaining.compareTo(q2.state.timeRemaining))
                 .orElse(null);
 
         if (shortestBusyQueue != null) {
-            long minutesToWait = decodeTimeToMinutes(shortestBusyQueue.state.timeRemaining);
+            long minutesToWait = shortestBusyQueue.state.timeRemaining.toMinutes();
             LocalDateTime rescheduleTime;
 
             if (minutesToWait > 30) {
@@ -647,7 +641,7 @@ private void deferBasedOnBusyQueues(List<QueueReadout> queueResults) {
             }
 
             logInfo(routineLogPrioritiseFurnaceLine("Shortest busy queue: Queue " + shortestBusyQueue.queueNumber +
-                    " with " + shortestBusyQueue.state.timeRemaining + " remaining"));
+                    " with " + GameTimeUtils.formatDuration(shortestBusyQueue.state.timeRemaining) + " remaining"));
             logInfo(routineLogPrioritiseFurnaceLine("Planning next run task for: " + rescheduleTime));
 
             this.reschedule(rescheduleTime);
@@ -692,94 +686,8 @@ private void logQueueSummaryFlow(List<QueueReadout> queueResults) {
         }
     }
 
-    static boolean queueTimeReadable(String ocrText) {
-        if (ocrText == null || ocrText.isBlank()) {
-            return false;
-        }
-        return GameTimeUtils.isAcceptedFormat(ocrText)
-                || ocrText.matches(".*\\d{1,2}:\\d{2}:\\d{2}.*")
-                || ocrText.matches(".*(\\d+d\\s*)?\\d{6}.*");
-    }
-
-private long decodeTimeToMinutes(String timeString) {
-        if (timeString == null || timeString.isEmpty()) {
-            return 0;
-        }
-
-        try {
-            long totalMinutes = 0;
-            String timePart = timeString.trim();
-
-
-            if (timePart.toLowerCase().contains("d")) {
-                String[] daysPart = timePart.toLowerCase().split("d");
-                if (daysPart.length > 0) {
-                    String daysStr = daysPart[0].replaceAll("[^0-9]", "");
-                    if (!daysStr.isEmpty()) {
-                        int days = Integer.parseInt(daysStr);
-                        totalMinutes += (long) days * 24 * 60;
-
-                    }
-                }
-
-
-                if (daysPart.length > 1) {
-                    timePart = daysPart[1].trim();
-                } else {
-                    return totalMinutes;
-                }
-            }
-
-
-            timePart = timePart.replaceAll("[^0-9:]", "");
-
-            if (timePart.isEmpty()) {
-                return totalMinutes;
-            }
-
-
-            if (timePart.contains(":")) {
-
-
-                String[] timeParts = timePart.split(":");
-                if (timeParts.length >= 2) {
-
-
-                    if (!timeParts[0].isEmpty()) {
-                        int hours = Integer.parseInt(timeParts[0]);
-                        totalMinutes += hours * 60L;
-                    }
-
-
-                    if (!timeParts[1].isEmpty()) {
-                        int minutes = Integer.parseInt(timeParts[1]);
-                        totalMinutes += minutes;
-                    }
-                }
-            } else {
-
-
-                if (timePart.length() >= 4) {
-
-
-                    String hoursStr = timePart.substring(0, 2);
-                    int hours = Integer.parseInt(hoursStr);
-                    totalMinutes += hours * 60L;
-
-
-                    String minutesStr = timePart.substring(2, 4);
-                    int minutes = Integer.parseInt(minutesStr);
-                    totalMinutes += minutes;
-                }
-            }
-
-            return totalMinutes;
-
-        } catch (Exception e) {
-            logError(routineLogPrioritiseFurnaceLine("Error parsing time string '" + timeString + "': " + e.getMessage()));
-            return 15;
-
-        }
+    static Duration queueTimeRemaining(String ocrText) {
+        return BuildingQueueTimer.parse(ocrText);
     }
 
 private void logQueueStateFlow(int queueIndex, QueueSnapshot state) {
@@ -792,7 +700,7 @@ private void logQueueStateFlow(int queueIndex, QueueSnapshot state, boolean repo
                 logInfo(routineLogPrioritiseFurnaceLine("Queue " + queueIndex + " is IDLE - available for use"));
                 break;
             case BUSY:
-                logInfo(routineLogPrioritiseFurnaceLine("Queue " + queueIndex + " is BUSY - Time remaining: " + state.timeRemaining));
+                logInfo(routineLogPrioritiseFurnaceLine("Queue " + queueIndex + " is BUSY - Time remaining: " + GameTimeUtils.formatDuration(state.timeRemaining)));
                 break;
             case NOT_PURCHASED:
                 logInfo(routineLogPrioritiseFurnaceLine("Queue " + queueIndex + " is NOT PURCHASED - needs to be acquired"));
@@ -836,8 +744,7 @@ private QueueSnapshot inspectQueueState(AreaData queueArea) {
 
             OcrSettingsData[] settingsToTry = {
                     WHITE_SETTINGS,
-                    WHITE_DURATION,
-                    WHITE_NUMBERS,
+                    WHITE_DAY_DURATION,
                     RED_SETTINGS,
                     ORANGE_SETTINGS,
             };
@@ -870,8 +777,13 @@ private QueueSnapshot inspectQueueState(AreaData queueArea) {
                 }
 
 
-                if (queueTimeReadable(ocrText)) {
-                    return new QueueSnapshot(QueueMood.BUSY, ocrText.trim());
+                Duration remaining = queueTimeRemaining(ocrText);
+                if (remaining != null) {
+                    return new QueueSnapshot(QueueMood.BUSY, remaining);
+                }
+                if (BuildingQueueTimer.looksLikeTimer(ocrText)) {
+                    logInfo(routineLogPrioritiseFurnaceLine("Queue timer OCR '" + ocrText
+                            + "' is not a complete countdown (missing day count?); not using it"));
                 }
             }
 
