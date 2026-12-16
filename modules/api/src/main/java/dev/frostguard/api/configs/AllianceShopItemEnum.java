@@ -20,7 +20,7 @@ public enum AllianceShopItemEnum implements PrioritizableItemData {
 
     ADVANCED_TELEPORT  ("Advanced Teleport",   130_000,  Availability.BOTH),
     MARCH_RECALL       ("March Recall",        26_000,   Availability.BOTH),
-    MYTHIC_HERO_SHARDS ("Mythic Hero Shards",  500_000,  Availability.WEEKLY),
+    MYTHIC_HERO_SHARDS ("Mythic Hero Shards",  166_660,  Availability.WEEKLY),
     PET_CHEST          ("Pet Chest",           100_000,  Availability.WEEKLY),
     PET_FOOD           ("Pet Food",            66_650,   Availability.WEEKLY),
     SCENE_FRAGMENTS    ("Scene Fragments",     80_000,   Availability.WEEKLY),

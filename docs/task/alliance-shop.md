@@ -30,6 +30,17 @@ upper icon band, not OCR: Linux Tesseract read the "100" label as "00". The
 "10" label also matches inside "100", so the "100" label is checked first. The
 size must equal the requested pack.
 
+Card price and available quantity must read the same twice in a row, up to
+ten reads half a second apart. Right after a purchase on the same tab, a live
+card read once as price 900 and quantity 1 while it showed 20,000 and 9. A
+price that implies more than a 90% discount is also rejected; the deepest
+badge seen is -85%. A price read too low would size the purchase past the coin
+reserve before the coin-balance check catches it. If no stable, plausible price
+is read, the purchase cycle stops with an `allianceshop/price-unread` snapshot.
+
+Base prices reproduce the live badge discounts on two characters
+(`AllianceShopPurchaseQuantityTest`).
+
 When no enabled priority is identified on any card, the routine logs one
 warning with an `allianceshop/no-item-identified` snapshot. A broken template
 would otherwise go unnoticed.
@@ -39,8 +50,11 @@ Known gaps:
 - The Today tab can show twelve cards. Only the nine visible without scrolling
   are searched, so March Recall and the 10 VIP pack, when they sit on the
   fourth row, are never reached.
+- Prices the character cannot afford are drawn in red, and red digits OCR
+  unreliably: 125,000 read as 195000 and 91,660 as nothing. Such a card is
+  unaffordable anyway, but a red misread can end the cycle as "cannot
+  afford" before a cheaper later priority is checked.
+- A sold-out VIP card is fully grey, so its icon no longer matches and it is
+  reported as not on the tab instead of sold out. Nothing is bought either way.
 - Advanced Teleport and Territory Teleport still use wiki icons. They had no
   live frame yet, so they will not match.
-- The Mythic Hero Shards base price in `AllianceShopItemEnum` (500,000) does not
-  match the live card. 91,660 at -45% implies about 166,650. That overstates
-  the discount the discount check sees.
