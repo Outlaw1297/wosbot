@@ -721,7 +721,9 @@ private Integer scanItemPrice(int cardIndex, AllianceShopItemEnum shopItem) {
                 text -> RegexNumberParser.extractByPattern(text, Pattern.compile(".*?(\\d+).*")));
 
         if (itemPrice == null) {
-            logWarning(routineLogAllianceShopLine("Could not read price for item: " + shopItem.getDisplayName()));
+            logWarning(routineLogAllianceShopLine("Could not read price for item: " + shopItem.getDisplayName()
+                    + " on card " + cardIndex + ". "
+                    + TaskDiagnosticSnapshots.capture(emuManager, EMULATOR_NUMBER, "allianceshop", "price-unread", profile)));
         }
 
         return itemPrice;
