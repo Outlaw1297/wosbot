@@ -77,6 +77,9 @@ When Go and Claim are both absent, navigation taps that derived action slot and 
 requires the sidebar to close before treating the barracks as open. Romulus troops then
 searches for the claim bubble on the barracks and does not press Back. A row that stays
 open is an unknown navigation retry, not a completed claim.
+Training queue inspection uses the same camp icons. See `docs/task/training.md`.
+The icon-lookup change came from Miker2k's `fix/training-sidebar-row-lookup`
+and was merged into `nightly-dev` on 16 December 2026.
 
 Trek Supplies is a conditional Daily destination: it is absent after the timed reward has
 already been claimed and on accounts without Dawn Academy. The claim routine treats absence as

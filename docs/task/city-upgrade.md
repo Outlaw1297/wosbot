@@ -24,6 +24,13 @@ status template inside the queue row before OCR, using the same row bounds as
 City Upgrade: queue 1 is `(95, 370)-(358, 407)`. An unreadable row is checked
 again before it is reported as unknown. The 10 November 2026 frame shows
 queue 1 `Idle` and queue 2 `Barricade Upgrading` with `2d 02:33:01`.
+City Upgrade, Prioritise Furnace, and Training keep that `Nd` prefix. A
+digits-only read of `1d 10:23:23` becomes `d102323` and is rejected. The
+15 December 2026 fixture
+`modules/tasks/src/test/resources/city/building-queue-day-timer-20261215.png`
+shows queue 1 `17:52:44` and queue 2 `1d 10:23:23`. Miker2k authored that
+day-count fix on `fix/upgrade-queue-day-timer`; it was merged into
+`nightly-dev` with the training camp trees on 16 December 2026.
 The menu handle closes a menu that is already open. A later visit then reads
 the city instead of the busy timers and reports the queue unknown. When the
 building-queue header is already on screen, that handle is not tapped.
