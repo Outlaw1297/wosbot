@@ -4,6 +4,7 @@ import dev.frostguard.api.configs.TpDailyTaskEnum;
 import dev.frostguard.api.domain.AccountDescriptor;
 import dev.frostguard.api.runtime.WorkspacePaths;
 import dev.frostguard.api.runtime.WorkspaceSession;
+import dev.frostguard.engine.emulator.ProfileRosterCache;
 import dev.frostguard.engine.service.ProfileService;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
@@ -62,6 +63,9 @@ class TaskQueueTurnLimitTest {
         AccountDescriptor profile = new AccountDescriptor(
                 null, "Turn limit " + UUID.randomUUID(), "turn-" + UUID.randomUUID(), true, 40L, 30L);
         assertTrue(ProfileService.obtain().createAccount(profile));
+        // The scheduler reads profiles through a one-second cache. When an earlier
+        // test filled it, the profiles created here were invisible to the turn check.
+        ProfileRosterCache.invalidate();
         return profile;
     }
 
