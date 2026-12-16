@@ -137,19 +137,61 @@ public class ResilientOcrExecutor<R> {
             }
 
             if (trial < maxAttempts - 1) {
-                long effectivePause = Math.max(0L,
-                        pauseDelayPolicy.nextPauseMs(pauseMillis, attemptElapsedMs, trial + 1));
-                if (effectivePause > 0L) {
-                    try {
-                        Thread.sleep(effectivePause);
-                    } catch (InterruptedException ie) {
-                        Thread.currentThread().interrupt();
-                        throw new CancellationException("OCR retry interrupted");
-                    }
-                }
+                pause(pauseDelayPolicy.nextPauseMs(pauseMillis, attemptElapsedMs, trial + 1));
             }
         }
         return null;
+    }
+
+    /**
+     * Reads until two consecutive accepted values are equal and pass
+     * {@code plausible}, for regions that can briefly show a transition or
+     * overlay that still parses as a value. A rejected or unreadable attempt
+     * resets the pair.
+     *
+     * @param maxAttempts total number of reads, so at least two are needed
+     * @return the agreed value, or {@code null} if no two consecutive reads agree
+     */
+    public R attemptAgreedRecognition(AreaData area,
+                                      int maxAttempts,
+                                      long pauseMillis,
+                                      OcrSettingsData config,
+                                      Predicate<String> acceptor,
+                                      Function<String, R> transformer,
+                                      Predicate<R> plausible) {
+        R previous = null;
+        for (int trial = 0; trial < maxAttempts; trial++) {
+            if (trial > 0) {
+                pause(pauseMillis);
+            }
+            R value = attemptRecognition(area, 1, 0L, config, acceptor, transformer);
+            if (value == null || !plausible.test(value)) {
+                if (value != null) {
+                    log.info("OCR value {} rejected as implausible at ({},{}) to ({},{})", value,
+                            area.topLeft().getX(), area.topLeft().getY(),
+                            area.bottomRight().getX(), area.bottomRight().getY());
+                }
+                previous = null;
+                continue;
+            }
+            if (value.equals(previous)) {
+                return value;
+            }
+            previous = value;
+        }
+        return null;
+    }
+
+    private static void pause(long millis) {
+        if (millis <= 0L) {
+            return;
+        }
+        try {
+            Thread.sleep(millis);
+        } catch (InterruptedException ie) {
+            Thread.currentThread().interrupt();
+            throw new CancellationException("OCR retry interrupted");
+        }
     }
 
     private static void checkCancellation() {
