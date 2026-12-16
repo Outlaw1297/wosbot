@@ -55,24 +55,6 @@ private static final PointData DAILY_TAB_TOP_LEFT_VALUE = new PointData(150, 123
 
 private static final PointData DAILY_TAB_BOTTOM_RIGHT_VALUE = new PointData(290, 1263);
 
-private static final int GRID_START_X_VALUE = 27;
-
-private static final int GRID_START_Y_VALUE = 192;
-
-private static final int ITEM_WIDTH_VALUE = 215;
-
-private static final int ITEM_HEIGHT_VALUE = 266;
-
-private static final int SPACING_X_VALUE = 5;
-
-private static final int SPACING_Y_VALUE = 19;
-
-private static final int EXPERT_Y_OFFSET_VALUE = 121;
-
-private static final int CARDS_PER_ROW_VALUE = 3;
-
-private static final int MAX_CARD_POSITIONS_LIMIT = 9;
-
 private static final int PRICE_OFFSET_X_VALUE = 54;
 
 private static final int PRICE_OFFSET_Y_VALUE = 210;
@@ -91,9 +73,6 @@ private static final int QUANTITY_HEIGHT_VALUE = 35;
 
 private static final int THRESHOLD_SHOP_BUTTON_VALUE = 90;
 
-/** Wiki icon crops vs framed shop art; multi-scale search uses this floor. */
-private static final int THRESHOLD_ITEM_ICON_VALUE = 82;
-
 private static final int DISCOUNT_TOLERANCE_VALUE = 4;
 
 private static final int RETRIES_SHOP_BUTTON_VALUE = 5;
@@ -104,15 +83,6 @@ private static final int RETRIES_ITEM_SEARCH_VALUE = 1;
 
 private static final int RETRIES_OCR_VALUE = 5;
 
-/** Upper icon band where VIP packs paint the 10 / 100 denomination. */
-private static final int DENOMINATION_OFFSET_X_VALUE = 55;
-
-private static final int DENOMINATION_OFFSET_Y_VALUE = 35;
-
-private static final int DENOMINATION_WIDTH_VALUE = 105;
-
-private static final int DENOMINATION_HEIGHT_VALUE = 55;
-
 private Integer currentCoins;
 
 private Integer minCoins;
@@ -120,6 +90,8 @@ private Integer minCoins;
 private Integer minDiscountPercent;
 
 private boolean expertUnlocked;
+
+private boolean anyPriorityIdentified;
 
 public AllianceShopRoutine(AccountDescriptor profile, TpDailyTaskEnum tpDailyTask) {
         super(profile, tpDailyTask);
@@ -152,6 +124,13 @@ public AllianceShopRoutine(AccountDescriptor profile, TpDailyTaskEnum tpDailyTas
         logPrioritiesFlow(enabledPriorities);
         detectExpertUnlockFlow();
         handlePurchases(enabledPriorities);
+        if (!anyPriorityIdentified) {
+            // Every card miss used to log at INFO, which hid two weeks of zero purchases.
+            logWarning(routineLogAllianceShopLine("None of the " + enabledPriorities.size()
+                    + " enabled priorities was identified on any card; item templates or the card grid"
+                    + " may no longer match the shop. "
+                    + TaskDiagnosticSnapshots.capture(emuManager, EMULATOR_NUMBER, "allianceshop", "no-item-identified", profile)));
+        }
 
         setRecurring(false);
 
@@ -432,6 +411,7 @@ private void hydrateConfiguration() {
 
 
         this.expertUnlocked = false;
+        this.anyPriorityIdentified = false;
 
         logDebug(routineLogAllianceShopLine(String.format(
                 "Configuration loaded - Min coins: %d, Min discount: %d%%",
@@ -543,7 +523,9 @@ private Integer resolveCardIndex(AllianceShopItemEnum item) {
         TemplatesEnum template = resolveItemTemplate(item);
         Integer hint = AllianceShopCardLocator.preferredCardHint(item);
         Integer foundIndex = seekForItemCard(item, template, hint);
-        if (foundIndex == null) {
+        if (foundIndex != null) {
+            anyPriorityIdentified = true;
+        } else {
             logDebug(routineLogAllianceShopLine("No verified card for " + item.getDisplayName()
                     + " (template=" + template.name()
                     + (hint != null ? ", hint=" + hint : "")
@@ -570,7 +552,7 @@ private Integer seekForItemCard(
             AllianceShopItemEnum item,
             TemplatesEnum template,
             Integer preferredHint) {
-        for (int cardIndex : AllianceShopCardLocator.cardSearchOrder(preferredHint, MAX_CARD_POSITIONS_LIMIT)) {
+        for (int cardIndex : AllianceShopCardLocator.cardSearchOrder(preferredHint, AllianceShopCardLocator.VISIBLE_CARDS)) {
             if (!cardMatchesTemplate(cardIndex, template)) {
                 continue;
             }
@@ -595,7 +577,7 @@ private boolean cardMatchesTemplate(int cardIndex, TemplatesEnum template) {
                 SearchConfig.builder()
                         .withMaxAttempts(RETRIES_ITEM_SEARCH_VALUE)
                         .withDelay(200L)
-                        .withThreshold(THRESHOLD_ITEM_ICON_VALUE)
+                        .withThreshold(AllianceShopCardLocator.ITEM_ICON_THRESHOLD)
                         .withArea(area)
                         .build());
         return searchResult.isFound();
@@ -607,49 +589,30 @@ private boolean vipDenominationConfirmed(int cardIndex, AllianceShopItemEnum ite
     }
 
 private Integer scanVipDenomination(int cardIndex) {
-        AreaData denominationArea = resolveCardArea(
-                cardIndex,
-                DENOMINATION_OFFSET_X_VALUE,
-                DENOMINATION_OFFSET_Y_VALUE,
-                DENOMINATION_WIDTH_VALUE,
-                DENOMINATION_HEIGHT_VALUE);
+        AreaData denominationArea = AllianceShopCardLocator.vipDenominationArea(cardIndex, expertUnlocked);
 
-        return integerHelper.attemptRecognition(
-                denominationArea.topLeft(),
-                denominationArea.bottomRight(),
-                RETRIES_OCR_VALUE,
-                200L,
-                OcrSettingsData.assembler()
-                        .charWhitelist("0123456789")
-                        .textLayout(OcrSettingsData.TextLayout.SINGLE_LINE)
-                        .build(),
-                text -> RegexNumberParser.conformsTo(text, Pattern.compile(".*?(\\d{2,3}).*")),
-                text -> RegexNumberParser.extractByPattern(text, Pattern.compile(".*?(\\d{2,3}).*")));
+        boolean hundred = vipLabelPresent(ALLIANCE_SHOP_100_VIP_XP, denominationArea);
+        boolean ten = !hundred && vipLabelPresent(ALLIANCE_SHOP_10_VIP_XP, denominationArea);
+        return AllianceShopCardLocator.vipDenominationFromLabels(hundred, ten);
+    }
+
+private boolean vipLabelPresent(TemplatesEnum label, AreaData denominationArea) {
+        return templateSearchHelper.locatePattern(
+                label,
+                SearchConfig.builder()
+                        .withMaxAttempts(2)
+                        .withDelay(200L)
+                        .withThreshold(AllianceShopCardLocator.VIP_LABEL_THRESHOLD)
+                        .withArea(denominationArea)
+                        .build()).isFound();
     }
 
 private AreaData resolveItemArea(int cardNumber) {
-        return resolveCardArea(cardNumber, 0, 0, ITEM_WIDTH_VALUE, ITEM_HEIGHT_VALUE);
+        return AllianceShopCardLocator.itemArea(cardNumber, expertUnlocked);
     }
 
 private AreaData resolveCardArea(int cardNumber, int offsetX, int offsetY, int width, int height) {
-        if (cardNumber < 1 || cardNumber > MAX_CARD_POSITIONS_LIMIT) {
-            throw new IllegalArgumentException("Card number must be between 1 and " + MAX_CARD_POSITIONS_LIMIT);
-        }
-
-        int expertOffset = expertUnlocked ? EXPERT_Y_OFFSET_VALUE : 0;
-
-        int row = (cardNumber - 1) / CARDS_PER_ROW_VALUE;
-        int col = (cardNumber - 1) % CARDS_PER_ROW_VALUE;
-
-        int cardX = GRID_START_X_VALUE + col * (ITEM_WIDTH_VALUE + SPACING_X_VALUE);
-        int cardY = GRID_START_Y_VALUE + expertOffset + row * (ITEM_HEIGHT_VALUE + SPACING_Y_VALUE);
-
-        int x1 = cardX + offsetX;
-        int y1 = cardY + offsetY;
-        int x2 = x1 + width;
-        int y2 = y1 + height;
-
-        return new AreaData(new PointData(x1, y1), new PointData(x2, y2));
+        return AllianceShopCardLocator.cardArea(cardNumber, expertUnlocked, offsetX, offsetY, width, height);
     }
 
 private boolean performPurchase(
@@ -764,7 +727,9 @@ private Integer scanItemPrice(int cardIndex, AllianceShopItemEnum shopItem) {
                 text -> RegexNumberParser.extractByPattern(text, Pattern.compile(".*?(\\d+).*")));
 
         if (itemPrice == null) {
-            logWarning(routineLogAllianceShopLine("Could not read price for item: " + shopItem.getDisplayName()));
+            logWarning(routineLogAllianceShopLine("Could not read price for item: " + shopItem.getDisplayName()
+                    + " on card " + cardIndex + ". "
+                    + TaskDiagnosticSnapshots.capture(emuManager, EMULATOR_NUMBER, "allianceshop", "price-unread", profile)));
         }
 
         return itemPrice;

@@ -12,11 +12,11 @@ import org.junit.jupiter.api.Test;
 class AllianceShopCardLocatorTest {
 
     @Test
-    void preferredHintsOnlyCoverWeeklyHardCodedSlots() {
-        assertEquals(1, AllianceShopCardLocator.preferredCardHint(AllianceShopItemEnum.MYTHIC_HERO_SHARDS));
-        assertEquals(2, AllianceShopCardLocator.preferredCardHint(AllianceShopItemEnum.PET_FOOD));
-        assertEquals(3, AllianceShopCardLocator.preferredCardHint(AllianceShopItemEnum.PET_CHEST));
-        assertEquals(4, AllianceShopCardLocator.preferredCardHint(AllianceShopItemEnum.TRANSFER_PASS));
+    void preferredHintsOnlyCoverWeeklySlotsSeenOnLiveFrames() {
+        assertEquals(2, AllianceShopCardLocator.preferredCardHint(AllianceShopItemEnum.MYTHIC_HERO_SHARDS));
+        assertEquals(3, AllianceShopCardLocator.preferredCardHint(AllianceShopItemEnum.PET_FOOD));
+        assertEquals(4, AllianceShopCardLocator.preferredCardHint(AllianceShopItemEnum.PET_CHEST));
+        assertEquals(5, AllianceShopCardLocator.preferredCardHint(AllianceShopItemEnum.TRANSFER_PASS));
         assertNull(AllianceShopCardLocator.preferredCardHint(AllianceShopItemEnum.ADVANCED_TELEPORT));
         assertNull(AllianceShopCardLocator.preferredCardHint(AllianceShopItemEnum.VIP_XP_10));
     }
@@ -29,6 +29,14 @@ class AllianceShopCardLocatorTest {
                 AllianceShopCardLocator.cardSearchOrder(null, 9));
         assertEquals(List.of(1, 2, 3, 4, 5, 6, 7, 8, 9),
                 AllianceShopCardLocator.cardSearchOrder(0, 9));
+    }
+
+    @Test
+    void hundredLabelWinsBecauseTheTenLabelMatchesInsideIt() {
+        assertEquals(100, AllianceShopCardLocator.vipDenominationFromLabels(true, true));
+        assertEquals(100, AllianceShopCardLocator.vipDenominationFromLabels(true, false));
+        assertEquals(10, AllianceShopCardLocator.vipDenominationFromLabels(false, true));
+        assertNull(AllianceShopCardLocator.vipDenominationFromLabels(false, false));
     }
 
     @Test
