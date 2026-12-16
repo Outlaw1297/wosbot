@@ -83,6 +83,16 @@ private static final int RETRIES_ITEM_SEARCH_VALUE = 1;
 
 private static final int RETRIES_OCR_VALUE = 5;
 
+// Card price and quantity must read the same twice in a row. Right after a
+// purchase, a card read once returned 900 and 1 for a 20,000 card with 9 left.
+private static final int AGREED_CARD_READS_VALUE = 10;
+
+private static final long AGREED_CARD_READ_PAUSE_MS = 500L;
+
+// The deepest badge seen live is -85%; a cheaper reading is a misread that
+// would size the purchase past the coin reserve.
+static final int MAX_PLAUSIBLE_DISCOUNT_PERCENT = 90;
+
 private Integer currentCoins;
 
 private Integer minCoins;
@@ -296,11 +306,10 @@ private PriceCheck validateItemPriceFlow(int cardIndex, AllianceShopItemEnum sho
 private Integer scanAvailableQuantity(int cardIndex, AllianceShopItemEnum shopItem) {
         AreaData quantityArea = resolveQuantityArea(cardIndex);
 
-        Integer availableQuantity = integerHelper.attemptRecognition(
-                quantityArea.topLeft(),
-                quantityArea.bottomRight(),
-                RETRIES_OCR_VALUE,
-                1000L,
+        Integer availableQuantity = integerHelper.attemptAgreedRecognition(
+                quantityArea,
+                AGREED_CARD_READS_VALUE,
+                AGREED_CARD_READ_PAUSE_MS,
 
                 OcrSettingsData.assembler()
                         .charWhitelist("0123456789")
@@ -308,7 +317,8 @@ private Integer scanAvailableQuantity(int cardIndex, AllianceShopItemEnum shopIt
                         .stripBackground(true)
                         .build(),
                 text -> RegexNumberParser.conformsTo(text, Pattern.compile(".*?(\\d+).*")),
-                text -> RegexNumberParser.extractByPattern(text, Pattern.compile(".*?(\\d+).*")));
+                text -> RegexNumberParser.extractByPattern(text, Pattern.compile(".*?(\\d+).*")),
+                quantity -> quantity > 0);
 
         if (availableQuantity == null) {
             logWarning(routineLogAllianceShopLine("Could not read available quantity for item: "
@@ -487,6 +497,10 @@ static int computeBuyQtyFlow(int currentCoins, int minCoins, int itemPrice, int 
 
         int affordable = (currentCoins - minCoins) / itemPrice;
         return Math.max(0, Math.min(availableQuantity, affordable));
+    }
+
+static boolean isPlausiblePrice(int basePrice, int price) {
+        return price > 0 && price * 100L >= (long) basePrice * (100 - MAX_PLAUSIBLE_DISCOUNT_PERCENT);
     }
 
 static boolean coinsConfirmPurchase(Integer observedCoins, int expectedCoins) {
@@ -715,20 +729,21 @@ private void chooseQuantity(int qty) {
 private Integer scanItemPrice(int cardIndex, AllianceShopItemEnum shopItem) {
         AreaData priceArea = resolvePriceArea(cardIndex);
 
-        Integer itemPrice = integerHelper.attemptRecognition(
-                priceArea.topLeft(),
-                priceArea.bottomRight(),
-                RETRIES_OCR_VALUE,
-                1000L,
+        Integer itemPrice = integerHelper.attemptAgreedRecognition(
+                priceArea,
+                AGREED_CARD_READS_VALUE,
+                AGREED_CARD_READ_PAUSE_MS,
 
                 OcrSettingsData.assembler()
                         .charWhitelist("0123456789")
                         .build(),
                 text -> RegexNumberParser.conformsTo(text, Pattern.compile(".*?(\\d+).*")),
-                text -> RegexNumberParser.extractByPattern(text, Pattern.compile(".*?(\\d+).*")));
+                text -> RegexNumberParser.extractByPattern(text, Pattern.compile(".*?(\\d+).*")),
+                price -> isPlausiblePrice(shopItem.getBasePrice(), price));
 
         if (itemPrice == null) {
-            logWarning(routineLogAllianceShopLine("Could not read price for item: " + shopItem.getDisplayName()
+            logWarning(routineLogAllianceShopLine("Could not read a stable, plausible price for item: "
+                    + shopItem.getDisplayName()
                     + " on card " + cardIndex + ". "
                     + TaskDiagnosticSnapshots.capture(emuManager, EMULATOR_NUMBER, "allianceshop", "price-unread", profile)));
         }
