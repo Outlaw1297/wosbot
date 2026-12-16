@@ -1,0 +1,191 @@
+package dev.frostguard.tasks.alliance;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+import java.awt.image.BufferedImage;
+import java.io.ByteArrayInputStream;
+import java.io.IOException;
+import java.io.InputStream;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Map;
+import java.util.Objects;
+
+import javax.imageio.ImageIO;
+
+import org.junit.jupiter.api.BeforeAll;
+import org.junit.jupiter.api.Test;
+
+import dev.frostguard.api.configs.AllianceShopItemEnum;
+import dev.frostguard.api.configs.TemplatesEnum;
+import dev.frostguard.api.domain.AreaData;
+import dev.frostguard.api.domain.ImageSearchResultData;
+import dev.frostguard.api.domain.PointData;
+import dev.frostguard.api.domain.RawImageData;
+import dev.frostguard.vision.convert.RegexNumberParser;
+import dev.frostguard.vision.match.OpenCvPatternLocator;
+import dev.frostguard.vision.ocr.OcrEngine;
+
+/**
+ * Live Alliance Shop frames, 720x1280. The 2026-12-16 frames have the expert
+ * discount banner and nothing bought yet. The 2026-11-30 frame is a different
+ * account without the banner, with Pet Food and Pet Chest already sold out.
+ * The scrolled Today frame shows the fourth card row that the nine-card grid
+ * never reaches.
+ */
+class AllianceShopCardFrameTest {
+
+    private static final String WEEK = "/alliance/shop-week-expert-20261216.png";
+    private static final String TODAY = "/alliance/shop-today-expert-20261216.png";
+    private static final String TODAY_SCROLLED = "/alliance/shop-today-scrolled-expert-20261216.png";
+    private static final String WEEK_SOLD_OUT = "/alliance/shop-week-soldout-20261130.png";
+
+    private static final List<TemplatesEnum> ITEM_TEMPLATES = List.of(
+            TemplatesEnum.ALLIANCE_SHOP_MYTHIC_HERO_SHARD,
+            TemplatesEnum.ALLIANCE_SHOP_PET_FOOD,
+            TemplatesEnum.ALLIANCE_SHOP_PET_CHEST,
+            TemplatesEnum.ALLIANCE_SHOP_TRANSFER_PASS,
+            TemplatesEnum.ALLIANCE_SHOP_VIP_XP,
+            TemplatesEnum.ALLIANCE_SHOP_RECALL_MARCH,
+            TemplatesEnum.ALLIANCE_SHOP_ADVANCED_TELEPORT,
+            TemplatesEnum.ALLIANCE_SHOP_TERRITORY_TELEPORT);
+
+    @BeforeAll
+    static void loadOpenCv() throws IOException {
+        try {
+            OpenCvPatternLocator.loadNativeLibrary();
+        } catch (UnsatisfiedLinkError ignored) {
+            // Already loaded in this JVM.
+        }
+    }
+
+    @Test
+    void weekTabFindsEachWeeklyItemOnItsOwnCardFirst() throws IOException {
+        RawImageData frame = frame(WEEK);
+
+        assertEquals(2, firstMatchingCard(frame, true, AllianceShopItemEnum.MYTHIC_HERO_SHARDS,
+                TemplatesEnum.ALLIANCE_SHOP_MYTHIC_HERO_SHARD));
+        assertEquals(3, firstMatchingCard(frame, true, AllianceShopItemEnum.PET_FOOD,
+                TemplatesEnum.ALLIANCE_SHOP_PET_FOOD));
+        assertEquals(4, firstMatchingCard(frame, true, AllianceShopItemEnum.PET_CHEST,
+                TemplatesEnum.ALLIANCE_SHOP_PET_CHEST));
+        assertEquals(5, firstMatchingCard(frame, true, AllianceShopItemEnum.TRANSFER_PASS,
+                TemplatesEnum.ALLIANCE_SHOP_TRANSFER_PASS));
+    }
+
+    @Test
+    void soldOutCardsOnAnotherAccountWithoutTheBannerAreStillIdentified() throws IOException {
+        RawImageData frame = frame(WEEK_SOLD_OUT);
+
+        assertEquals(2, firstMatchingCard(frame, false, AllianceShopItemEnum.MYTHIC_HERO_SHARDS,
+                TemplatesEnum.ALLIANCE_SHOP_MYTHIC_HERO_SHARD));
+        assertEquals(3, firstMatchingCard(frame, false, AllianceShopItemEnum.PET_FOOD,
+                TemplatesEnum.ALLIANCE_SHOP_PET_FOOD));
+        assertEquals(4, firstMatchingCard(frame, false, AllianceShopItemEnum.PET_CHEST,
+                TemplatesEnum.ALLIANCE_SHOP_PET_CHEST));
+        assertEquals(5, firstMatchingCard(frame, false, AllianceShopItemEnum.TRANSFER_PASS,
+                TemplatesEnum.ALLIANCE_SHOP_TRANSFER_PASS));
+    }
+
+    @Test
+    void noItemTemplateMatchesAnotherItemsCard() throws IOException {
+        Map<TemplatesEnum, List<Integer>> week = Map.of(
+                TemplatesEnum.ALLIANCE_SHOP_MYTHIC_HERO_SHARD, List.of(2),
+                TemplatesEnum.ALLIANCE_SHOP_PET_FOOD, List.of(3),
+                TemplatesEnum.ALLIANCE_SHOP_PET_CHEST, List.of(4),
+                TemplatesEnum.ALLIANCE_SHOP_TRANSFER_PASS, List.of(5));
+        assertOnlyExpectedCardsMatch(frame(WEEK), true, week);
+        assertOnlyExpectedCardsMatch(frame(WEEK_SOLD_OUT), false, week);
+        assertOnlyExpectedCardsMatch(frame(TODAY), true,
+                Map.of(TemplatesEnum.ALLIANCE_SHOP_VIP_XP, List.of(8)));
+    }
+
+    @Test
+    void vipPackOnTodayCardEightReadsAsTheHundredPack() throws Exception {
+        RawImageData frame = frame(TODAY);
+        AreaData area = AllianceShopCardLocator.vipDenominationArea(8, true);
+
+        String text = OcrEngine.recognizeText(frame, area.topLeft(), area.bottomRight(),
+                AllianceShopCardLocator.VIP_DENOMINATION_OCR);
+
+        assertTrue(RegexNumberParser.conformsTo(text, AllianceShopCardLocator.VIP_DENOMINATION_PATTERN),
+                "denomination OCR: '" + text + "'");
+        Integer denomination = RegexNumberParser.extractByPattern(text,
+                AllianceShopCardLocator.VIP_DENOMINATION_PATTERN);
+        assertTrue(AllianceShopCardLocator.vipDenominationMatches(denomination, AllianceShopItemEnum.VIP_XP_100));
+    }
+
+    @Test
+    void marchRecallAndTenVipPackSitBelowTheNineVisibleCards() throws IOException {
+        RawImageData scrolled = frame(TODAY_SCROLLED);
+        PointData listTop = new PointData(27, 300);
+        PointData listBottom = new PointData(697, 1190);
+
+        ImageSearchResultData recall = OpenCvPatternLocator.locatePatternMultiScale(scrolled,
+                TemplatesEnum.ALLIANCE_SHOP_RECALL_MARCH.getTemplate(), listTop, listBottom,
+                AllianceShopCardLocator.ITEM_ICON_THRESHOLD);
+        assertTrue(recall.isFound());
+        assertTrue(recall.getPoint().getY() > 950, "March Recall is on the fourth row: " + recall.getPoint());
+
+        RawImageData unscrolled = frame(TODAY);
+        for (int card = 1; card <= AllianceShopCardLocator.VISIBLE_CARDS; card++) {
+            assertTrue(score(unscrolled, true, card, TemplatesEnum.ALLIANCE_SHOP_RECALL_MARCH)
+                    < AllianceShopCardLocator.ITEM_ICON_THRESHOLD, "card " + card);
+        }
+    }
+
+    private static Integer firstMatchingCard(RawImageData frame, boolean expertUnlocked,
+                                             AllianceShopItemEnum item, TemplatesEnum template) {
+        Integer hint = AllianceShopCardLocator.preferredCardHint(item);
+        for (int card : AllianceShopCardLocator.cardSearchOrder(hint, AllianceShopCardLocator.VISIBLE_CARDS)) {
+            if (score(frame, expertUnlocked, card, template) >= AllianceShopCardLocator.ITEM_ICON_THRESHOLD) {
+                assertEquals(hint, card, item + " hint should point at the card that holds it");
+                return card;
+            }
+        }
+        return null;
+    }
+
+    private static void assertOnlyExpectedCardsMatch(RawImageData frame, boolean expertUnlocked,
+                                                     Map<TemplatesEnum, List<Integer>> expected) {
+        for (TemplatesEnum template : ITEM_TEMPLATES) {
+            List<Integer> matched = new ArrayList<>();
+            for (int card = 1; card <= AllianceShopCardLocator.VISIBLE_CARDS; card++) {
+                if (score(frame, expertUnlocked, card, template) >= AllianceShopCardLocator.ITEM_ICON_THRESHOLD) {
+                    matched.add(card);
+                }
+            }
+            assertEquals(expected.getOrDefault(template, List.of()), matched, template.name());
+        }
+    }
+
+    private static double score(RawImageData frame, boolean expertUnlocked, int card, TemplatesEnum template) {
+        AreaData area = AllianceShopCardLocator.itemArea(card, expertUnlocked);
+        ImageSearchResultData result = OpenCvPatternLocator.locatePatternMultiScale(frame,
+                template.getTemplate(), area.topLeft(), area.bottomRight(), 0);
+        assertNotNull(result);
+        return result.getMatchPercentage();
+    }
+
+    private static RawImageData frame(String path) throws IOException {
+        byte[] png;
+        try (InputStream stream = AllianceShopCardFrameTest.class.getResourceAsStream(path)) {
+            png = Objects.requireNonNull(stream, "Missing test fixture: " + path).readAllBytes();
+        }
+        BufferedImage image = ImageIO.read(new ByteArrayInputStream(png));
+        byte[] rgba = new byte[image.getWidth() * image.getHeight() * 4];
+        int offset = 0;
+        for (int y = 0; y < image.getHeight(); y++) {
+            for (int x = 0; x < image.getWidth(); x++) {
+                int rgb = image.getRGB(x, y);
+                rgba[offset++] = (byte) ((rgb >> 16) & 0xFF);
+                rgba[offset++] = (byte) ((rgb >> 8) & 0xFF);
+                rgba[offset++] = (byte) (rgb & 0xFF);
+                rgba[offset++] = (byte) 0xFF;
+            }
+        }
+        return RawImageData.capture(rgba, image.getWidth(), image.getHeight(), 32);
+    }
+}

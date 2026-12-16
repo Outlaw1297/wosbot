@@ -12,11 +12,11 @@ import org.junit.jupiter.api.Test;
 class AllianceShopCardLocatorTest {
 
     @Test
-    void preferredHintsOnlyCoverWeeklyHardCodedSlots() {
-        assertEquals(1, AllianceShopCardLocator.preferredCardHint(AllianceShopItemEnum.MYTHIC_HERO_SHARDS));
-        assertEquals(2, AllianceShopCardLocator.preferredCardHint(AllianceShopItemEnum.PET_FOOD));
-        assertEquals(3, AllianceShopCardLocator.preferredCardHint(AllianceShopItemEnum.PET_CHEST));
-        assertEquals(4, AllianceShopCardLocator.preferredCardHint(AllianceShopItemEnum.TRANSFER_PASS));
+    void preferredHintsOnlyCoverWeeklySlotsSeenOnLiveFrames() {
+        assertEquals(2, AllianceShopCardLocator.preferredCardHint(AllianceShopItemEnum.MYTHIC_HERO_SHARDS));
+        assertEquals(3, AllianceShopCardLocator.preferredCardHint(AllianceShopItemEnum.PET_FOOD));
+        assertEquals(4, AllianceShopCardLocator.preferredCardHint(AllianceShopItemEnum.PET_CHEST));
+        assertEquals(5, AllianceShopCardLocator.preferredCardHint(AllianceShopItemEnum.TRANSFER_PASS));
         assertNull(AllianceShopCardLocator.preferredCardHint(AllianceShopItemEnum.ADVANCED_TELEPORT));
         assertNull(AllianceShopCardLocator.preferredCardHint(AllianceShopItemEnum.VIP_XP_10));
     }
