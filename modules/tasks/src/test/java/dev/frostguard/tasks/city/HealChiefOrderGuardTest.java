@@ -55,5 +55,13 @@ class HealChiefOrderGuardTest {
         assertTrue(HealTroopsRoutine.isBusyInfirmaryEvidence("Details Heal", "01:21:45"));
         assertFalse(HealTroopsRoutine.isBusyInfirmaryEvidence("Details Heal", ""));
         assertFalse(HealTroopsRoutine.isBusyRadialText("Details Heal"));
+        assertTrue(HealTroopsRoutine.isBusyInfirmaryEvidence("Infirmary Details Finish mSpeedup aHealll", ""));
+    }
+
+    @Test
+    void finishAndSpeedupNeedTheInfirmaryTitleOrHealCaption() {
+        assertFalse(HealTroopsRoutine.isBusyInfirmaryEvidence("ssearch Cent Finish Speedup Research", ""));
+        assertFalse(HealTroopsRoutine.isBusyInfirmaryEvidence("Finish Speedup", "00:17:08"));
+        assertFalse(HealTroopsRoutine.isBusyInfirmaryEvidence("Infirmary Details Heal", "00:1703"));
     }
 }

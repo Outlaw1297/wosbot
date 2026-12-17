@@ -2,6 +2,7 @@ package dev.frostguard.tasks.city;
 
 import java.time.Duration;
 import java.time.LocalDateTime;
+import java.util.function.BiFunction;
 
 import dev.frostguard.api.configs.ConfigurationKeyEnum;
 import dev.frostguard.api.configs.TemplatesEnum;
@@ -42,8 +43,35 @@ public class HealTroopsRoutine extends DelayedTask {
      * (Amanda 2026-12-13 healtrace — OCR must cover the wider 4-hex strip).
      */
     private static final AreaData HEAL_RADIAL_OCR = AreaData.of(180, 680, 640, 940);
-    /** Syringe / heal-progress countdown floating above the Infirmary body. */
-    private static final AreaData HEAL_BUSY_TIMER_OCR = AreaData.of(280, 500, 480, 640);
+    /*
+     * Busy Infirmary evidence, measured on twelve 17 Dec 2026 frames of a selected,
+     * healing Infirmary. One OCR pass over HEAL_RADIAL_OCR read nothing on any of
+     * them, so each caption is read on its own. The Research Center menu shows
+     * Finish and Speedup in the same places, so the "Infirmary" title or the Heal
+     * caption must also be present.
+     */
+    private static final AreaData INFIRMARY_TITLE_OCR = AreaData.of(300, 528, 450, 565);
+    private static final AreaData[] BUSY_RADIAL_CAPTIONS = {
+            AreaData.of(150, 860, 240, 890),  // Details
+            AreaData.of(255, 925, 345, 958),  // Finish
+            AreaData.of(360, 925, 475, 958),  // Speedup
+            AreaData.of(470, 860, 590, 890)   // Heal
+    };
+    /**
+     * Heal progress bar under the syringe. Digits straddle the green fill and the
+     * black track; this band read all twelve countdowns with plain digit OCR.
+     */
+    private static final AreaData HEAL_BUSY_TIMER_OCR = AreaData.of(325, 632, 435, 659);
+    private static final OcrSettingsData HEAL_BUSY_TIMER_SETTINGS = OcrSettingsData.assembler()
+            .textLayout(OcrSettingsData.TextLayout.SINGLE_LINE)
+            .charWhitelist("0123456789:")
+            .build();
+    private static final OcrSettingsData HEAL_BUSY_TIMER_ISOLATED_SETTINGS = OcrSettingsData.assembler()
+            .textLayout(OcrSettingsData.TextLayout.SINGLE_LINE)
+            .charWhitelist("0123456789:")
+            .isolateForeground(true)
+            .targetColor(java.awt.Color.WHITE)
+            .build();
     private static final PointData HEAL_TAP_PRIMARY = new PointData(477, 845);
     private static final PointData HEAL_TAP_ALTERNATE = new PointData(413, 875);
     /** Rightmost hex when Finish/Speedup push Heal further right on a busy Infirmary. */
@@ -268,15 +296,15 @@ public class HealTroopsRoutine extends DelayedTask {
      * Do not UNKNOWN-retry every 5 minutes while healing is already running.
      */
     private boolean noteBusyInfirmaryIfPresent(int tapIndex) {
-        String radial = readOcr(HEAL_RADIAL_OCR, CommonOCRSettings.BUTTON_LABEL_SETTINGS);
-        String timerText = readOcr(HEAL_BUSY_TIMER_OCR, CommonOCRSettings.COUNT_TEXT_SETTINGS);
-        if (!isBusyInfirmaryEvidence(radial, timerText)) {
+        String infirmaryText = infirmaryRadialText(this::readOcr);
+        String timerText = busyCountdown(this::readOcr);
+        if (!isBusyInfirmaryEvidence(infirmaryText, timerText)) {
             return false;
         }
-        busyRemaining = TrainingCampBusyRead.clockIn(timerText);
+        busyRemaining = TrainingCampBusyRead.fullClock(timerText);
         logInfo("Heal Troops Infirmary already healing"
                 + (busyRemaining == null ? " (countdown unread)" : " (" + busyRemaining + ")")
-                + "; radialOcr='" + safe(radial) + "' timerOcr='" + safe(timerText) + "'.");
+                + "; radialOcr='" + safe(infirmaryText) + "' timerOcr='" + safe(timerText) + "'.");
         captureStep("07-infirmary-busy-tap-" + tapIndex);
         return true;
     }
@@ -381,14 +409,34 @@ public class HealTroopsRoutine extends DelayedTask {
                 || normalized.contains("finish");
     }
 
-    static boolean isBusyInfirmaryEvidence(String radialText, String timerText) {
-        if (isBusyRadialText(radialText)) {
-            return true;
+    /**
+     * The selected building must be the Infirmary (title or Heal caption), and it must
+     * show Finish/Speedup or a full countdown. Research Center also offers
+     * Finish/Speedup at the same positions, so those captions alone are not enough.
+     */
+    static boolean isBusyInfirmaryEvidence(String infirmaryText, String countdownText) {
+        boolean infirmary = MilitaryBuildingSchedule.containsIgnoreCase(infirmaryText, "infirm")
+                || MilitaryBuildingSchedule.containsIgnoreCase(infirmaryText, "heal");
+        return infirmary
+                && (isBusyRadialText(infirmaryText) || TrainingCampBusyRead.fullClock(countdownText) != null);
+    }
+
+    /** Title plus each caption of the selected building's radial, joined for matching. */
+    static String infirmaryRadialText(BiFunction<AreaData, OcrSettingsData, String> ocr) {
+        StringBuilder text = new StringBuilder(safe(ocr.apply(INFIRMARY_TITLE_OCR, CommonOCRSettings.BUTTON_LABEL_SETTINGS)));
+        for (AreaData caption : BUSY_RADIAL_CAPTIONS) {
+            text.append(' ').append(safe(ocr.apply(caption, CommonOCRSettings.BUTTON_LABEL_SETTINGS)));
         }
-        return TrainingCampBusyRead.clockIn(timerText) != null
-                && (MilitaryBuildingSchedule.containsIgnoreCase(radialText, "details")
-                || MilitaryBuildingSchedule.containsIgnoreCase(radialText, "heal")
-                || MilitaryBuildingSchedule.containsIgnoreCase(radialText, "infirm"));
+        return text.toString().trim();
+    }
+
+    /** Plain digit read first; white isolation only when that is not a full clock. */
+    static String busyCountdown(BiFunction<AreaData, OcrSettingsData, String> ocr) {
+        String plain = safe(ocr.apply(HEAL_BUSY_TIMER_OCR, HEAL_BUSY_TIMER_SETTINGS));
+        if (TrainingCampBusyRead.fullClock(plain) != null) {
+            return plain;
+        }
+        return safe(ocr.apply(HEAL_BUSY_TIMER_OCR, HEAL_BUSY_TIMER_ISOLATED_SETTINGS));
     }
 
     private boolean isChiefOrderShelfByNameplates() {
