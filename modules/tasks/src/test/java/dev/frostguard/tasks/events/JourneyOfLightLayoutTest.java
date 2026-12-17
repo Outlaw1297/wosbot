@@ -16,6 +16,19 @@ import org.junit.jupiter.api.Test;
 class JourneyOfLightLayoutTest {
 
     @Test
+    void queueTimerRequiresAFullHoursMinutesSecondsRead() {
+        assertTrue(JourneyOfLightLayout.isQueueTimer("05:50:19"));
+        assertTrue(JourneyOfLightLayout.isQueueTimer("7:19:36"));
+        assertFalse(JourneyOfLightLayout.isQueueTimer(null));
+        assertFalse(JourneyOfLightLayout.isQueueTimer(""));
+        assertFalse(JourneyOfLightLayout.isQueueTimer("1"));
+        assertFalse(JourneyOfLightLayout.isQueueTimer("11"));
+        assertFalse(JourneyOfLightLayout.isQueueTimer(":20:01"));
+        assertFalse(JourneyOfLightLayout.isQueueTimer("050419"));
+        assertFalse(JourneyOfLightLayout.isQueueTimer("9:350:15"));
+    }
+
+    @Test
     void parsesEmployDialogGemCosts() {
         assertEquals(2000, JourneyOfLightLayout.parseEmployGemCost(
                 "Spend 2000Gems to employ another expedition team?"));

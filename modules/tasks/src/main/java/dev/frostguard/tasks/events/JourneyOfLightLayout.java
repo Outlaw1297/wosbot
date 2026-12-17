@@ -59,15 +59,18 @@ final class JourneyOfLightLayout {
 
     /**
      * Queue slot tap targets and timer OCR bands, left to right.
-     * Running expeditions show anti-aliased white {@code HH:MM:SS} near y=1050,
-     * above the Finish control. Employ tiles do not.
+     * Running expeditions show anti-aliased white {@code HH:MM:SS} above the
+     * Finish control. Employ tiles do not. The digits sat at y=1044-1058 on the
+     * 13 Dec 2026 frame and at y=1040-1054 on 17 Dec, when the old band from
+     * y=1042 clipped their tops and every read came back garbled. The band
+     * spans both, between "Duration" (ends by y=1030) and "Finish" (from y=1086).
      */
     static QueueSlot[] queueSlots() {
         return new QueueSlot[] {
-                new QueueSlot(1, new PointData(115, 1040), AreaData.of(50, 1042, 180, 1065), AreaData.of(55, 990, 175, 1135)),
-                new QueueSlot(2, new PointData(285, 1040), AreaData.of(220, 1042, 350, 1065), AreaData.of(225, 990, 345, 1135)),
-                new QueueSlot(3, new PointData(450, 1040), AreaData.of(385, 1042, 515, 1065), AreaData.of(390, 990, 510, 1135)),
-                new QueueSlot(4, new PointData(610, 1040), AreaData.of(545, 1042, 675, 1065), AreaData.of(550, 990, 670, 1135)),
+                new QueueSlot(1, new PointData(115, 1040), AreaData.of(50, 1034, 180, 1064), AreaData.of(55, 990, 175, 1135)),
+                new QueueSlot(2, new PointData(285, 1040), AreaData.of(220, 1034, 350, 1064), AreaData.of(225, 990, 345, 1135)),
+                new QueueSlot(3, new PointData(450, 1040), AreaData.of(385, 1034, 515, 1064), AreaData.of(390, 990, 510, 1135)),
+                new QueueSlot(4, new PointData(610, 1040), AreaData.of(545, 1034, 675, 1064), AreaData.of(550, 990, 670, 1135)),
         };
     }
 
@@ -122,6 +125,18 @@ final class JourneyOfLightLayout {
         } catch (NumberFormatException ignored) {
             return null;
         }
+    }
+
+    private static final Pattern QUEUE_TIMER = Pattern.compile("\\s*\\d{1,2}:\\d{2}:\\d{2}\\s*");
+
+    /**
+     * A running queue always shows a full {@code HH:MM:SS}. Shorter reads such
+     * as {@code 1}, {@code 11} or {@code :20:01} come from stray glyphs on idle
+     * tiles or clipped digits, and the general duration parser would accept
+     * them as seconds or minutes.
+     */
+    static boolean isQueueTimer(String text) {
+        return text != null && QUEUE_TIMER.matcher(text).matches();
     }
 
     static boolean slotLooksEmployable(String slotText) {
