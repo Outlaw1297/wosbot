@@ -21,7 +21,7 @@ class MuMuManagerProcessTest {
 
     @Test
     void acceptsRunningStateWhenManagerExits() throws Exception {
-        boolean running = MuMuEmulatorInstance.readRunningState(
+        boolean running = readRunning(
                 childProcess("running", tempDir.resolve("normal.pid")), Duration.ofSeconds(5));
 
         assertTrue(running);
@@ -29,7 +29,7 @@ class MuMuManagerProcessTest {
 
     @Test
     void rejectsStoppedStateWhenManagerExits() throws Exception {
-        boolean running = MuMuEmulatorInstance.readRunningState(
+        boolean running = readRunning(
                 childProcess("stopped", tempDir.resolve("stopped.pid")), Duration.ofSeconds(5));
 
         assertFalse(running);
@@ -37,7 +37,7 @@ class MuMuManagerProcessTest {
 
     @Test
     void rejectsRunningTokenFromFailedManagerCommand() throws Exception {
-        boolean running = MuMuEmulatorInstance.readRunningState(
+        boolean running = readRunning(
                 childProcess("failed", tempDir.resolve("failed.pid")), Duration.ofSeconds(5));
 
         assertFalse(running);
@@ -48,7 +48,7 @@ class MuMuManagerProcessTest {
         Path pidFile = tempDir.resolve("timeout.pid");
         long startedAt = System.nanoTime();
 
-        boolean running = MuMuEmulatorInstance.readRunningState(
+        boolean running = readRunning(
                 childProcess("hang", pidFile), Duration.ofSeconds(3));
 
         assertFalse(running);
@@ -63,7 +63,7 @@ class MuMuManagerProcessTest {
         AtomicReference<Throwable> failure = new AtomicReference<>();
         Thread worker = new Thread(() -> {
             try {
-                MuMuEmulatorInstance.readRunningState(
+                readRunning(
                         childProcess("hang", pidFile), Duration.ofSeconds(30));
             } catch (InterruptedException expected) {
                 interrupted.set(true);
@@ -81,6 +81,10 @@ class MuMuManagerProcessTest {
         assertTrue(interrupted.get());
         assertNull(failure.get());
         assertProcessExited(childPid);
+    }
+
+    private static boolean readRunning(ProcessBuilder managerProcess, Duration timeout) throws Exception {
+        return "start_finished".equals(MuMuEmulatorInstance.readPlayerState(managerProcess, timeout));
     }
 
     private ProcessBuilder childProcess(String action, Path pidFile) {

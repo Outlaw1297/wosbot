@@ -15,7 +15,10 @@ import java.util.List;
 import java.util.Locale;
 import java.util.OptionalLong;
 import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.TimeUnit;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
 /**
  * Controls MuMu Player emulator instances through the {@code MuMuManager.exe}
@@ -30,7 +33,9 @@ public class MuMuEmulatorInstance extends EmulatorInstance {
     private static final int ADB_PORT_STRIDE = 32;
     private static final Duration STATE_PROBE_TIMEOUT = Duration.ofSeconds(5);
     private static final Duration ACTION_TIMEOUT = Duration.ofSeconds(45);
-    private static final String RUNNING_TOKEN = "state=start_finished";
+    private static final String RUNNING_STATE = "start_finished";
+    /** {@code MuMuManager api -v N player_state} ends with {@code check player state: state=<state>}. */
+    private static final Pattern PLAYER_STATE = Pattern.compile("state=([A-Za-z_]*)");
     private static final Duration INFO_TIMEOUT = Duration.ofSeconds(10);
     private static final Duration FORCE_EXIT_WAIT = Duration.ofSeconds(10);
     private static final ObjectMapper JSON = new ObjectMapper();
@@ -41,6 +46,8 @@ public class MuMuEmulatorInstance extends EmulatorInstance {
      */
     private static final Set<String> INSTANCE_PROCESS_NAMES =
             Set.of("mumunxdevice.exe", "mumuplayer.exe", "mumuvmmheadless.exe");
+
+    private final ConcurrentHashMap<String, String> reportedStates = new ConcurrentHashMap<>();
 
     public MuMuEmulatorInstance(String executablePath) {
         super(executablePath);
@@ -70,19 +77,29 @@ public class MuMuEmulatorInstance extends EmulatorInstance {
     @Override
     public boolean isRunning(String identifier) {
         try {
-            return readRunningState(
+            String state = readPlayerState(
                     buildManagerProcess(identifier, "player_state"), STATE_PROBE_TIMEOUT);
+            reportedStates.put(identifier, state);
+            return RUNNING_STATE.equals(state);
         } catch (InterruptedException ie) {
             Thread.currentThread().interrupt();
             log.debug("State probe interrupted for MuMu #{}", identifier);
         } catch (IOException ioe) {
             log.error("Cannot query MuMu state for instance #{}", identifier, ioe);
         }
+        reportedStates.remove(identifier);
         return false;
     }
 
+    /** MuMu's state from the last probe, e.g. {@code stopping}; empty when stopped or unknown. */
+    @Override
+    public String reportedState(String identifier) {
+        return reportedStates.getOrDefault(identifier, "");
+    }
+
     /**
-     * A hung instance keeps reporting {@code start_finished} after {@code shutdown_player}.
+     * A hung instance keeps reporting {@code start_finished} after {@code shutdown_player},
+     * or stays in {@code stopping} and ignores {@code launch_player} (17-18 Dec 2026).
      * Close the process that {@code MuMuManager info} names for this instance, and only
      * when its executable is a MuMu instance process.
      */
@@ -106,8 +123,8 @@ public class MuMuEmulatorInstance extends EmulatorInstance {
             return false;
         }
         if (pid.isEmpty()) {
-            log.error("MuMu info named no running process for instance {}; cannot force-close it", identifier);
-            return false;
+            log.warn("MuMu info names no running process for instance {}; nothing to force-close", identifier);
+            return true;
         }
         ProcessHandle handle = ProcessHandle.of(pid.getAsLong()).orElse(null);
         if (handle == null || !handle.isAlive()) {
@@ -203,14 +220,27 @@ public class MuMuEmulatorInstance extends EmulatorInstance {
         }
     }
 
-    static boolean readRunningState(ProcessBuilder managerProcess, Duration timeout)
+    /** The reported player state, or empty when the probe failed, timed out, or named none. */
+    static String readPlayerState(ProcessBuilder managerProcess, Duration timeout)
             throws IOException, InterruptedException {
         BoundedProcessRunner.ProcessResult result = BoundedProcessRunner.run(managerProcess, timeout);
         if (result.timedOut()) {
             log.warn("MuMu state probe timed out after {} seconds; killed the manager process",
                     timeout.toSeconds());
-            return false;
+            return "";
         }
-        return result.exitCode() == 0 && result.output().contains(RUNNING_TOKEN);
+        return result.exitCode() == 0 ? playerState(result.output()) : "";
+    }
+
+    static String playerState(String output) {
+        if (output == null) {
+            return "";
+        }
+        Matcher matcher = PLAYER_STATE.matcher(output);
+        String state = "";
+        while (matcher.find()) {
+            state = matcher.group(1);
+        }
+        return state;
     }
 }

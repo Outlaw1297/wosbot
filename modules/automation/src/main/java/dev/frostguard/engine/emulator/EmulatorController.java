@@ -355,6 +355,20 @@ public class EmulatorController {
     public void    forceStopApp(String i, String pkg)     { requireBackend(); backend.forceStopApp(i, pkg); }
     public void    sendGameToBackground(String i)         { requireBackend(); backend.sendGameToBackground(i); }
     public boolean isRunning(String i)                    { requireBackend(); return backend.isRunning(i); }
+    public String  reportedEmulatorState(String i)        { requireBackend(); return backend.reportedState(i); }
+
+    /**
+     * Force-closes the instance's own process after a launch did not start it, for example when
+     * MuMu stays in {@code stopping} and ignores {@code launch_player}. True when it is gone.
+     */
+    public boolean forceCloseEmulator(String i) {
+        requireBackend();
+        try {
+            return backend.forceStopEmulator(i);
+        } finally {
+            backend.invalidateAllCaches(i);
+        }
+    }
     public boolean isPackageRunning(String i, String pkg) { requireBackend(); return backend.isPackageRunning(i, pkg); }
     public void    restartAdbServer()                     { requireBackend(); backend.restartAdb(); }
     public boolean performAdbHealthCheck(String i)        { requireBackend(); return backend.performAdbHealthCheck(i); }
