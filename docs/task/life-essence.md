@@ -24,7 +24,16 @@ retry policy. The weekly scroll and the Like action run only after a clean
 finish. The free scroll follows the Marketplace weekly cycle (`Refreshes In:
 Nd …`). A Marketplace page that shows that multi-day refresh banner and no
 free-scroll tile is already claimed for the week: persist the next Monday
-reset and do not climb the short unknown-offer retry ladder.
+reset and do not climb the short unknown-offer retry ladder. The Life Essence
+Shop / Mark of Revival Shop sub-tab row (2026-12-18 frame) pushed that banner to
+y 303-322; the single-line OCR band must not include the sub-tab label above it.
+The player confirmed the unclaimed free scroll appears in the top rows without
+scrolling, so its absence from the first screen is meaningful.
+The Marketplace reopens on the last sub-tab used. The Mark of Revival Shop has
+neither the banner nor the free scroll, and its paid treasure maps must never be
+taken for the offer, so the routine selects the Life Essence Shop sub-tab first
+and confirms its light-blue pill before reading anything. If two taps do not
+select it, the outcome stays unknown.
 
 Alliance Life Essence caring is a separate routine: it spends up to three
 daily assists on other members' islands, then schedules the reset. Before
