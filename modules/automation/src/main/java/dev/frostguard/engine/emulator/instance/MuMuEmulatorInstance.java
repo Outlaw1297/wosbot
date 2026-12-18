@@ -1,5 +1,7 @@
 package dev.frostguard.engine.emulator.instance;
 
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
 import dev.frostguard.engine.emulator.BoundedProcessRunner;
 import dev.frostguard.engine.emulator.EmulatorInstance;
 import org.slf4j.Logger;
@@ -10,6 +12,10 @@ import java.nio.file.Path;
 import java.nio.file.Paths;
 import java.time.Duration;
 import java.util.List;
+import java.util.Locale;
+import java.util.OptionalLong;
+import java.util.Set;
+import java.util.concurrent.TimeUnit;
 
 /**
  * Controls MuMu Player emulator instances through the {@code MuMuManager.exe}
@@ -25,6 +31,16 @@ public class MuMuEmulatorInstance extends EmulatorInstance {
     private static final Duration STATE_PROBE_TIMEOUT = Duration.ofSeconds(5);
     private static final Duration ACTION_TIMEOUT = Duration.ofSeconds(45);
     private static final String RUNNING_TOKEN = "state=start_finished";
+    private static final Duration INFO_TIMEOUT = Duration.ofSeconds(10);
+    private static final Duration FORCE_EXIT_WAIT = Duration.ofSeconds(10);
+    private static final ObjectMapper JSON = new ObjectMapper();
+    /**
+     * Per-instance processes that {@code MuMuManager info} reports as {@code pid}. The shared
+     * multi-instance window ({@code MuMuNxMain.exe}) is deliberately absent: closing it would
+     * stop every instance.
+     */
+    private static final Set<String> INSTANCE_PROCESS_NAMES =
+            Set.of("mumunxdevice.exe", "mumuplayer.exe", "mumuvmmheadless.exe");
 
     public MuMuEmulatorInstance(String executablePath) {
         super(executablePath);
@@ -65,7 +81,96 @@ public class MuMuEmulatorInstance extends EmulatorInstance {
         return false;
     }
 
+    /**
+     * A hung instance keeps reporting {@code start_finished} after {@code shutdown_player}.
+     * Close the process that {@code MuMuManager info} names for this instance, and only
+     * when its executable is a MuMu instance process.
+     */
+    @Override
+    protected boolean forceStopEmulator(String identifier) {
+        OptionalLong pid;
+        try {
+            BoundedProcessRunner.ProcessResult result = BoundedProcessRunner.run(
+                    buildInfoProcess(identifier), INFO_TIMEOUT);
+            if (result.timedOut() || result.exitCode() != 0) {
+                log.error("MuMu info for instance {} failed (timedOut={}, exit={}); cannot force-close it",
+                        identifier, result.timedOut(), result.exitCode());
+                return false;
+            }
+            pid = instancePid(result.output(), identifier);
+        } catch (InterruptedException ie) {
+            Thread.currentThread().interrupt();
+            return false;
+        } catch (IOException ioe) {
+            log.error("Cannot query MuMu info for instance {}", identifier, ioe);
+            return false;
+        }
+        if (pid.isEmpty()) {
+            log.error("MuMu info named no running process for instance {}; cannot force-close it", identifier);
+            return false;
+        }
+        ProcessHandle handle = ProcessHandle.of(pid.getAsLong()).orElse(null);
+        if (handle == null || !handle.isAlive()) {
+            log.warn("MuMu instance {} process {} has already exited", identifier, pid.getAsLong());
+            return true;
+        }
+        String command = handle.info().command().orElse("");
+        if (!isInstanceProcess(command)) {
+            log.error("Refusing to force-close pid {} for MuMu instance {}: '{}' is not a MuMu instance process",
+                    pid.getAsLong(), identifier, command);
+            return false;
+        }
+        log.warn("Force-closing MuMu instance {} process {} ({})", identifier, pid.getAsLong(), command);
+        if (!handle.destroyForcibly()) {
+            log.error("Windows refused to close MuMu instance {} process {}", identifier, pid.getAsLong());
+            return false;
+        }
+        try {
+            handle.onExit().get(FORCE_EXIT_WAIT.toSeconds(), TimeUnit.SECONDS);
+            return true;
+        } catch (InterruptedException ie) {
+            Thread.currentThread().interrupt();
+            return false;
+        } catch (Exception notYet) {
+            return !handle.isAlive();
+        }
+    }
+
+    /**
+     * Reads {@code pid} from {@code MuMuManager info -v <index>} output for a started
+     * instance; the index must match so another instance is never closed.
+     */
+    static OptionalLong instancePid(String infoJson, String identifier) {
+        try {
+            JsonNode root = JSON.readTree(infoJson == null ? "" : infoJson.substring(Math.max(0, infoJson.indexOf('{'))));
+            if (root == null || !identifier.equals(root.path("index").asText())
+                    || !root.path("is_process_started").asBoolean(false)) {
+                return OptionalLong.empty();
+            }
+            long pid = root.path("pid").asLong(0);
+            return pid > 0 ? OptionalLong.of(pid) : OptionalLong.empty();
+        } catch (IOException malformed) {
+            return OptionalLong.empty();
+        }
+    }
+
+    static boolean isInstanceProcess(String command) {
+        if (command == null || command.isBlank()) {
+            return false;
+        }
+        int slash = Math.max(command.lastIndexOf('\\'), command.lastIndexOf('/'));
+        String name = command.substring(slash + 1).trim().toLowerCase(Locale.ROOT);
+        return INSTANCE_PROCESS_NAMES.contains(name);
+    }
+
     // ── internal helpers ─────────────────────────────────────────────
+
+    private ProcessBuilder buildInfoProcess(String instanceId) {
+        ProcessBuilder pb = new ProcessBuilder(List.of(
+                resolveManagerBinary().toString(), "info", "-v", instanceId));
+        pb.directory(Paths.get(consolePath).getParent().toFile());
+        return pb;
+    }
 
     private Path resolveManagerBinary() {
         return Paths.get(consolePath, "MuMuManager.exe");
