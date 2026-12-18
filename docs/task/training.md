@@ -3,7 +3,9 @@
 Training locates each camp by its City sidebar icon. The list keeps its scroll
 position between visits, and hidden completed rows move the remaining rows up,
 so a camp has no fixed box. A missing icon leaves that queue unknown. Training
-does not read or tap a remembered position.
+does not read or tap a remembered position. The row's text box ends 28 px below
+the icon center so it keeps the descenders of the orange `Upgrading` state;
+at 25 px OCR read `Uparading` and the upgrading camp stayed unknown.
 
 When a camp row reads `Upgrading`, the same City sidebar can show that camp's
 construction countdown in a Building Queue row titled `<Troop> Camp Upgrading`.
@@ -25,6 +27,7 @@ goes to Miker2k, who created them:
 
 Saved-frame coverage uses
 `modules/tasks/src/test/resources/city/building-queue-day-timer-20261215.png`,
-`training-camp-upgrading-20261215.png`, and
-`training-sidebar-scrolled-20261215.png`. Live overnight confirmation remains
+`training-camp-upgrading-20261215.png`,
+`training-sidebar-scrolled-20261215.png`, and
+`training-sidebar-lancer-upgrading-20261216.png`. Live overnight confirmation remains
 outstanding.
