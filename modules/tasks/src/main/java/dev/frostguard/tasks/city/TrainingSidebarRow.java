@@ -23,9 +23,13 @@ final class TrainingSidebarRow {
 
     private static final int TEXT_LEFT_X = 161;
     private static final int TEXT_RIGHT_X = 289;
-    /** The row name sits above the icon center and the state or timer below it. */
+    /**
+     * The row name sits above the icon center and the state or timer below it.
+     * The orange "Upgrading" descenders reach 26 px below the icon center; a box
+     * ending at 25 px cut the g tails and OCR read "Uparading" (2026-12-16 frame).
+     */
     private static final int TEXT_ABOVE_ICON_CENTER = 15;
-    private static final int TEXT_BELOW_ICON_CENTER = 25;
+    private static final int TEXT_BELOW_ICON_CENTER = 28;
     private static final int FRAME_MAX_Y = 1279;
 
     private TrainingSidebarRow() {

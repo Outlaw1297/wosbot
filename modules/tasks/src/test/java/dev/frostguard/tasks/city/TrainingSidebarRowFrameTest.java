@@ -34,11 +34,14 @@ import dev.frostguard.vision.ocr.OcrException;
  * The 2026-12-15 frame is a live City sidebar left scrolled so Building Queue is
  * off the top; everything outside the sidebar list is blacked out. The 2026-12-09
  * frame shows research rows where the removed fixed camp boxes used to read.
+ * The 2026-12-16 frame is a live sidebar, reduced to its list, whose Lancer camp
+ * was upgrading; the former box cut its "Upgrading" descenders.
  */
 class TrainingSidebarRowFrameTest {
 
     private static final String SCROLLED = "/city/training-sidebar-scrolled-20261215.png";
     private static final String TIMERS_ONLY = "/city/training-sidebar-timers-20261209.png";
+    private static final String LANCER_UPGRADING = "/city/training-sidebar-lancer-upgrading-20261216.png";
 
     @BeforeAll
     static void loadOpenCv() throws IOException {
@@ -65,6 +68,23 @@ class TrainingSidebarRowFrameTest {
 
         assertEquals(Duration.ofHours(2).plusMinutes(26).plusSeconds(54), timer(frame, lancer));
         assertEquals(Duration.ofHours(9).plusMinutes(30).plusSeconds(50), timer(frame, marksman));
+    }
+
+    @Test
+    void upgradingCampRowKeepsItsDescendersInTheTextArea() throws IOException, OcrException {
+        byte[] png = bytes(LANCER_UPGRADING);
+        RawImageData frame = rgbaFrame(png);
+
+        AreaData lancer = rowText(png, SidebarDestination.LANCER_CAMP);
+        String lancerState = OcrEngine.recognizeText(
+                frame, lancer.topLeft(), lancer.bottomRight(), LeftMenuTextSettings.ORANGE_SETTINGS);
+        assertTrue(lancerState.toLowerCase(Locale.ROOT).contains("upgrad"),
+                () -> "Lancer row should read Upgrading, got '" + lancerState + "'");
+
+        assertEquals(Duration.ofHours(3).plusMinutes(50).plusSeconds(51),
+                timer(frame, rowText(png, SidebarDestination.INFANTRY_CAMP)));
+        assertEquals(Duration.ofHours(3).plusMinutes(51).plusSeconds(52),
+                timer(frame, rowText(png, SidebarDestination.MARKSMAN_CAMP)));
     }
 
     @Test
