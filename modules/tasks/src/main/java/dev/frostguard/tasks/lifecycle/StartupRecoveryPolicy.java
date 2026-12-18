@@ -11,6 +11,16 @@ final class StartupRecoveryPolicy {
     /** Chief Profile blocked by an overlay or unreadable OCR; yield the slot briefly. */
     static final Duration CHARACTER_VERIFY_COOLDOWN = Duration.ofMinutes(5);
     static final int CHARACTER_VERIFY_ATTEMPTS = 3;
+    /**
+     * Healthy MuMu boots on the reference PC reported running 11-47 s after one launch
+     * (17 Dec 2026). Resending the launch every poll did nothing while MuMu stayed in
+     * {@code stopping} for 11 hours, so one launch gets this whole window.
+     */
+    static final int EMULATOR_LAUNCH_POLLS = 18;
+    static final long EMULATOR_LAUNCH_POLL_MS = 10_000;
+    /** The second launch follows a forced close of the instance's process. */
+    static final int MAX_EMULATOR_LAUNCHES = 2;
+    static final Duration EMULATOR_START_COOLDOWN = Duration.ofMinutes(15);
 
     private StartupRecoveryPolicy() {
     }

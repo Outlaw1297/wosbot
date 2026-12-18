@@ -33,16 +33,12 @@ public class SkipTutorialRoutine extends DelayedTask {
     private void ensureEmulatorRunning() {
         logInfo("Checking emulator status...");
 
-        while (!isStarted) {
-            if (emuManager.isRunning(EMULATOR_NUMBER)) {
-                isStarted = true;
-                logInfo("Emulator is running.");
-            } else {
-                logInfo("Emulator not found. Attempting to start it...");
-                emuManager.launchEmulator(EMULATOR_NUMBER);
-                logInfo("Waiting 10 seconds before checking again.");
-                sleepTask(10000); // Wait for emulator to start
-            }
+        if (!isStarted) {
+            new EmulatorStartup(EmulatorStartup.Emulator.of(emuManager, EMULATOR_NUMBER), EMULATOR_NUMBER,
+                    profile.getName(), EmulatorStartup.Log.of(this), this::sleepTask, this::checkPreemption)
+                    .ensureRunning();
+            isStarted = true;
+            logInfo("Emulator is running.");
         }
     }
 
