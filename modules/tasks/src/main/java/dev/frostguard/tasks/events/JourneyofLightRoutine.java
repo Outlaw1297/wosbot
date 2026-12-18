@@ -45,13 +45,13 @@ public class JourneyofLightRoutine extends DelayedTask {
      * Queue countdown glyphs are white on dark card fills. Isolation helps, but
      * the slender colon/digits also OCR without isolation when the band is tight.
      */
-    private static final OcrSettingsData QUEUE_TIMER_SETTINGS = OcrSettingsData.assembler()
+    static final OcrSettingsData QUEUE_TIMER_SETTINGS = OcrSettingsData.assembler()
             .textLayout(OcrSettingsData.TextLayout.SINGLE_LINE)
             .charWhitelist("0123456789:")
             .isolateForeground(true)
             .targetColor(java.awt.Color.WHITE)
             .build();
-    private static final OcrSettingsData QUEUE_TIMER_FALLBACK_SETTINGS = OcrSettingsData.assembler()
+    static final OcrSettingsData QUEUE_TIMER_FALLBACK_SETTINGS = OcrSettingsData.assembler()
             .textLayout(OcrSettingsData.TextLayout.SINGLE_LINE)
             .charWhitelist("0123456789:")
             .build();
@@ -219,7 +219,7 @@ public class JourneyofLightRoutine extends DelayedTask {
                 2,
                 150L,
                 QUEUE_TIMER_FALLBACK_SETTINGS,
-                GameTimeUtils::isAcceptedFormat,
+                JourneyOfLightLayout::isQueueTimer,
                 text -> LocalDateTime.now().plus(GameTimeUtils.parseDuration(text)));
         if (plain != null) {
             return plain;
@@ -230,7 +230,7 @@ public class JourneyofLightRoutine extends DelayedTask {
                 2,
                 150L,
                 QUEUE_TIMER_SETTINGS,
-                GameTimeUtils::isAcceptedFormat,
+                JourneyOfLightLayout::isQueueTimer,
                 text -> LocalDateTime.now().plus(GameTimeUtils.parseDuration(text)));
     }
 
