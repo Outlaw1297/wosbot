@@ -128,6 +128,9 @@ public final class CommonGameAreas {
     // When the Marching queue is expanded it can cover Quick Access and this handle; collapse first.
     public static final AreaData LEFT_MENU_TRIGGER        = region(6, 546, 16, 554);
     public static final AreaData MARCH_PANEL_HEADER_AREA  = region(15, 300, 300, 370);
+    // "Marching N/N" row of the World march panel in December 2026 frames. The panel is
+    // translucent, so header and caret templates score about 30%; read this band instead.
+    public static final AreaData MARCH_PANEL_COUNT_ROW    = region(40, 222, 270, 254);
     public static final AreaData MARCH_PANEL_COLLAPSE_AREA = region(18, 305, 80, 355);
     public static final AreaData LEFT_MENU_CITY_TAB       = region(9, 246, 146, 293);
     public static final AreaData LEFT_MENU_WILDERNESS_TAB = region(155, 246, 293, 293);

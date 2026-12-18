@@ -28,6 +28,11 @@ public final class CommonOCRSettings {
                     .allowedGlyphs(LATIN_LETTERS)
                     .build();
 
+    // World march panel header "Marching 6/6": white text over a translucent panel.
+    public static final OcrSettingsData MARCH_PANEL_HEADER_SETTINGS =
+            buildConfig("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789/ ",
+                    true, 255, 255, 255, TextLayout.SINGLE_LINE);
+
     // Island Marketplace banner: "Refreshes In: 6d 00:05:56"
     public static final OcrSettingsData MARKETPLACE_REFRESH_SETTINGS =
             buildConfig("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789: ",

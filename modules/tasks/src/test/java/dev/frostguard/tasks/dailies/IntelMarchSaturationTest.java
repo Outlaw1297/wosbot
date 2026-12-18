@@ -15,6 +15,15 @@ class IntelMarchSaturationTest {
     }
 
     @Test
+    void recognizesTheMarchingHeaderOnlyWithItsWord() {
+        assertTrue(IntelligenceRoutine.isMarchingHeader("Marching 6/6"));
+        assertTrue(IntelligenceRoutine.isMarchingHeader("Marching 2 / 2"));
+        assertFalse(IntelligenceRoutine.isMarchingHeader("6/6"));
+        assertFalse(IntelligenceRoutine.isMarchingHeader("Ref"));
+        assertFalse(IntelligenceRoutine.isMarchingHeader(null));
+    }
+
+    @Test
     void rejectsPartialOrMissingCounts() {
         assertFalse(IntelligenceRoutine.isSaturatedMarchHeader("Marching 3/6"));
         assertFalse(IntelligenceRoutine.isSaturatedMarchHeader("Gathering Meat"));
