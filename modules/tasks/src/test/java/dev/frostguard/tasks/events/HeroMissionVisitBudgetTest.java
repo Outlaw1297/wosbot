@@ -7,6 +7,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import java.nio.file.Files;
 import java.time.Clock;
 import java.time.Instant;
+import java.time.LocalDateTime;
 import java.time.ZoneId;
 import java.util.Map;
 
@@ -37,6 +38,23 @@ class HeroMissionVisitBudgetTest {
             store.close();
         }
         Files.deleteIfExists(database);
+    }
+
+    @Test
+    void retriesInFiveMinutesUnlessTheUtcResetComesFirst() {
+        ZoneId denver = ZoneId.of("America/Denver");
+        HeroMissionVisitBudget midday = new HeroMissionVisitBudget(
+                streaks, 77L, Clock.fixed(Instant.parse("2026-12-17T19:00:00Z"), denver));
+        assertEquals(LocalDateTime.of(2026, 12, 17, 12, 5),
+                midday.recordFailure(HeroMissionVisitBudget.FailureKind.PROGRESS).nextVisit());
+
+        // 23:57:49 UTC: five minutes later is past the reset, so the reset itself wins.
+        HeroMissionVisitBudget nearReset = new HeroMissionVisitBudget(
+                streaks, 78L, Clock.fixed(Instant.parse("2026-12-17T23:57:49Z"), denver));
+        HeroMissionVisitBudget.Decision decision = nearReset.recordFailure(HeroMissionVisitBudget.FailureKind.PROGRESS);
+        assertEquals(1, decision.attempt());
+        assertFalse(decision.exhausted());
+        assertEquals(LocalDateTime.of(2026, 12, 17, 17, 0), decision.nextVisit());
     }
 
     @Test

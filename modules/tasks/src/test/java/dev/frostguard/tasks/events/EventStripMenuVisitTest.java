@@ -7,7 +7,10 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.io.IOException;
 import java.nio.file.Files;
+import java.time.Clock;
+import java.time.Instant;
 import java.time.LocalDateTime;
+import java.time.ZoneId;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
@@ -53,19 +56,18 @@ class EventStripMenuVisitTest {
 
     @Test
     void heroMissionProgressFailuresUseTheirOwnThreeVisitBudget() {
-        HeroProbe probe = new HeroProbe();
+        // A fixed midday clock: with the system clock this failed whenever a run fell
+        // in the five minutes before the UTC reset, where the retry is capped at the reset.
+        Clock midday = Clock.fixed(Instant.parse("2026-12-17T19:00:00Z"), ZoneId.of("America/Denver"));
+        LocalDateTime now = LocalDateTime.now(midday);
+        LocalDateTime utcReset = LocalDateTime.of(2026, 12, 17, 17, 0);
+        HeroProbe probe = new HeroProbe(midday);
         for (int attempt = 1; attempt <= 3; attempt++) {
             probe.recordProgressFailure();
-            if (attempt < 3) {
-                assertTrue(probe.scheduledAt().isAfter(LocalDateTime.now().plusMinutes(4)));
-                assertTrue(probe.scheduledAt().isBefore(LocalDateTime.now().plusMinutes(6)));
-            } else {
-                assertEquals(probe.rest(), probe.scheduledAt());
-            }
+            assertEquals(attempt < 3 ? now.plusMinutes(5) : utcReset, probe.scheduledAt());
             assertTrue(probe.warning().contains("progress attempt " + attempt + "/3"));
             assertEquals(attempt == 3, probe.warning().contains("snapshot=test"));
         }
-        assertEquals(probe.rest(), probe.scheduledAt());
     }
 
     @Test
@@ -158,11 +160,15 @@ class EventStripMenuVisitTest {
         private int menuOpenCount;
         private HeroMissionProgressBar.State progress = HeroMissionProgressBar.State.IN_PROGRESS;
         private final List<String> actionOrder = new ArrayList<>();
-        private final HeroMissionVisitBudget budget = new HeroMissionVisitBudget(
-                new MemoryStreakRepository(), 1L, java.time.Clock.systemDefaultZone());
+        private final HeroMissionVisitBudget budget;
 
         private HeroProbe() {
+            this(Clock.systemDefaultZone());
+        }
+
+        private HeroProbe(Clock budgetClock) {
             super(account(), TpDailyTaskEnum.EVENT_HERO_MISSION);
+            budget = new HeroMissionVisitBudget(new MemoryStreakRepository(), 1L, budgetClock);
         }
 
         @Override
