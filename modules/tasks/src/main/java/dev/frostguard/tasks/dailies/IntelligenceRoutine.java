@@ -9,7 +9,6 @@ import dev.frostguard.api.domain.ImageSearchResultData;
 import dev.frostguard.api.domain.MarchResourceType;
 import dev.frostguard.api.domain.MarchSlotState;
 import dev.frostguard.api.domain.PointData;
-import dev.frostguard.api.domain.RawImageData;
 import dev.frostguard.api.domain.TaskStateData;
 import dev.frostguard.engine.helper.TemplateSearchHelper.SearchConfig;
 import dev.frostguard.engine.helper.DeploymentHelper;
@@ -118,6 +117,9 @@ private static final MarchQueueRegion[] MARCH_QUEUE_REGIONS = {
 
 private boolean marchQueueLimitReached;
 
+/** Set when the march panel showed a full queue after Attack; no slot frees before it. */
+private LocalDateTime marchQueueFullUntil;
+
 private boolean autoJoinDisabledForIntel;
 
 private boolean recallGatherTroopsFlow;
@@ -207,6 +209,7 @@ public IntelligenceRoutine(AccountDescriptor profile, TpDailyTaskEnum tpTask) {
 		intelPatternPreference.reset();
 		triedMarkers.reset();
 		viewMissSnapshotTaken = false;
+		marchQueueFullUntil = null;
 
 		try {
 
@@ -284,7 +287,8 @@ public IntelligenceRoutine(AccountDescriptor profile, TpDailyTaskEnum tpTask) {
 		int individualMarkers = 0;
 		while (processingTask) {
 			releaseElapsedIntelMarchesFlow();
-			marchQueueLimitReached = !marchesAvailable.available() || intelMarchesRemaining <= 0;
+			marchQueueLimitReached = !marchesAvailable.available() || intelMarchesRemaining <= 0
+					|| marchQueueFullFlow();
 
 			IntelPass pass = drainExecuteAndClaim();
 			if (pass == IntelPass.STOP) {
@@ -1293,7 +1297,8 @@ private void manageRescheduling(boolean anyIntelProcessed, boolean nonBeastIntel
 
 		intelScreenHelper.ensureOnIntelScreen();
 		releaseElapsedIntelMarchesFlow();
-		marchQueueLimitReached = !marchesAvailable.available() || intelMarchesRemaining <= 0;
+		marchQueueLimitReached = !marchesAvailable.available() || intelMarchesRemaining <= 0
+				|| marchQueueFullFlow();
 		boolean nonMarchBoundMissionAvailable = hasNonMarchBoundIntelMissionAvailableFlow();
 		boolean missionsStillAvailable = nonMarchBoundMissionAvailable || hasMarchBoundIntelMissionAvailableFlow();
 		boolean onlyMarchBoundMissionsLeft = missionsStillAvailable && !nonMarchBoundMissionAvailable;
@@ -1341,7 +1346,30 @@ private void manageRescheduling(boolean anyIntelProcessed, boolean nonBeastIntel
 	private LocalDateTime resolveMarchReturnWaitTimeFlow(MarchesAvailable marchesAvailable) {
 		LocalDateTime now = LocalDateTime.now();
 		LocalDateTime queueRelease = marchesAvailable == null ? null : marchesAvailable.rescheduleTo();
+		if (queueRelease == null) {
+			queueRelease = marchQueueFullUntil;
+		}
 		return IntelMarchAvailabilityPolicy.resolveNextRelease(now, queueRelease, intelBeastReturnTimes);
+	}
+
+	private boolean marchQueueFullFlow() {
+		return marchQueueFullUntil != null && marchQueueFullUntil.isAfter(LocalDateTime.now());
+	}
+
+	/**
+	 * Attack opens no Deploy screen while every march is out, and the game shows no popup.
+	 * Read the whole queue so beasts wait for the first possible release, and keep the run
+	 * going for Survivor and Journey missions, which need no march.
+	 */
+	private void deferBeastsForFullMarchQueueFlow(String marchHeader) {
+		List<MarchSlotState> slots = marchHelper.readMarchQueue();
+		java.time.Duration wait = IntelMarchAvailabilityPolicy.fullQueueRetry(slots);
+		marchQueueFullUntil = LocalDateTime.now().plus(wait);
+		marchQueueLimitReached = true;
+		logInfo(routineLogIntelligenceLine("Wilderness march panel shows a full queue ('" + marchHeader
+				+ "') after Attack. Beasts wait until " + marchQueueFullUntil.format(DATETIME_FORMATTER)
+				+ " (" + IntelMarchAvailabilityPolicy.describeFullQueueRetry(slots) + ")."));
+		intelScreenHelper.returnToIntelFromWilderness();
 	}
 
 	private void releaseElapsedIntelMarchesFlow() {
@@ -1737,12 +1765,7 @@ private void handleBeast(ImageSearchResultData beast) {
 			}
 			String marchHeader = readMarchPanelHeaderOcr();
 			if (isSaturatedMarchHeader(marchHeader)) {
-				logInfo(routineLogIntelligenceLine(
-						"Wilderness march panel shows a full queue ('" + marchHeader
-								+ "') after Deploy miss. Retrying in 5 minutes."));
-				reschedule(LocalDateTime.now().plusMinutes(5));
-				marchQueueLimitReached = true;
-				processingTask = false;
+				deferBeastsForFullMarchQueueFlow(marchHeader);
 				return;
 			}
 			FormationConfirmationDialog.Evidence formation =
@@ -1910,45 +1933,34 @@ private void handleBeast(ImageSearchResultData beast) {
 	}
 
 	/**
-	 * Expanded World marches put "Marching N/N" above the old
-	 * {@link CommonGameAreas#MARCH_PANEL_HEADER_AREA} (y≈300). Locate the header
-	 * template in the left strip first, then OCR around that hit.
+	 * Reads the World march panel's "Marching N/N" row. The current panel sits in
+	 * {@link CommonGameAreas#MARCH_PANEL_COUNT_ROW}; older layouts put it in
+	 * {@link CommonGameAreas#MARCH_PANEL_HEADER_AREA}. Returns "" when neither band
+	 * holds a Marching count.
 	 */
 	private String readMarchPanelHeaderOcr() {
 		try {
-			RawImageData frame = emuManager.captureScreen(EMULATOR_NUMBER);
-			PointData ocrTopLeft = CommonGameAreas.MARCH_PANEL_HEADER_AREA.topLeft();
-			PointData ocrBottomRight = CommonGameAreas.MARCH_PANEL_HEADER_AREA.bottomRight();
-			if (frame != null) {
-				ImageSearchResultData header = emuManager.locatePattern(
-						EMULATOR_NUMBER,
-						frame,
-						TemplatesEnum.MARCHES_AREA_HEADER,
-						new PointData(0, 160),
-						new PointData(320, 400),
-						85.0);
-				if (header != null && header.isFound() && header.getPoint() != null) {
-					int x = header.getPoint().getX();
-					int y = header.getPoint().getY();
-					ocrTopLeft = new PointData(Math.max(0, x - 10), Math.max(0, y - 24));
-					ocrBottomRight = new PointData(Math.min(719, x + 220), Math.min(1279, y + 48));
-				} else {
-					// High expanded panels: OCR the whole left strip used for collapse.
-					ocrTopLeft = new PointData(0, 160);
-					ocrBottomRight = new PointData(320, 370);
+			emuManager.captureScreen(EMULATOR_NUMBER);
+			for (AreaData band : new AreaData[] {
+					CommonGameAreas.MARCH_PANEL_COUNT_ROW, CommonGameAreas.MARCH_PANEL_HEADER_AREA }) {
+				String text = emuManager.readText(EMULATOR_NUMBER, band.topLeft(), band.bottomRight(),
+						CommonOCRSettings.MARCH_PANEL_HEADER_SETTINGS, true);
+				if (isMarchingHeader(text)) {
+					return text.trim();
 				}
 			}
-			// Marching N/N needs digits; letter-only button OCR drops the counts.
-			String text = emuManager.readText(
-					EMULATOR_NUMBER,
-					ocrTopLeft,
-					ocrBottomRight,
-					CommonOCRSettings.COUNT_TEXT_SETTINGS,
-					true);
-			return text == null ? "" : text.trim();
 		} catch (Exception ignored) {
-			return "";
+			// An unreadable header leaves the Deploy miss unexplained; the caller logs it.
 		}
+		return "";
+	}
+
+	private static final java.util.regex.Pattern MARCHING_HEADER =
+			java.util.regex.Pattern.compile("(?i)arch\\w*\\s*(\\d{1,2})\\s*/\\s*(\\d{1,2})");
+
+	/** True for a "Marching N/N" read; a bare fraction elsewhere on the map is not the header. */
+	static boolean isMarchingHeader(String text) {
+		return text != null && MARCHING_HEADER.matcher(text).find();
 	}
 
 	/**

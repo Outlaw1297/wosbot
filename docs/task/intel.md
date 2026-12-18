@@ -67,10 +67,22 @@ Intel Beast deployment follows these constraints:
   several seconds before recording a miss; keep a
   `intel/deploy-missing-after-attack` snapshot on that miss;
 - a Deploy miss with Wilderness `Marching N/N` saturated is a full queue, not an
-  unknown miss. Locate `MARCHES_AREA_HEADER` in `(0,160)`–`(320,400)` then OCR
-  around that hit — the legacy `(15,300)`–`(300,370)` box sits below many
-  expanded panels. Fixture:
-  `modules/tasks/src/test/resources/intel/deploy-missing-marching-full-20261214.png`;
+  unknown miss. The game shows no popup then. Read `MARCH_PANEL_COUNT_ROW`
+  `(40,222)`–`(270,254)` with white single-line OCR, then the legacy
+  `(15,300)`–`(300,370)` box; only a read containing the word `Marching` counts.
+  The panel is translucent, so `MARCHES_AREA_HEADER` and the collapse-caret
+  templates score about 30% there and are not used. On 293 saved misses from
+  13–17 December 2026 the band read 282 full queues and 11 with a free slot;
+  before it, no logged miss produced a `Marching` read (213 of about 250 were
+  empty), so every full queue was an unknown miss retried in 5 minutes;
+- on a full queue, read the March Queue and hold Beasts until the earliest
+  possible release: a returning march's countdown, or a gathering march's work
+  countdown as a lower bound. Clamp to 1–60 minutes; any slot without such a
+  countdown, an idle slot, or an unreadable queue falls back to 5 minutes.
+  Survivor and Journey missions continue in the same run. Fixtures in
+  `modules/tasks/src/test/resources/intel/`: `march-panel-full-6of6-20261216.png`,
+  `march-panel-full-2of2-20261216.png`, `march-panel-free-slot-5of6-20261215.png`,
+  and `deploy-missing-marching-full-20261214.png`;
 - treat the shared deployment signals for no troops, red stamina cost, a full
   March Queue, same-target rejection, or missing deploy confirmation as a
   failed attempt without deducting stamina;
