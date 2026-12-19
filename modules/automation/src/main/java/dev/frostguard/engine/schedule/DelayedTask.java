@@ -76,6 +76,7 @@ public abstract class DelayedTask implements Runnable, Delayed, StaminaWaitSched
     private ProfileContextLogger logger;
     protected int currentOcrFailures = 0;
     private volatile boolean debugBreakHeld;
+    private final TaskRunWarnings runWarnings = new TaskRunWarnings();
 
     // ── OCR providers ───────────────────────────────────────────────
     protected BotOcrEngine provider;
@@ -497,7 +498,13 @@ public abstract class DelayedTask implements Runnable, Delayed, StaminaWaitSched
         reportWarning(message, false);
     }
 
+    /** Warnings and errors logged since the queue started the current run. */
+    TaskRunWarnings runWarnings() {
+        return runWarnings;
+    }
+
     private void reportWarning(String message, boolean pauseQueue) {
+        runWarnings.record(message);
         String line = pinpoint(message);
         String snapshot = pauseQueue ? prepareDebugBreakSnapshot("warning", message) : "";
         if (!snapshot.isBlank()) {
@@ -512,6 +519,7 @@ public abstract class DelayedTask implements Runnable, Delayed, StaminaWaitSched
     }
 
     public void logError(String message) {
+        runWarnings.record(message);
         String line = pinpoint(message);
         String snapshot = prepareDebugBreakSnapshot("error", message);
         if (!snapshot.isBlank()) {
@@ -524,6 +532,7 @@ public abstract class DelayedTask implements Runnable, Delayed, StaminaWaitSched
     }
 
     public void logError(String message, Throwable t) {
+        runWarnings.record(message);
         String line = pinpoint(message);
         String snapshot = prepareDebugBreakSnapshot("error", message);
         if (!snapshot.isBlank()) {

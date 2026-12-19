@@ -23,6 +23,7 @@
         <class>dev.frostguard.data.entity.ProfileBuilding</class>
         <class>dev.frostguard.data.entity.ProfileTag</class>
         <class>dev.frostguard.data.entity.TaskFailureStreak</class>
+        <class>dev.frostguard.data.entity.TaskRunRecord</class>
 
         <exclude-unlisted-classes>true</exclude-unlisted-classes>
         <shared-cache-mode>NONE</shared-cache-mode>
