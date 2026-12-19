@@ -45,7 +45,11 @@ final class TrainingTierSelector {
                      TrainingTierBarReader.Reading failedPage) {
     }
 
-    static final int MAX_PAGES = 6;
+    /*
+     * From the higher-tier end (T8-T12 visible) seven one-card steps reach T1-T5. Touch slop can shorten a
+     * drag, so a few extra pages are allowed before PAGE_LIMIT.
+     */
+    static final int MAX_PAGES = 10;
 
     private TrainingTierSelector() {}
 

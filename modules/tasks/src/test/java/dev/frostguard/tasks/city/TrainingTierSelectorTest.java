@@ -59,6 +59,19 @@ class TrainingTierSelectorTest {
     }
 
     @Test
+    void oneCardStepsWalkFromT12DownToALowAccountsHighestTier() {
+        FakeBar bar = new FakeBar(Set.of(12, 11, 10, 9, 8, 7, 6, 5, 4, 3),
+                page(8, 12), page(7, 11), page(6, 10), page(5, 9), page(4, 8), page(3, 7), page(2, 6), page(1, 5));
+
+        TrainingTierSelector.Selection selection = TrainingTierSelector.findHighestUnlocked(bar);
+
+        assertEquals(SELECTED, selection.outcome());
+        assertEquals(2, selection.tier().getAsInt());
+        assertEquals(6, bar.steps);
+        assertEquals(List.of(12, 11, 10, 9, 8, 7, 6, 5, 4, 3, 2), bar.probed, "each tier is tapped once");
+    }
+
+    @Test
     void reportsUnreadableBarWithoutTappingAnyCard() {
         FakeBar bar = new FakeBar(Set.of(), TrainingTierBarReader.Reading.EMPTY);
 
