@@ -43,7 +43,11 @@ public class NavigationHelper {
     private static final PointData DEALS_TAB_BAR_TOP_LEFT = new PointData(0, 80);
     private static final PointData DEALS_TAB_BAR_BOTTOM_RIGHT = new PointData(720, 190);
     // Deals uses the same Instant-ignored carousel behavior as Events.
-    static final AreaData DEALS_TAB_STRIP_AREA = area(0, 80, 720, 210);
+    // Edge detection compares only the tab row. Below y=185 the selected tab's
+    // page shows through, and animated pages such as Journey of Light change
+    // thousands of pixels between swipes, so a stopped strip never looked
+    // stable and every rewind spent its whole swipe budget.
+    static final AreaData DEALS_TAB_STRIP_AREA = area(0, 80, 720, 185);
     static final PointData DEALS_TAB_LEFT_FROM = new PointData(220, 120);
     static final PointData DEALS_TAB_LEFT_TO = new PointData(340, 120);
     static final PointData DEALS_TAB_RIGHT_FROM = new PointData(500, 143);
