@@ -51,6 +51,24 @@ class TrainingTierPatternEvidenceTest {
                 "Detected tiers should preserve their visible order");
     }
 
+    @Test
+    void probeStepMovesTheBarByLessThanOneMeasuredCard() throws IOException {
+        byte[] frame = resource("/training/marksman-t6-promotable-20260727.png");
+
+        int t6 = locate(frame, TRAINING_MARKSMAN_T6).getPoint().getX();
+        int t7 = locate(frame, TRAINING_MARKSMAN_T7).getPoint().getX();
+        int t8 = locate(frame, TRAINING_MARKSMAN_T8).getPoint().getX();
+        int narrowestPitch = Math.min(t7 - t6, t8 - t7);
+        int widestPitch = Math.max(t7 - t6, t8 - t7);
+        int stepPx = TrainingTroopTierBar.probeStepTowardLowerTo().getX()
+                - TrainingTroopTierBar.probeStepTowardLowerFrom().getX();
+
+        assertTrue(stepPx < narrowestPitch,
+                "Probe step " + stepPx + "px must not carry a card past the next one; pitch=" + narrowestPitch);
+        assertTrue(TrainingTroopTierBar.PROBE_STEPS_PER_TIER * stepPx > widestPitch,
+                "Steps allowed per tier must cover one card; pitch=" + widestPitch);
+    }
+
     private static ImageSearchResultData locate(byte[] frame, TemplatesEnum template) {
         return OpenCvPatternLocator.locatePattern(
                 frame,

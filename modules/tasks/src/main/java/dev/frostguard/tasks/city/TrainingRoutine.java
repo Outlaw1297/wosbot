@@ -79,6 +79,8 @@ private static final PointData TAB_SWIPE_LEFT_END_VALUE = new PointData(630, 143
 
 private static final int TROOP_TIER_RESET_SETTLE_MS = 400;
 
+private static final int TROOP_TIER_PROBE_STEP_SETTLE_MS = 400;
+
 private static final PointData TROOP_SCROLL_START_VALUE = new PointData(530, 773);
 
 private static final PointData TROOP_SCROLL_END_VALUE = new PointData(490, 773);
@@ -985,7 +987,10 @@ private int selectHighestUnlockedTroopLevel(TroopTypeShape troopType) {
         emuManager.captureScreen(EMULATOR_NUMBER);
         Optional<TemplatesEnum> selected = TrainingTierSelector.findHighestUnlocked(
                 templates,
-                this::probeTroopTier);
+                this::probeTroopTier,
+                this::stepTroopTierBarTowardLower,
+                TrainingTroopTierBar.PROBE_STEPS_PER_TIER,
+                TrainingTroopTierBar.PROBE_MAX_STEPS);
 
         if (selected.isPresent()) {
             TemplatesEnum template = selected.get();
@@ -1006,16 +1011,6 @@ private TrainingTierSelector.TierState probeTroopTier(TemplatesEnum template) {
                 SearchConfigConstants.STRICT_MATCHING);
 
         if (!troop.isFound()) {
-            // After reset-to-higher-end, remaining misses are lower cards off the left.
-            // Finger left→right (towardLower) brings T1–T8 into view. The old 40px
-            // right→left nudge kept sliding the bar off the high end (Marksman T11–T1
-            // all-miss after Infantry, 2026-12-13 Woodhouse).
-            swipe(
-                    TrainingTroopTierBar.towardLowerFrom(),
-                    TrainingTroopTierBar.towardLowerTo(),
-                    TrainingTroopTierBar.RESET_DURATION_MS);
-            sleepTask(200);
-            emuManager.captureScreen(EMULATOR_NUMBER);
             return TrainingTierSelector.TierState.NOT_VISIBLE;
         }
 
@@ -1031,6 +1026,18 @@ private TrainingTierSelector.TierState probeTroopTier(TemplatesEnum template) {
         }
 
         return TrainingTierSelector.TierState.UNLOCKED;
+    }
+
+private void stepTroopTierBarTowardLower() {
+        // Finger left→right brings lower cards in from the left edge. The step is shorter than one
+        // card so the tier about to be probed is not carried past the viewport.
+        logDebug(routineLogTrainingLine("Troop tier is off the left edge; stepping the tier bar toward lower tiers."));
+        swipe(
+                TrainingTroopTierBar.probeStepTowardLowerFrom(),
+                TrainingTroopTierBar.probeStepTowardLowerTo(),
+                TrainingTroopTierBar.PROBE_STEP_DURATION_MS);
+        sleepTask(TROOP_TIER_PROBE_STEP_SETTLE_MS);
+        emuManager.captureScreen(EMULATOR_NUMBER);
     }
 
 private void trainMaximumTroopsFlow(String trainTimeStr, String neededTimeStr, int maxTroops) {
