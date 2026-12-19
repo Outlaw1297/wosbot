@@ -32,6 +32,7 @@ import dev.frostguard.engine.emulator.EmulatorController;
 import dev.frostguard.api.domain.BotStateData;
 import dev.frostguard.api.domain.AccountDescriptor;
 import dev.frostguard.api.domain.RawImageData;
+import dev.frostguard.api.domain.TaskRunRecordData;
 import dev.frostguard.api.domain.TaskStateData;
 import dev.frostguard.engine.listener.BotStateListener;
 import dev.frostguard.engine.schedule.DelayedTask;
@@ -55,6 +56,7 @@ import java.util.ArrayList;
  * /status → compact fleet summary (enabled accounts + running/next tasks)
  * /queue → account picker, then one account queue page
  * /stats → per-account statistics (split safely under Telegram's size limit)
+ * /recent [account] → latest recorded task runs with outcome, warnings and next run
  */
 public class TelegramBotService implements BotStateListener {
 
@@ -236,6 +238,10 @@ public class TelegramBotService implements BotStateListener {
                     }
                 });
             }
+        } else if (text.startsWith("/recent") || textContainsKeyword(text, "recent")) {
+            // Checked before the keyword commands so an account filter such as "/recent stats" stays a filter.
+            String accountFilter = text.startsWith("/recent") ? text.substring("/recent".length()).strip() : "";
+            Thread.ofVirtual().start(() -> handleRecentCommand(chatId, accountFilter));
         } else if (text.startsWith("/status") || textContainsKeyword(text, "status")) {
             // Acknowledge immediately so a slow fleet snapshot never looks like a dead command.
             sendPlainMessage(chatId, "⏳ Checking fleet status…");
@@ -339,6 +345,8 @@ public class TelegramBotService implements BotStateListener {
                     "Pick an account, then manage its queue"));
             cmds.add(objectMapper.createObjectNode().put("command", "stats").put("description",
                     "Pick an account for activity statistics"));
+            cmds.add(objectMapper.createObjectNode().put("command", "recent").put("description",
+                    "Last task runs and their results (add an account name to filter)"));
             cmds.add(objectMapper.createObjectNode().put("command", "logs").put("description",
                     "Download log files"));
             cmds.add(objectMapper.createObjectNode().put("command", "profiles").put("description",
@@ -390,6 +398,7 @@ public class TelegramBotService implements BotStateListener {
                 + "`/screenshot`  — Capture & send emulator screen\n"
                 + "`/queue`       — Pick an account, then manage its queue\n"
                 + "`/stats`       — Pick an account for activity statistics\n"
+                + "`/recent`      — Last task runs and results (`/recent <account>` filters)\n"
                 + "`/logs`        — Download the Frostguard log\n"
                 + "`/profiles`    — View & toggle profiles on/off\n"
                 + "\n"
@@ -582,6 +591,7 @@ public class TelegramBotService implements BotStateListener {
 
             ArrayNode row4 = objectMapper.createArrayNode();
             row4.add(objectMapper.createObjectNode().put("text", "ℹ️ STATUS"));
+            row4.add(objectMapper.createObjectNode().put("text", "🕘 RECENT"));
             row4.add(objectMapper.createObjectNode().put("text", "❓ HELP"));
             keyboard.add(row4);
 
@@ -1545,6 +1555,48 @@ public class TelegramBotService implements BotStateListener {
             logger.error("handleRebootCommand failed", e);
             sendMessage(chatId, "❌ Reboot failed: " + e.getMessage());
         }
+    }
+
+    private void handleRecentCommand(long chatId, String accountFilter) {
+        try {
+            Long profileId = null;
+            if (!accountFilter.isBlank()) {
+                AccountDescriptor account = findAccountByName(
+                        ProfileService.obtain().fetchAllAccounts(), accountFilter);
+                if (account == null) {
+                    sendPlainMessage(chatId, "❌ No single account matches \"" + accountFilter + "\".");
+                    return;
+                }
+                profileId = account.getId();
+            }
+            List<TaskRunRecordData> runs = TaskRunHistoryService.obtain()
+                    .recent(profileId, TaskRunHistoryService.DEFAULT_RECENT_LIMIT);
+            sendPlainMessage(chatId, TaskRunHistoryService.formatRecent(
+                    runs, LocalDateTime.now(), TELEGRAM_TEXT_LIMIT));
+        } catch (Exception e) {
+            logger.error("handleRecentCommand failed: {}", e.getMessage(), e);
+            sendPlainMessage(chatId, "❌ Error reading recent task runs: " + e.getMessage());
+        }
+    }
+
+    /** Exact name first (case-insensitive), otherwise the only account whose name contains the filter. */
+    static AccountDescriptor findAccountByName(List<AccountDescriptor> accounts, String filter) {
+        if (accounts == null || filter == null || filter.isBlank()) {
+            return null;
+        }
+        String wanted = filter.strip().toLowerCase();
+        List<AccountDescriptor> named = accounts.stream()
+                .filter(account -> account.getName() != null)
+                .toList();
+        for (AccountDescriptor account : named) {
+            if (account.getName().toLowerCase().equals(wanted)) {
+                return account;
+            }
+        }
+        List<AccountDescriptor> partial = named.stream()
+                .filter(account -> account.getName().toLowerCase().contains(wanted))
+                .toList();
+        return partial.size() == 1 ? partial.getFirst() : null;
     }
 
     private void handleLogsCommand(long chatId) {
