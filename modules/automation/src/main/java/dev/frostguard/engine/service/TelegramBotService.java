@@ -135,7 +135,8 @@ public class TelegramBotService implements BotStateListener {
         commandServer = new WatcherCommandServer(port, this);
         try {
             commandServer.start();
-            logger.info("Local control server listening on 127.0.0.1:{}", port);
+            logger.info("Local control server listening on 127.0.0.1:{}; run dashboard at {}",
+                    port, dashboardUrl());
         } catch (IOException e) {
             logger.error("Failed to start WatcherCommandServer on port {}: {}", port, e.getMessage());
             commandServer = null;
@@ -188,6 +189,11 @@ public class TelegramBotService implements BotStateListener {
             logger.warn("App command server on port {} did not answer: {}", port, failure.getMessage());
             return false;
         }
+    }
+
+    /** Local run statistics page served by the control server of this workspace. */
+    public static String dashboardUrl() {
+        return "http://127.0.0.1:" + readLocalPort() + "/dashboard";
     }
 
     /** Read localPort from the shared watcher properties file (default 8765). */

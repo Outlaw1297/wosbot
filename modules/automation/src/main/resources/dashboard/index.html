@@ -1,0 +1,99 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Frostguard run statistics</title>
+    <link rel="stylesheet" href="/dashboard/dashboard.css">
+    <script src="/dashboard/dashboard.js" defer></script>
+</head>
+<body>
+<main class="viz-root">
+    <header class="page-header">
+        <div>
+            <h1>Run statistics</h1>
+            <p class="subtitle" id="subtitle">Frostguard · bot PC local time</p>
+        </div>
+        <div class="header-status">
+            <span class="status-pill" id="bot-status" aria-live="polite">Connecting…</span>
+            <span class="updated" id="updated"></span>
+            <button type="button" class="ghost-button" id="refresh">Refresh</button>
+        </div>
+    </header>
+
+    <div class="banner" id="error-banner" role="alert" hidden></div>
+
+    <nav class="filters" aria-label="Filters">
+        <div class="segmented" role="radiogroup" aria-label="Time range" id="window-filter">
+            <button type="button" role="radio" data-window="24h">24 hours</button>
+            <button type="button" role="radio" data-window="3d">3 days</button>
+            <button type="button" role="radio" data-window="7d">7 days</button>
+        </div>
+        <label class="select-label">
+            <span>Account</span>
+            <select id="account-filter">
+                <option value="">All accounts</option>
+            </select>
+        </label>
+    </nav>
+
+    <section class="figures" aria-label="Summary">
+        <div class="hero card">
+            <span class="figure-label">Clean runs</span>
+            <span class="hero-value" id="hero-value">–</span>
+            <span class="figure-note" id="hero-note"></span>
+        </div>
+        <div class="tiles" id="tiles"></div>
+    </section>
+
+    <section class="card" aria-labelledby="timeline-title">
+        <div class="card-header">
+            <h2 id="timeline-title">Runs over time</h2>
+            <button type="button" class="ghost-button" id="timeline-table-toggle" aria-pressed="false">Show table</button>
+        </div>
+        <ul class="legend" id="legend"></ul>
+        <div class="chart" id="timeline-chart"></div>
+        <div class="table-wrap" id="timeline-table" hidden></div>
+    </section>
+
+    <section class="card" aria-labelledby="now-title">
+        <div class="card-header">
+            <h2 id="now-title">Right now</h2>
+        </div>
+        <div class="table-wrap" id="now-table"></div>
+    </section>
+
+    <section class="card" aria-labelledby="tasks-title">
+        <div class="card-header">
+            <h2 id="tasks-title">By task</h2>
+        </div>
+        <div class="table-wrap" id="tasks-table"></div>
+    </section>
+
+    <section class="card" aria-labelledby="accounts-title">
+        <div class="card-header">
+            <h2 id="accounts-title">By account</h2>
+        </div>
+        <div class="table-wrap" id="accounts-table"></div>
+    </section>
+
+    <section class="card" aria-labelledby="issues-title">
+        <div class="card-header">
+            <h2 id="issues-title">Most frequent issues</h2>
+            <span class="card-note">Warnings, failures, cooldowns and preemptions grouped by message</span>
+        </div>
+        <div class="table-wrap" id="issues-table"></div>
+    </section>
+
+    <section class="card" aria-labelledby="recent-title">
+        <div class="card-header">
+            <h2 id="recent-title">Recent runs</h2>
+            <span class="card-note">Latest 50</span>
+        </div>
+        <div class="table-wrap" id="recent-table"></div>
+    </section>
+
+    <div class="tooltip" id="tooltip" role="tooltip" hidden></div>
+</main>
+</body>
+</html>

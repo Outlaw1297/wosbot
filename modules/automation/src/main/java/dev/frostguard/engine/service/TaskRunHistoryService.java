@@ -57,6 +57,12 @@ public class TaskRunHistoryService {
         return repository.findRecent(profileId, clampLimit(limit));
     }
 
+    /** Dashboard statistics for runs in {@code window} up to {@code now}; {@code profileId} null means every profile. */
+    public TaskRunStatistics.Summary statistics(Long profileId, TaskRunStatistics.Window window, LocalDateTime now) {
+        List<TaskRunRecordData> runs = repository.findFinishedSince(profileId, window.startFor(now));
+        return TaskRunStatistics.summarize(runs, window, now);
+    }
+
     public static int clampLimit(int limit) {
         if (limit <= 0) {
             return DEFAULT_RECENT_LIMIT;

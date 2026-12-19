@@ -136,7 +136,8 @@ Task-facing code should usually call `TemplateSearchHelper` or `BotOcrEngine` fr
   a successful execution.
 - `TaskRunHistoryService` keeps a seven-day `task_run_history` of runs the
   queue executed (outcome, warning count, first warning or failure reason, next
-  run) for Telegram `/recent` and `GET /api/v1/history`.
+  run) for Telegram `/recent` and `GET /api/v1/history`. `TaskRunStatistics`
+  aggregates it for the local `/dashboard` page served by the control server.
 - `EmulatorController` is the gateway for ADB/device actions, screenshots, taps, swipes, process checks, and emulator lifecycle operations. Optional staggered startup serializes profile bring-up so the next emulator does not launch until ADB reports the game package running on the previous starter (`STAGGERED_EMULATOR_STARTUP_BOOL`, with `EMULATOR_LAUNCH_DELAY_MS_INT` as the wait cap).
 
 ### Task Layer

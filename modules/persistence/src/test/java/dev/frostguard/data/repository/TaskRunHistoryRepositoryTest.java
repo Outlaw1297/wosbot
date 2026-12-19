@@ -84,6 +84,19 @@ class TaskRunHistoryRepositoryTest {
     }
 
     @Test
+    void findsRunsFinishedSinceTheWindowStartOldestFirst() {
+        repository.append(run(7L, "Before", BASE.minusMinutes(1), TaskRunOutcome.COMPLETED), null);
+        repository.append(run(7L, "Later", BASE.plusMinutes(10), TaskRunOutcome.COMPLETED), null);
+        repository.append(run(7L, "AtStart", BASE, TaskRunOutcome.FAILED), null);
+        repository.append(run(8L, "Other", BASE.plusMinutes(5), TaskRunOutcome.COMPLETED), null);
+
+        assertEquals(List.of("AtStart", "Other", "Later"),
+                repository.findFinishedSince(null, BASE).stream().map(TaskRunRecordData::taskName).toList());
+        assertEquals(List.of("AtStart", "Later"),
+                repository.findFinishedSince(7L, BASE).stream().map(TaskRunRecordData::taskName).toList());
+    }
+
+    @Test
     void boundsLongDetailAndKeepsAbsentNextRunAsNull() {
         String longDetail = "x".repeat(TaskRunRecord.MAX_DETAIL_LENGTH + 50);
         repository.append(new TaskRunRecordData(7L, "Farm", "Intel", BASE, BASE.plusSeconds(30),
