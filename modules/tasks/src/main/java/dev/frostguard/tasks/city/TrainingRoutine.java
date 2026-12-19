@@ -982,51 +982,82 @@ private QueueSlot inspectForStateKeywords(
 private int selectHighestUnlockedTroopLevel(TroopTypeShape troopType) {
         List<TemplatesEnum> templates = resolveTroopsTemplates(troopType);
         resetTroopListToEndFlow();
-        emuManager.captureScreen(EMULATOR_NUMBER);
-        Optional<TemplatesEnum> selected = TrainingTierSelector.findHighestUnlocked(
-                templates,
-                this::probeTroopTier);
+        TrainingTierSelector.Selection selection = TrainingTierSelector.findHighestUnlocked(
+                new TrainingTierSelector.TierBar() {
+                    @Override
+                    public TrainingTierBarReader.Reading read() {
+                        return readTroopTierBar(templates);
+                    }
 
-        if (selected.isPresent()) {
-            TemplatesEnum template = selected.get();
-            int level = extractLevelFromTemplateNameFlow(template.name());
-            logInfo(routineLogTrainingLine("Selected highest unlocked troop level: " + level + " (" + template.name() + ")"));
+                    @Override
+                    public TrainingTierSelector.TierState probe(TrainingTierBarReader.Card card) {
+                        return probeTroopTier(card);
+                    }
+
+                    @Override
+                    public void stepTowardLowerTiers() {
+                        swipe(
+                                TrainingTroopTierBar.pageTowardLowerFrom(),
+                                TrainingTroopTierBar.pageTowardLowerTo(),
+                                TrainingTroopTierBar.PAGE_STEP_DURATION_MS);
+                        sleepTask(TROOP_TIER_RESET_SETTLE_MS);
+                    }
+                });
+        reportUnidentifiedHigherTier(troopType, selection.firstPage());
+
+        if (selection.outcome() == TrainingTierSelector.Outcome.SELECTED) {
+            int level = selection.tier().getAsInt();
+            logInfo(routineLogTrainingLine("Selected highest unlocked troop level: " + level
+                    + " for " + troopType + " (higher-end page: " + selection.firstPage().describe() + ")"));
             return level;
         }
 
-        logWarning(routineLogTrainingLine("Could not select an unlocked troop level."));
+        String detail = selection.failedPage() == null ? "" : " Page: " + selection.failedPage().describe() + ".";
+        String snapshot = TaskDiagnosticSnapshots.capture(
+                emuManager, EMULATOR_NUMBER, "training",
+                "tier-" + selection.outcome().name().toLowerCase(Locale.ROOT).replace('_', '-'), profile);
+        logWarning(routineLogTrainingLine("Could not select an unlocked troop level for " + troopType
+                + ": " + selection.outcome() + "." + detail + " Snapshot: " + snapshot));
         return -1;
     }
 
-private TrainingTierSelector.TierState probeTroopTier(TemplatesEnum template) {
-        // Locked grayscale cards retain enough armour detail to match their tier template, so identity
-        // alone cannot prove that a tier is trainable. Confirm the selected card's lock state separately.
-        ImageSearchResultData troop = templateSearchHelper.locatePattern(
-                template,
-                SearchConfigConstants.STRICT_MATCHING);
+private TrainingTierBarReader.Reading readTroopTierBar(List<TemplatesEnum> templates) {
+        RawImageData frame = emuManager.captureScreen(EMULATOR_NUMBER);
+        return TrainingTierBarReader.read(
+                templates,
+                template -> emuManager.locatePattern(
+                        EMULATOR_NUMBER,
+                        frame,
+                        template,
+                        TrainingTierBarReader.BAR_TOP_LEFT,
+                        TrainingTierBarReader.BAR_BOTTOM_RIGHT,
+                        0));
+    }
 
-        if (!troop.isFound()) {
-            // After reset-to-higher-end, remaining misses are lower cards off the left.
-            // Finger left→right (towardLower) brings T1–T8 into view. The old 40px
-            // right→left nudge kept sliding the bar off the high end (Marksman T11–T1
-            // all-miss after Infantry, 2026-12-13 Woodhouse).
-            swipe(
-                    TrainingTroopTierBar.towardLowerFrom(),
-                    TrainingTroopTierBar.towardLowerTo(),
-                    TrainingTroopTierBar.RESET_DURATION_MS);
-            sleepTask(200);
-            emuManager.captureScreen(EMULATOR_NUMBER);
-            return TrainingTierSelector.TierState.NOT_VISIBLE;
+private void reportUnidentifiedHigherTier(TroopTypeShape troopType, TrainingTierBarReader.Reading firstPage) {
+        if (firstPage == null || firstPage.isEmpty() || firstPage.unidentifiedHigherSlots() == 0) {
+            return;
         }
+        // At the higher-tier end the rightmost card is the top tier. A card right of the highest identified
+        // tier is a template miss or a tier newer than the templates; it is never trained unidentified.
+        String snapshot = TaskDiagnosticSnapshots.capture(
+                emuManager, EMULATOR_NUMBER, "training", "tier-unidentified-higher", profile);
+        logWarning(routineLogTrainingLine(troopType + " shows " + firstPage.unidentifiedHigherSlots()
+                + " card(s) above identified T" + firstPage.highestTier()
+                + " with no matching tier template. Snapshot: " + snapshot));
+    }
 
-        tapInside(troop);
+private TrainingTierSelector.TierState probeTroopTier(TrainingTierBarReader.Card card) {
+        // Locked greyscale cards still identify as their tier, so identity alone cannot prove that a tier is
+        // trainable. Select the card and confirm its lock state separately.
+        tapInside(card.match());
         sleepTask(250);
         emuManager.captureScreen(EMULATOR_NUMBER);
         ImageSearchResultData lockedIndicator = templateSearchHelper.locatePattern(
                 TRAINING_TROOP_LOCKED,
                 SearchConfigConstants.DEFAULT_SINGLE);
         if (lockedIndicator.isFound()) {
-            logInfo(routineLogTrainingLine("Troop level locked: " + template.name() + ". Continuing search."));
+            logInfo(routineLogTrainingLine("Troop level locked: " + card.template().name() + ". Continuing search."));
             return TrainingTierSelector.TierState.LOCKED;
         }
 
@@ -1074,6 +1105,7 @@ private List<TemplatesEnum> resolveTroopsTemplates(TroopTypeShape type) {
 
         return switch (type) {
             case INFANTRY -> {
+                templates.add(TRAINING_INFANTRY_T12);
                 templates.add(TRAINING_INFANTRY_T11);
                 templates.add(TRAINING_INFANTRY_T10);
                 templates.add(TRAINING_INFANTRY_T9);
@@ -1088,6 +1120,7 @@ private List<TemplatesEnum> resolveTroopsTemplates(TroopTypeShape type) {
                 yield templates;
             }
             case LANCER -> {
+                templates.add(TRAINING_LANCER_T12);
                 templates.add(TRAINING_LANCER_T11);
                 templates.add(TRAINING_LANCER_T10);
                 templates.add(TRAINING_LANCER_T9);
@@ -1102,6 +1135,7 @@ private List<TemplatesEnum> resolveTroopsTemplates(TroopTypeShape type) {
                 yield templates;
             }
             case MARKSMAN -> {
+                templates.add(TRAINING_MARKSMAN_T12);
                 templates.add(TRAINING_MARKSMAN_T11);
                 templates.add(TRAINING_MARKSMAN_T10);
                 templates.add(TRAINING_MARKSMAN_T9);
