@@ -31,7 +31,6 @@ import dev.frostguard.vision.ocr.OcrException;
 import java.io.IOException;
 import java.time.Instant;
 import java.time.LocalDateTime;
-import java.util.function.BooleanSupplier;
 
 /**
  * Initialize task that starts the bot and prepares the game for automation.
@@ -60,6 +59,7 @@ import java.util.function.BooleanSupplier;
  * <p>
  * <b>Error Handling:</b>
  * <ul>
+ * <li>Emulator not running after two launches and a forced close: pauses the profile</li>
  * <li>Game not installed: Throws StopExecutionException (stops queue)</li>
  * <li>Reconnect state detected: Throws ProfileInReconnectStateException</li>
  * <li>Home screen not found: Tries one bounded in-game Back action, then pauses the profile</li>
@@ -222,12 +222,8 @@ public class InitializeRoutine extends DelayedTask {
 	}
 
 	/**
-	 * Ensures the emulator is running, launching it if necessary.
-	 * 
-	 * <p>
-	 * This method loops until the emulator is confirmed running.
-	 * If not running, it attempts to launch and waits before checking again.
-	 * 
+	 * Ensures the emulator is running through the bounded {@link EmulatorStartup} launches.
+	 *
 	 * <p>
 	 * The {@code isStarted} flag prevents redundant checks on subsequent
 	 * calls within the same execution.
@@ -236,35 +232,12 @@ public class InitializeRoutine extends DelayedTask {
 		logInfo("Checking emulator status...");
 
 		if (!isStarted) {
-			awaitEmulatorRunning(
-					() -> emuManager.isRunning(EMULATOR_NUMBER),
-					() -> {
-						logInfo("Emulator not found. Attempting to start it...");
-						emuManager.launchEmulator(EMULATOR_NUMBER);
-					},
-					() -> {
-						logInfo("Waiting 10 seconds before checking again.");
-						sleepTask(10000); // Wait for emulator to start
-					},
-					this::checkPreemption);
+			new EmulatorStartup(EmulatorStartup.Emulator.of(emuManager, EMULATOR_NUMBER), EMULATOR_NUMBER,
+					profile.getName(), EmulatorStartup.Log.of(this), this::sleepTask, this::checkPreemption)
+					.ensureRunning();
 			isStarted = true;
 			lastVerifiedStartupState = "emulator running";
 			logInfo("Emulator is running.");
-		}
-	}
-
-	static void awaitEmulatorRunning(BooleanSupplier isRunning, Runnable launch,
-			Runnable retryDelay, Runnable checkPreemption) {
-		while (true) {
-			checkPreemption.run();
-			boolean running = isRunning.getAsBoolean();
-			checkPreemption.run();
-			if (running) {
-				return;
-			}
-			launch.run();
-			checkPreemption.run();
-			retryDelay.run();
 		}
 	}
 

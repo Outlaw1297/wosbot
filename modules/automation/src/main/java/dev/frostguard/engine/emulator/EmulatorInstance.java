@@ -57,6 +57,9 @@ public abstract class EmulatorInstance {
      */
     protected boolean forceStopEmulator(String idx) { return false; }
 
+    /** The backend's own lifecycle state from its last running probe, for logs; empty when unknown. */
+    public String reportedState(String idx) { return ""; }
+
     protected EmulatorInstance(String consolePath) {
         this.consolePath = consolePath;
         initBridge();
