@@ -1,7 +1,11 @@
 package dev.frostguard.engine.emulator;
 
 import java.io.*;
+import java.time.Clock;
 import java.time.Duration;
+import java.time.Instant;
+import java.time.ZoneId;
+import java.time.format.DateTimeFormatter;
 import java.util.*;
 import java.util.concurrent.*;
 import java.util.concurrent.locks.ReentrantLock;
@@ -40,11 +44,18 @@ public abstract class EmulatorInstance {
     private final ConcurrentHashMap<String, RawImageData> lastFrame = new ConcurrentHashMap<>();
     private final ConcurrentHashMap<String, Long> lastFrameCapturedAtMs = new ConcurrentHashMap<>();
     private final ReentrantLock bridgeMtx = new ReentrantLock();
+    private final EmulatorRecoveryBackoff recoveryBackoff = new EmulatorRecoveryBackoff(Clock.systemUTC());
 
     protected abstract String  getDeviceSerial(String idx);
     public    abstract void    launchEmulator(String idx);
     public    abstract void    closeEmulator(String idx);
     public    abstract boolean isRunning(String idx);
+
+    /**
+     * Force-closes the instance's own emulator process when a normal shutdown left it
+     * running. Backends that cannot identify that process safely return false.
+     */
+    protected boolean forceStopEmulator(String idx) { return false; }
 
     protected EmulatorInstance(String consolePath) {
         this.consolePath = consolePath;
@@ -178,20 +189,49 @@ public abstract class EmulatorInstance {
 
         // Phase 1: standard retries
         T result = retryLoop(idx, action, tag, "");
-        if (result != null) return result;
+        if (result != null) { recoveryBackoff.succeeded(idx); return result; }
 
-        // Phase 2: emulator restart
+        // Phase 2: emulator restart, unless recent restarts kept failing
         if (Thread.currentThread().isInterrupted())
             throw new ADBConnectionException("Interrupted before recovery for " + tag);
+        Optional<Instant> paused = recoveryBackoff.pausedUntil(idx);
+        if (paused.isPresent())
+            throw new ADBConnectionException("Emulator " + idx + " recovery is paused until "
+                    + localTime(paused.get()) + " after repeated failed restarts; " + tag + " not attempted");
         LOG.warn("Recovering emulator for {} on dev {}", tag, idx);
-        try { closeEmulator(idx); sleep(5000); launchEmulator(idx); sleep(15000); }
-        catch (Exception e) { throw new ADBConnectionException("Recovery failed for " + tag, e); }
+        try {
+            EmulatorRestart.restart(idx, restartLifecycle(idx), Thread::sleep);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            throw new ADBConnectionException("Interrupted during recovery for " + tag, e);
+        } catch (Exception e) {
+            throw new ADBConnectionException("Recovery failed for " + tag, e);
+        } finally {
+            invalidateAllCaches(idx);
+        }
 
         // Phase 3: post-restart retries
         result = retryLoop(idx, action, tag, "post-restart ");
-        if (result != null) return result;
+        if (result != null) { recoveryBackoff.succeeded(idx); return result; }
 
+        Optional<Instant> pause = recoveryBackoff.failed(idx);
+        if (pause.isPresent())
+            LOG.error("Emulator {} did not answer ADB after {} restarts in a row; pausing recovery until {}",
+                    idx, EmulatorRecoveryBackoff.FAILURES_BEFORE_PAUSE, localTime(pause.get()));
         throw new ADBConnectionException("Exhausted retries for " + tag + " on " + idx);
+    }
+
+    private EmulatorRestart.Lifecycle restartLifecycle(String idx) {
+        return new EmulatorRestart.Lifecycle() {
+            @Override public void close() { closeEmulator(idx); }
+            @Override public boolean isRunning() { return EmulatorInstance.this.isRunning(idx); }
+            @Override public boolean forceStop() { return forceStopEmulator(idx); }
+            @Override public void launch() { launchEmulator(idx); }
+        };
+    }
+
+    private static String localTime(Instant instant) {
+        return DateTimeFormatter.ofPattern("HH:mm:ss").withZone(ZoneId.systemDefault()).format(instant);
     }
 
     private <T> T retryLoop(String idx, Function<IDevice, T> action, String tag, String prefix) {

@@ -135,6 +135,7 @@ Task-facing code should usually call `TemplateSearchHelper` or `BotOcrEngine` fr
   escalates them after a caller-owned retry budget, and recovers incidents after
   a successful execution.
 - `EmulatorController` is the gateway for ADB/device actions, screenshots, taps, swipes, process checks, and emulator lifecycle operations. Optional staggered startup serializes profile bring-up so the next emulator does not launch until ADB reports the game package running on the previous starter (`STAGGERED_EMULATOR_STARTUP_BOOL`, with `EMULATOR_LAUNCH_DELAY_MS_INT` as the wait cap).
+- When ADB retries fail, `EmulatorInstance` restarts the instance once. It waits up to 30 seconds for the shutdown to take effect. A hung MuMu instance keeps reporting `start_finished` and ignores `shutdown_player`, so MuMu then force-closes the per-instance process that `MuMuManager info` names. It never closes the shared `MuMuNxMain` window. After three restarts in a row that do not bring ADB back, recovery for that instance pauses for 15 minutes, and ADB actions fail fast in the meantime.
 
 ### Task Layer
 
