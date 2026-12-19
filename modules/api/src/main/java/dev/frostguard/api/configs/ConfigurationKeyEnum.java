@@ -314,6 +314,9 @@ public enum ConfigurationKeyEnum {
 
     /* ─────────── system ─────────── */
 
+    // Per-profile allowed run hours in PC local time, "HH:mm-HH:mm"; blank means all day.
+    ACTIVE_HOURS_WEEKDAY_STRING         ("",            String.class,   ConfigCategory.SYSTEM),
+    ACTIVE_HOURS_WEEKEND_STRING         ("",            String.class,   ConfigCategory.SYSTEM),
     AUTO_START_DELAY_MINUTES_INT        ("5",           Integer.class,  ConfigCategory.SYSTEM),
     AUTO_START_ENABLED_BOOL             ("false",       Boolean.class,  ConfigCategory.SYSTEM),
     AUTO_START_MODE_STRING              ("Continuous",  String.class,   ConfigCategory.SYSTEM),

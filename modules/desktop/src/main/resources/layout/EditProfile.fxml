@@ -69,6 +69,29 @@
 
                 <Separator style="-fx-opacity: 0.3;" />
 
+                <!-- Active hours (PC local time) -->
+                <VBox spacing="10">
+                    <Label text="Active hours (PC local time)" style="-fx-font-weight: bold;" />
+                    <HBox alignment="CENTER_LEFT" spacing="14">
+                        <Label text="Mon-Fri" minWidth="140" />
+                        <VBox HBox.hgrow="ALWAYS">
+                            <TextField fx:id="txtActiveHoursWeekday" promptText="All day, or 08:00-23:00" />
+                            <Label fx:id="lblActiveHoursWeekdayError" wrapText="true" />
+                        </VBox>
+                    </HBox>
+                    <HBox alignment="CENTER_LEFT" spacing="14">
+                        <Label text="Sat-Sun" minWidth="140" />
+                        <VBox HBox.hgrow="ALWAYS">
+                            <TextField fx:id="txtActiveHoursWeekend" promptText="All day, or 10:00-02:00" />
+                            <Label fx:id="lblActiveHoursWeekendError" wrapText="true" />
+                        </VBox>
+                    </HBox>
+                    <Label wrapText="true" style="-fx-opacity: 0.7;"
+                           text="Tasks due outside these hours wait until they open. A running task finishes. A window ending at or before its start runs past midnight." />
+                </VBox>
+
+                <Separator style="-fx-opacity: 0.3;" />
+
                 <!-- Character data -->
                 <VBox spacing="10">
                     <HBox alignment="CENTER_LEFT" spacing="14">

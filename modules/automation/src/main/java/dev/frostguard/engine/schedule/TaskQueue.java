@@ -2,6 +2,7 @@ package dev.frostguard.engine.schedule;
 
 import dev.frostguard.api.runtime.WorkspacePaths;
 
+import java.time.Clock;
 import java.time.Duration;
 import java.time.LocalDateTime;
 import java.time.ZoneId;
@@ -89,6 +90,7 @@ public class TaskQueue {
 
     final TaskQueueStatusData statusModel = new TaskQueueStatusData();
     private final TaskQueueExecutor executor = new TaskQueueExecutor();
+    private volatile Clock activeHoursClock = Clock.systemDefaultZone();
     private volatile AccountDescriptor profile;
     private volatile ExecutionContext   runningContext;
     private volatile LocalDateTime      sessionOrigin;
@@ -485,7 +487,9 @@ public class TaskQueue {
     // ========================================================================
 
     private void mainLoop() {
-        acquireSlot();
+        if (outsideActiveHours().isEmpty()) {
+            acquireSlot();
+        }
         while (statusModel.isRunning() && !shuttingDown) {
             runSchedulerTick();
         }
@@ -498,6 +502,10 @@ public class TaskQueue {
 
         if (statusModel.isPaused()) {
             onPausedTick();
+            return;
+        }
+
+        if (holdOutsideActiveHours()) {
             return;
         }
 
@@ -793,6 +801,9 @@ public class TaskQueue {
         if (deferForBearTrapProtection(task)) {
             return false;
         }
+        if (deferOutsideActiveHours(task)) {
+            return false;
+        }
         if (task.getTpTask() == TpDailyTaskEnum.INITIALIZE
                 && !idleWakeInitializationPending
                 && !shouldRunInitialize()) {
@@ -917,13 +928,86 @@ public class TaskQueue {
         emitInfoTask(task, "Bear Trap " + decision.trapNumbers()
                 + " protection window is active and " + reason
                 + ". Deferred until " + retryAt.format(TS_FMT));
+        persistDeferral(task, retryAt, "Bear Trap");
+        return true;
+    }
+
+    private void persistDeferral(DelayedTask task, LocalDateTime retryAt, String cause) {
         try {
             recordDeferredState(task);
             ScheduleService.obtain().persistNextSchedule(
                     profile, task.getTpTask(), retryAt, distinctTaskLabel(task));
         } catch (Exception ex) {
-            emitWarnTask(task, "Could not persist Bear Trap deferral: " + ex.getMessage());
+            emitWarnTask(task, "Could not persist " + cause + " deferral: " + ex.getMessage());
         }
+    }
+
+    /** Test hook: the clock that decides whether the profile is inside its active hours. */
+    void useActiveHoursClock(Clock clock) {
+        this.activeHoursClock = clock;
+    }
+
+    /** Returns when the profile's active hours next open, or empty while it may run. */
+    Optional<LocalDateTime> outsideActiveHours() {
+        return ProfileActiveHours.of(profile).nextOpening(LocalDateTime.now(activeHoursClock));
+    }
+
+    /**
+     * Outside the profile's active hours every queued task that would start
+     * before the next opening moves to that opening. Nothing runs, and the
+     * profile gives up its emulator so other profiles can use it. A task that
+     * was already running when the hours closed has finished by the time this
+     * tick runs.
+     */
+    boolean holdOutsideActiveHours() {
+        Optional<LocalDateTime> opensAt = outsideActiveHours();
+        if (opensAt.isEmpty()) {
+            return false;
+        }
+        LocalDateTime opening = opensAt.get();
+        List<DelayedTask> deferred = deferBacklogUntil(opening);
+        if (!deferred.isEmpty()) {
+            deferred.forEach(task -> persistDeferral(task, opening, "active-hours"));
+            emitInfo("Outside active hours (" + ProfileActiveHours.of(profile).describe()
+                    + "). Deferred " + deferred.size() + " task(s) until " + opening.format(TS_FMT));
+        }
+        if (!requiresSlotAcquisition(sessionOrigin)) {
+            emitInfo("Outside active hours. Releasing the emulator until " + opening.format(TS_FMT));
+            handOffVisit();
+        } else if (!statusModel.isIdleTimeExceeded()) {
+            markIdleUntilNextTurn();
+        }
+        statusModel.setDelayUntil(opening);
+        broadcastStatus("Outside active hours until " + opening.format(TS_FMT));
+        statusModel.getLoopState().endLoop();
+        sleepSchedulerTick(Math.max(0, TICK_INTERVAL_MS - statusModel.getLoopState().getDuration()));
+        return true;
+    }
+
+    private synchronized List<DelayedTask> deferBacklogUntil(LocalDateTime opening) {
+        List<DelayedTask> early = taskBacklog.stream()
+                .filter(task -> task.getScheduled() == null || task.getScheduled().isBefore(opening))
+                .toList();
+        early.forEach(task -> {
+            taskBacklog.remove(task);
+            task.reschedule(opening);
+            taskBacklog.offer(task);
+        });
+        return early;
+    }
+
+    /** Catches a task enqueued after this tick's active-hours check. */
+    private boolean deferOutsideActiveHours(DelayedTask task) {
+        Optional<LocalDateTime> opensAt = outsideActiveHours();
+        if (opensAt.isEmpty()) {
+            return false;
+        }
+        LocalDateTime opening = opensAt.get();
+        task.reschedule(opening);
+        enqueue(task);
+        emitInfoTask(task, "Outside active hours (" + ProfileActiveHours.of(profile).describe()
+                + "). Deferred until " + opening.format(TS_FMT));
+        persistDeferral(task, opening, "active-hours");
         return true;
     }
 
