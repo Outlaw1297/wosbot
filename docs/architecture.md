@@ -136,7 +136,8 @@ Task-facing code should usually call `TemplateSearchHelper` or `BotOcrEngine` fr
   a successful execution.
 - `TaskRunHistoryService` keeps a seven-day `task_run_history` of runs the
   queue executed (outcome, warning count, first warning or failure reason, next
-  run) for Telegram `/recent` and `GET /api/v1/history`.
+  run) for Telegram `/recent` and `GET /api/v1/history`. `TaskRunStatistics`
+  aggregates it for the local `/dashboard` page served by the control server.
 - `EmulatorController` is the gateway for ADB/device actions, screenshots, taps, swipes, process checks, and emulator lifecycle operations. Optional staggered startup serializes profile bring-up so the next emulator does not launch until ADB reports the game package running on the previous starter (`STAGGERED_EMULATOR_STARTUP_BOOL`, with `EMULATOR_LAUNCH_DELAY_MS_INT` as the wait cap).
 - When ADB retries fail, `EmulatorInstance` restarts the instance once. It waits up to 30 seconds for the shutdown to take effect. A hung MuMu instance keeps reporting `start_finished` and ignores `shutdown_player`, so MuMu then force-closes the per-instance process that `MuMuManager info` names. It never closes the shared `MuMuNxMain` window. After three restarts in a row that do not bring ADB back, recovery for that instance pauses for 15 minutes, and ADB actions fail fast in the meantime.
 - Initialization and Skip Tutorial start a stopped emulator through `EmulatorStartup`: one launch, then only polling for 3 minutes. MuMu can stay in `stopping` and ignore `launch_player`, so a launch that never reports running is followed by one forced close and one more launch; after that the profile yields the slot for 15 minutes.

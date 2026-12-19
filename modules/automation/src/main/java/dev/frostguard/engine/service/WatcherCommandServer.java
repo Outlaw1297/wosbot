@@ -17,10 +17,15 @@ import dev.frostguard.api.runtime.WorkspacePaths;
 import dev.frostguard.engine.schedule.TaskQueue;
 
 import java.io.IOException;
+import java.io.InputStream;
 import java.net.InetSocketAddress;
 import java.net.URI;
 import java.nio.charset.StandardCharsets;
+import java.time.LocalDateTime;
 import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+import java.util.Optional;
 import java.util.concurrent.Executors;
 
 /**
@@ -35,16 +40,33 @@ import java.util.concurrent.Executors;
  *   <li>{@code GET /api/v1/accounts} — account list</li>
  *   <li>{@code GET /api/v1/accounts/{id}/queue} — one account queue detail</li>
  *   <li>{@code GET /api/v1/history?accountId=&limit=} — recent finished task runs, newest first</li>
+ *   <li>{@code GET /api/v1/history/stats?window=24h|3d|7d&accountId=} — run statistics for the dashboard</li>
+ *   <li>{@code GET /dashboard} — run statistics page (static, no workspace parameter)</li>
  *   <li>{@code POST /api/v1/bot/start} — start automation</li>
  *   <li>{@code POST /api/v1/bot/stop} — stop automation (Telegram stop policy)</li>
  * </ul>
  *
  * API routes require a matching {@code workspaceId} query parameter or
- * {@code X-Frostguard-Workspace} header.
+ * {@code X-Frostguard-Workspace} header. The dashboard page reads the identity
+ * from {@code /pid} like any local monitor, and is only served to requests
+ * addressed to this loopback port so a rebound public hostname cannot load it.
  */
 public class WatcherCommandServer {
 
     private static final Logger logger = LoggerFactory.getLogger(WatcherCommandServer.class);
+
+    private record StaticAsset(String resource, String contentType) {
+    }
+
+    private static final StaticAsset DASHBOARD_PAGE =
+            new StaticAsset("/dashboard/index.html", "text/html; charset=utf-8");
+    private static final Map<String, StaticAsset> DASHBOARD_ASSETS = Map.of(
+            "/dashboard", DASHBOARD_PAGE,
+            "/dashboard/", DASHBOARD_PAGE,
+            "/dashboard/dashboard.css", new StaticAsset("/dashboard/dashboard.css", "text/css; charset=utf-8"),
+            "/dashboard/dashboard.js", new StaticAsset("/dashboard/dashboard.js", "text/javascript; charset=utf-8"));
+    private static final String DASHBOARD_CSP =
+            "default-src 'self'; img-src 'self' data:; frame-ancestors 'none'; base-uri 'none'; form-action 'none'";
 
     private final int port;
     private final TelegramBotService botService;
@@ -65,6 +87,8 @@ public class WatcherCommandServer {
         server.createContext("/api/v1/status", this::handleStatusRequest);
         server.createContext("/api/v1/accounts", this::handleAccountsRequest);
         server.createContext("/api/v1/history", this::handleHistoryRequest);
+        server.createContext("/api/v1/history/stats", this::handleHistoryStatsRequest);
+        server.createContext("/dashboard", this::handleDashboardRequest);
         server.createContext("/api/v1/bot/start", this::handleBotStartRequest);
         server.createContext("/api/v1/bot/stop", this::handleBotStopRequest);
         server.setExecutor(Executors.newVirtualThreadPerTaskExecutor());
@@ -318,6 +342,140 @@ public class WatcherCommandServer {
             }
         }
         return root;
+    }
+
+    private void handleHistoryStatsRequest(HttpExchange exchange) throws IOException {
+        if (!"GET".equalsIgnoreCase(exchange.getRequestMethod())) {
+            exchange.sendResponseHeaders(405, 0);
+            exchange.close();
+            return;
+        }
+        if (!authorizeApi(exchange)) {
+            return;
+        }
+        try {
+            URI uri = exchange.getRequestURI();
+            Optional<TaskRunStatistics.Window> window = TaskRunStatistics.Window.fromKey(queryParam(uri, "window"));
+            if (window.isEmpty()) {
+                writeJson(exchange, 400, errorNode("invalid window; use 24h, 3d or 7d"));
+                return;
+            }
+            Long accountId = null;
+            String accountParam = queryParam(uri, "accountId");
+            if (accountParam != null && !accountParam.isBlank()) {
+                try {
+                    accountId = Long.parseLong(accountParam.trim());
+                } catch (NumberFormatException invalid) {
+                    writeJson(exchange, 400, errorNode("invalid accountId"));
+                    return;
+                }
+            }
+            TaskRunStatistics.Summary summary = TaskRunHistoryService.obtain()
+                    .statistics(accountId, window.get(), LocalDateTime.now());
+            writeJson(exchange, 200, statsToJson(summary, workspaceId, mapper));
+        } catch (Exception e) {
+            logger.error("WatcherCommandServer /api/v1/history/stats failed: {}", e.getMessage(), e);
+            writeJson(exchange, 500, errorNode(e.getMessage()));
+        }
+    }
+
+    static ObjectNode statsToJson(TaskRunStatistics.Summary summary, String workspaceId, ObjectMapper mapper) {
+        ObjectNode root = mapper.createObjectNode();
+        root.put("ok", true);
+        root.put("workspaceId", workspaceId);
+        root.put("window", summary.window().key());
+        root.put("bucketMinutes", summary.window().bucket().toMinutes());
+        root.put("retentionDays", TaskRunHistoryService.RETENTION.toDays());
+        root.put("from", summary.from().toString());
+        root.put("to", summary.to().toString());
+        putTally(root.putObject("totals"), summary.totals());
+        ArrayNode timeline = root.putArray("timeline");
+        for (TaskRunStatistics.Bucket bucket : summary.timeline()) {
+            ObjectNode row = timeline.addObject();
+            row.put("start", bucket.start().toString());
+            putTally(row, bucket.tally());
+        }
+        ArrayNode tasks = root.putArray("tasks");
+        for (TaskRunStatistics.TaskRow task : summary.tasks()) {
+            ObjectNode row = tasks.addObject();
+            row.put("taskName", task.taskName());
+            putTally(row, task.tally());
+        }
+        ArrayNode accounts = root.putArray("accounts");
+        for (TaskRunStatistics.AccountRow account : summary.accounts()) {
+            ObjectNode row = accounts.addObject();
+            row.put("accountId", account.accountId());
+            row.put("accountName", account.accountName());
+            putTally(row, account.tally());
+        }
+        ArrayNode issues = root.putArray("issues");
+        for (TaskRunStatistics.Issue issue : summary.issues()) {
+            ObjectNode row = issues.addObject();
+            row.put("taskName", issue.taskName());
+            row.put("category", issue.category().name());
+            row.put("detail", issue.detail());
+            row.put("count", issue.count());
+            row.put("lastSeenAt", issue.lastSeenAt().toString());
+        }
+        return root;
+    }
+
+    private static void putTally(ObjectNode node, TaskRunStatistics.Tally tally) {
+        node.put("runs", tally.runs());
+        node.put("clean", tally.clean());
+        node.put("warned", tally.warned());
+        node.put("preempted", tally.preempted());
+        node.put("cooldown", tally.cooldown());
+        node.put("failed", tally.failed());
+        node.put("busySeconds", tally.busySeconds());
+        node.put("averageSeconds", tally.averageSeconds());
+        node.put("maxSeconds", tally.maxSeconds());
+        if (tally.lastFinishedAt() != null) {
+            node.put("lastFinishedAt", tally.lastFinishedAt().toString());
+        }
+    }
+
+    private void handleDashboardRequest(HttpExchange exchange) throws IOException {
+        if (!"GET".equalsIgnoreCase(exchange.getRequestMethod())) {
+            exchange.sendResponseHeaders(405, -1);
+            exchange.close();
+            return;
+        }
+        if (!isLoopbackHost(exchange.getRequestHeaders().getFirst("Host"), port)) {
+            exchange.sendResponseHeaders(403, -1);
+            exchange.close();
+            return;
+        }
+        StaticAsset asset = DASHBOARD_ASSETS.get(exchange.getRequestURI().getPath());
+        byte[] bytes = asset == null ? null : readResource(asset.resource());
+        if (bytes == null) {
+            exchange.sendResponseHeaders(404, -1);
+            exchange.close();
+            return;
+        }
+        exchange.getResponseHeaders().set("Content-Type", asset.contentType());
+        exchange.getResponseHeaders().set("Cache-Control", "no-store");
+        exchange.getResponseHeaders().set("X-Content-Type-Options", "nosniff");
+        exchange.getResponseHeaders().set("Referrer-Policy", "no-referrer");
+        exchange.getResponseHeaders().set("Content-Security-Policy", DASHBOARD_CSP);
+        exchange.sendResponseHeaders(200, bytes.length);
+        exchange.getResponseBody().write(bytes);
+        exchange.close();
+    }
+
+    /** True when the request was addressed to this loopback listener rather than a rebound hostname. */
+    static boolean isLoopbackHost(String hostHeader, int port) {
+        if (hostHeader == null) {
+            return false;
+        }
+        String host = hostHeader.trim().toLowerCase(Locale.ROOT);
+        return host.equals("127.0.0.1:" + port) || host.equals("localhost:" + port);
+    }
+
+    private static byte[] readResource(String resource) throws IOException {
+        try (InputStream in = WatcherCommandServer.class.getResourceAsStream(resource)) {
+            return in == null ? null : in.readAllBytes();
+        }
     }
 
     private void handleBotStartRequest(HttpExchange exchange) throws IOException {

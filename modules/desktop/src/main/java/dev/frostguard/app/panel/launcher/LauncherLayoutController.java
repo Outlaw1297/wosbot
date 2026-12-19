@@ -189,6 +189,9 @@ public class LauncherLayoutController implements IProfileLoadListener, StaminaCh
     private FontIcon iconGithub;
 
     @FXML
+    private FontIcon iconDashboard;
+
+    @FXML
     private FontIcon iconDiscordBubble;
 
     @FXML
@@ -366,6 +369,9 @@ public class LauncherLayoutController implements IProfileLoadListener, StaminaCh
         }
         if (null != iconGithub) {
             iconGithub.setIconCode(MaterialDesignG.GITHUB);
+        }
+        if (null != iconDashboard) {
+            iconDashboard.setIconCode(MaterialDesignC.CHART_BAR);
         }
 
         if (java.util.concurrent.ThreadLocalRandom.current().nextBoolean()) {
@@ -2066,6 +2072,11 @@ public class LauncherLayoutController implements IProfileLoadListener, StaminaCh
     @FXML
     private void openGithub() { /* internal */
         openWebPage("https://github.com/Shederator/wosbot");
+    }
+
+    @FXML
+    private void openDashboard() { /* internal */
+        openWebPage(TelegramBotService.dashboardUrl());
     }
 
     private void openWebPage(String uri) { /* internal */

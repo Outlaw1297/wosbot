@@ -67,4 +67,24 @@ public class TaskRunHistoryRepository {
             return query.getResultList().stream().map(TaskRunRecord::toData).toList();
         });
     }
+
+    /**
+     * Every run that finished at or after {@code since}, oldest first; retention
+     * pruning bounds the result. {@code profileId} null means every profile.
+     */
+    public List<TaskRunRecordData> findFinishedSince(Long profileId, LocalDateTime since) {
+        Objects.requireNonNull(since);
+        return store.readOnly(entityManager -> {
+            String profileFilter = profileId == null ? "" : " AND r.profileId = :profileId";
+            var query = entityManager.createQuery(
+                            "SELECT r FROM TaskRunRecord r WHERE r.finishedAt >= :since" + profileFilter
+                                    + " ORDER BY r.finishedAt ASC, r.startedAt ASC",
+                            TaskRunRecord.class)
+                    .setParameter("since", since);
+            if (profileId != null) {
+                query.setParameter("profileId", profileId);
+            }
+            return query.getResultList().stream().map(TaskRunRecord::toData).toList();
+        });
+    }
 }
