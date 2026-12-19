@@ -31,6 +31,7 @@ class TrainingTierBarReaderTest {
     private static final String MARKSMAN_FRAME = "/training/marksman-t6-promotable-20260727.png";
     private static final String INFANTRY_T12_FRAME = "/training/infantry-t12-unlocked-high-end-20261219.png";
     private static final String LANCER_T12_LOCKED_FRAME = "/training/lancer-t12-locked-high-end-20261219.png";
+    private static final String LANCER_T12_UNLOCKED_FRAME = "/training/lancer-t12-unlocked-high-end-20261219.png";
     private static final String MARKSMAN_T12_FRAME = "/training/marksman-t12-unlocked-high-end-20261219.png";
 
     @BeforeAll
@@ -108,6 +109,7 @@ class TrainingTierBarReaderTest {
     @CsvSource({
             "INFANTRY, " + INFANTRY_T12_FRAME,
             "LANCER, " + LANCER_T12_LOCKED_FRAME,
+            "LANCER, " + LANCER_T12_UNLOCKED_FRAME,
             "MARKSMAN, " + MARKSMAN_T12_FRAME
     })
     void readsT12AtTheHigherTierEnd(String troop, String framePath) throws IOException {
@@ -142,6 +144,50 @@ class TrainingTierBarReaderTest {
 
         assertTrue(locked.getMatchScore() >= 90, "Locked Lancer T12: " + locked);
         assertTrue(unlocked.getMatchScore() < 90, "Unlocked Infantry T12: " + unlocked);
+    }
+
+    @Test
+    void identifiesGreyLockedLancerT12WithTheColourTemplate() throws IOException {
+        // The Lancer T12 template is cropped from an unlocked card. The greyscale locked card scores only
+        // just above the identity threshold; if it ever drops below, the slot is reported as unidentified
+        // and T11 is still selected, never the locked T12.
+        ImageSearchResultData grey = locate(resource(LANCER_T12_LOCKED_FRAME), TemplatesEnum.TRAINING_LANCER_T12);
+        ImageSearchResultData colour = locate(resource(LANCER_T12_UNLOCKED_FRAME), TemplatesEnum.TRAINING_LANCER_T12);
+
+        assertTrue(grey.getMatchScore() >= TrainingTierBarReader.IDENTITY_SCORE, "Locked Lancer T12: " + grey);
+        assertTrue(grey.getMatchScore() < TrainingTierBarReader.ANCHOR_SCORE, "Locked Lancer T12: " + grey);
+        assertTrue(colour.getMatchScore() >= TrainingTierBarReader.ANCHOR_SCORE, "Unlocked Lancer T12: " + colour);
+    }
+
+    @Test
+    void selectsUnlockedLancerT12() throws IOException {
+        byte[] frame = resource(LANCER_T12_UNLOCKED_FRAME);
+        List<Integer> probed = new ArrayList<>();
+
+        TrainingTierSelector.Selection selection = TrainingTierSelector.findHighestUnlocked(
+                new TrainingTierSelector.TierBar() {
+                    @Override
+                    public TrainingTierBarReader.Reading read() {
+                        return TrainingTierBarReader.read(tierTemplates("LANCER"), template -> locate(frame, template));
+                    }
+
+                    @Override
+                    public TrainingTierSelector.TierState probe(TrainingTierBarReader.Card card) {
+                        probed.add(card.tier());
+                        // The saved frame is the state after selecting T12, so its lock panel decides T12.
+                        return locateLockBadge(frame).getMatchScore() >= 90
+                                ? TrainingTierSelector.TierState.LOCKED
+                                : TrainingTierSelector.TierState.UNLOCKED;
+                    }
+
+                    @Override
+                    public void stepTowardLowerTiers() {
+                        throw new AssertionError("Selection must finish on the higher-tier page");
+                    }
+                });
+
+        assertEquals(OptionalInt.of(12), selection.tier());
+        assertEquals(List.of(12), probed);
     }
 
     @Test
