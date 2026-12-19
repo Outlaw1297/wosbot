@@ -32,10 +32,14 @@ public class LifeEssenceRoutine extends DelayedTask {
 	// Navigation coordinates
 	private static final PointData SHOP_TAB_BUTTON = new PointData(670, 195);
 	private static final PointData EXIT_BUTTON = new PointData(40, 30);
-	/** Marketplace "Refreshes In: Nd HH:MM:SS" sits under the Marketplace/Recycle tabs. */
-	private static final AreaData MARKETPLACE_REFRESH_AREA = new AreaData(
-			new PointData(120, 175),
-			new PointData(600, 255));
+	/**
+	 * Marketplace "Refreshes In: Nd HH:MM:SS" banner. Since the Mark of Revival Shop
+	 * sub-tab row (y 229-248) arrived, the banner text sits at y 303-322; the single-line
+	 * OCR band must exclude that sub-tab label and the tiles that start near y 360.
+	 */
+	static final AreaData MARKETPLACE_REFRESH_AREA = new AreaData(
+			new PointData(120, 290),
+			new PointData(600, 340));
 
 	// Default configuration values
 	private static final int DEFAULT_OFFSET_MINUTES = Integer.parseInt(
@@ -282,10 +286,11 @@ public class LifeEssenceRoutine extends DelayedTask {
 	 * 
 	 * Process:
 	 * 1. Navigate to shop tab
-	 * 2. Search for weekly free scroll offer
-	 * 3. Click scroll to open purchase dialog
-	 * 4. Click buy button to confirm
-	 * 5. Update next available time to next Monday 00:00 UTC
+	 * 2. Select the Life Essence Shop sub-tab
+	 * 3. Search for weekly free scroll offer
+	 * 4. Click scroll to open purchase dialog
+	 * 5. Click buy button to confirm
+	 * 6. Update next available time to next Monday 00:00 UTC
 	 */
 	private boolean buyWeeklyFreeScroll() {
 		logInfo("Attempting to buy weekly free scroll");
@@ -294,6 +299,13 @@ public class LifeEssenceRoutine extends DelayedTask {
 		logDebug("Opening shop tab");
 		tapNear(SHOP_TAB_BUTTON);
 		sleepTask(1000); // Wait for tab transition
+
+		if (!selectLifeEssenceShop()) {
+			logWarning("Life Essence Shop sub-tab was not confirmed; weekly scroll availability is unknown. "
+					+ TaskDiagnosticSnapshots.capture(emuManager, EMULATOR_NUMBER, "lifeessence", "weekly-scroll-subtab", profile));
+			tapNear(EXIT_BUTTON);
+			return false;
+		}
 
 		// Search for weekly free scroll offer
 		ImageSearchResultData scrollOffer = templateSearchHelper.locatePattern(
@@ -369,6 +381,38 @@ public class LifeEssenceRoutine extends DelayedTask {
 		tapNear(EXIT_BUTTON);
 		sleepTask(500);
 		return false;
+	}
+
+	/**
+	 * The Marketplace reopens on the last sub-tab used. The free scroll and the weekly
+	 * refresh banner exist only on the Life Essence Shop, so another sub-tab must not be
+	 * read as a claimed week or searched for the offer.
+	 */
+	private boolean selectLifeEssenceShop() {
+		if (lifeEssenceShopSelected()) {
+			return true;
+		}
+		for (int attempt = 1; attempt <= 2; attempt++) {
+			logInfo("Marketplace is on another sub-tab; selecting Life Essence Shop (attempt "
+					+ attempt + "/2).");
+			tapNear(LifeEssenceMarketplace.LIFE_ESSENCE_SHOP_TAB);
+			sleepTask(800);
+			if (lifeEssenceShopSelected()) {
+				return true;
+			}
+		}
+		return false;
+	}
+
+	private boolean lifeEssenceShopSelected() {
+		try {
+			RawImageData frame = emuManager.captureScreen(EMULATOR_NUMBER);
+			return LifeEssenceMarketplace.lifeEssenceShopSelected(ImageConverter.toBufferedImage(frame));
+		} catch (RuntimeException ex) {
+			logWarning("Marketplace sub-tab capture failed: " + ex.getClass().getSimpleName()
+					+ ": " + ex.getMessage());
+			return false;
+		}
 	}
 
 	static boolean countsAsCompletedRun(boolean weeklyScrollUnresolved) {
