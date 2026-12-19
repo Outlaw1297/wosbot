@@ -1039,7 +1039,7 @@ private void reportUnidentifiedHigherTier(TroopTypeShape troopType, TrainingTier
             return;
         }
         // At the higher-tier end the rightmost card is the top tier. A card right of the highest identified
-        // tier is a tier without a template (T12) or a template miss; it is never trained unidentified.
+        // tier is a template miss or a tier newer than the templates; it is never trained unidentified.
         String snapshot = TaskDiagnosticSnapshots.capture(
                 emuManager, EMULATOR_NUMBER, "training", "tier-unidentified-higher", profile);
         logWarning(routineLogTrainingLine(troopType + " shows " + firstPage.unidentifiedHigherSlots()
@@ -1105,6 +1105,7 @@ private List<TemplatesEnum> resolveTroopsTemplates(TroopTypeShape type) {
 
         return switch (type) {
             case INFANTRY -> {
+                templates.add(TRAINING_INFANTRY_T12);
                 templates.add(TRAINING_INFANTRY_T11);
                 templates.add(TRAINING_INFANTRY_T10);
                 templates.add(TRAINING_INFANTRY_T9);
@@ -1119,6 +1120,7 @@ private List<TemplatesEnum> resolveTroopsTemplates(TroopTypeShape type) {
                 yield templates;
             }
             case LANCER -> {
+                templates.add(TRAINING_LANCER_T12);
                 templates.add(TRAINING_LANCER_T11);
                 templates.add(TRAINING_LANCER_T10);
                 templates.add(TRAINING_LANCER_T9);
@@ -1133,6 +1135,7 @@ private List<TemplatesEnum> resolveTroopsTemplates(TroopTypeShape type) {
                 yield templates;
             }
             case MARKSMAN -> {
+                templates.add(TRAINING_MARKSMAN_T12);
                 templates.add(TRAINING_MARKSMAN_T11);
                 templates.add(TRAINING_MARKSMAN_T10);
                 templates.add(TRAINING_MARKSMAN_T9);

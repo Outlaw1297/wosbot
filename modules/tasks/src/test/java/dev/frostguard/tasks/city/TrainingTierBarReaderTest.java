@@ -6,6 +6,8 @@ import dev.frostguard.api.domain.PointData;
 import dev.frostguard.vision.match.OpenCvPatternLocator;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 
 import java.io.IOException;
 import java.util.ArrayList;
@@ -27,6 +29,9 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 class TrainingTierBarReaderTest {
 
     private static final String MARKSMAN_FRAME = "/training/marksman-t6-promotable-20260727.png";
+    private static final String INFANTRY_T12_FRAME = "/training/infantry-t12-unlocked-high-end-20261219.png";
+    private static final String LANCER_T12_LOCKED_FRAME = "/training/lancer-t12-locked-high-end-20261219.png";
+    private static final String MARKSMAN_T12_FRAME = "/training/marksman-t12-unlocked-high-end-20261219.png";
 
     @BeforeAll
     static void loadOpenCv() throws IOException {
@@ -99,6 +104,77 @@ class TrainingTierBarReaderTest {
         assertEquals(0, steps[0], "Selection on the first page must not move the bar");
     }
 
+    @ParameterizedTest
+    @CsvSource({
+            "INFANTRY, " + INFANTRY_T12_FRAME,
+            "LANCER, " + LANCER_T12_LOCKED_FRAME,
+            "MARKSMAN, " + MARKSMAN_T12_FRAME
+    })
+    void readsT12AtTheHigherTierEnd(String troop, String framePath) throws IOException {
+        byte[] frame = resource(framePath);
+
+        TrainingTierBarReader.Reading reading = TrainingTierBarReader.read(
+                tierTemplates(troop), template -> locate(frame, template));
+
+        assertEquals(List.of(12, 11, 10, 9, 8), tiers(reading), reading.describe());
+        assertEquals(0, reading.unidentifiedHigherSlots(), reading.describe());
+    }
+
+    @Test
+    void reportsT12SlotAsUnidentifiedWithoutItsTemplate() throws IOException {
+        byte[] frame = resource(INFANTRY_T12_FRAME);
+        List<TemplatesEnum> withoutT12 = tierTemplates("INFANTRY").stream()
+                .filter(template -> template != TemplatesEnum.TRAINING_INFANTRY_T12)
+                .toList();
+
+        TrainingTierBarReader.Reading reading = TrainingTierBarReader.read(
+                withoutT12, template -> locate(frame, template));
+
+        assertEquals(11, reading.highestTier(), reading.describe());
+        assertEquals(1, reading.unidentifiedHigherSlots(), reading.describe());
+    }
+
+    @Test
+    void lockBadgeSeparatesLockedLancerT12FromUnlockedInfantryT12() throws IOException {
+        // Both frames show T12 selected; only the Lancer research gate shows the padlock.
+        ImageSearchResultData locked = locateLockBadge(resource(LANCER_T12_LOCKED_FRAME));
+        ImageSearchResultData unlocked = locateLockBadge(resource(INFANTRY_T12_FRAME));
+
+        assertTrue(locked.getMatchScore() >= 90, "Locked Lancer T12: " + locked);
+        assertTrue(unlocked.getMatchScore() < 90, "Unlocked Infantry T12: " + unlocked);
+    }
+
+    @Test
+    void fallsBackToT11WhenLancerT12IsLocked() throws IOException {
+        byte[] frame = resource(LANCER_T12_LOCKED_FRAME);
+        List<Integer> probed = new ArrayList<>();
+
+        TrainingTierSelector.Selection selection = TrainingTierSelector.findHighestUnlocked(
+                new TrainingTierSelector.TierBar() {
+                    @Override
+                    public TrainingTierBarReader.Reading read() {
+                        return TrainingTierBarReader.read(tierTemplates("LANCER"), template -> locate(frame, template));
+                    }
+
+                    @Override
+                    public TrainingTierSelector.TierState probe(TrainingTierBarReader.Card card) {
+                        probed.add(card.tier());
+                        // The saved frame is the state after selecting T12; T11 is unlocked on that account.
+                        return card.tier() == 12 && locateLockBadge(frame).getMatchScore() >= 90
+                                ? TrainingTierSelector.TierState.LOCKED
+                                : TrainingTierSelector.TierState.UNLOCKED;
+                    }
+
+                    @Override
+                    public void stepTowardLowerTiers() {
+                        throw new AssertionError("Selection must finish on the higher-tier page");
+                    }
+                });
+
+        assertEquals(OptionalInt.of(11), selection.tier());
+        assertEquals(List.of(12, 11), probed);
+    }
+
     @Test
     void reportsUnidentifiedCardRightOfHighestIdentifiedTier() {
         // Higher-tier end with T11 one slot left of the right edge: the last slot holds a tier without a
@@ -146,13 +222,26 @@ class TrainingTierBarReaderTest {
     }
 
     private static List<TemplatesEnum> marksmanTemplates() {
+        return tierTemplates("MARKSMAN");
+    }
+
+    private static List<TemplatesEnum> tierTemplates(String troop) {
         List<TemplatesEnum> templates = new ArrayList<>();
         for (TemplatesEnum template : TemplatesEnum.values()) {
-            if (template.name().matches("TRAINING_MARKSMAN_T\\d+")) {
+            if (template.name().matches("TRAINING_" + troop + "_T\\d+")) {
                 templates.add(template);
             }
         }
         return templates;
+    }
+
+    private static ImageSearchResultData locateLockBadge(byte[] frame) {
+        return OpenCvPatternLocator.locatePattern(
+                frame,
+                TemplatesEnum.TRAINING_TROOP_LOCKED,
+                new PointData(0, 0),
+                new PointData(720, 1280),
+                0);
     }
 
     private static ImageSearchResultData locate(byte[] frame, TemplatesEnum template) {
