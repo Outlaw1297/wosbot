@@ -11,6 +11,7 @@ import org.slf4j.LoggerFactory;
 
 import dev.frostguard.api.configs.TpDailyTaskEnum;
 import dev.frostguard.api.domain.AccountDescriptor;
+import dev.frostguard.api.domain.TaskRunRecordData;
 import dev.frostguard.api.domain.TaskStateData;
 import dev.frostguard.api.runtime.WorkspacePaths;
 import dev.frostguard.engine.schedule.TaskQueue;
@@ -33,6 +34,7 @@ import java.util.concurrent.Executors;
  *   <li>{@code GET /api/v1/status} — fleet running state + per-account tasks</li>
  *   <li>{@code GET /api/v1/accounts} — account list</li>
  *   <li>{@code GET /api/v1/accounts/{id}/queue} — one account queue detail</li>
+ *   <li>{@code GET /api/v1/history?accountId=&limit=} — recent finished task runs, newest first</li>
  *   <li>{@code POST /api/v1/bot/start} — start automation</li>
  *   <li>{@code POST /api/v1/bot/stop} — stop automation (Telegram stop policy)</li>
  * </ul>
@@ -62,6 +64,7 @@ public class WatcherCommandServer {
         server.createContext("/pid", this::handlePidRequest);
         server.createContext("/api/v1/status", this::handleStatusRequest);
         server.createContext("/api/v1/accounts", this::handleAccountsRequest);
+        server.createContext("/api/v1/history", this::handleHistoryRequest);
         server.createContext("/api/v1/bot/start", this::handleBotStartRequest);
         server.createContext("/api/v1/bot/stop", this::handleBotStopRequest);
         server.setExecutor(Executors.newVirtualThreadPerTaskExecutor());
@@ -251,6 +254,70 @@ public class WatcherCommandServer {
             logger.error("WatcherCommandServer account queue failed: {}", e.getMessage(), e);
             writeJson(exchange, 500, errorNode(e.getMessage()));
         }
+    }
+
+    private void handleHistoryRequest(HttpExchange exchange) throws IOException {
+        if (!"GET".equalsIgnoreCase(exchange.getRequestMethod())) {
+            exchange.sendResponseHeaders(405, 0);
+            exchange.close();
+            return;
+        }
+        if (!authorizeApi(exchange)) {
+            return;
+        }
+        try {
+            URI uri = exchange.getRequestURI();
+            Long accountId = null;
+            String accountParam = queryParam(uri, "accountId");
+            if (accountParam != null && !accountParam.isBlank()) {
+                try {
+                    accountId = Long.parseLong(accountParam.trim());
+                } catch (NumberFormatException invalid) {
+                    writeJson(exchange, 400, errorNode("invalid accountId"));
+                    return;
+                }
+            }
+            int limit = 0;
+            String limitParam = queryParam(uri, "limit");
+            if (limitParam != null && !limitParam.isBlank()) {
+                try {
+                    limit = Integer.parseInt(limitParam.trim());
+                } catch (NumberFormatException invalid) {
+                    writeJson(exchange, 400, errorNode("invalid limit"));
+                    return;
+                }
+            }
+            List<TaskRunRecordData> runs = TaskRunHistoryService.obtain().recent(accountId, limit);
+            writeJson(exchange, 200, historyToJson(runs, workspaceId, mapper));
+        } catch (Exception e) {
+            logger.error("WatcherCommandServer /api/v1/history failed: {}", e.getMessage(), e);
+            writeJson(exchange, 500, errorNode(e.getMessage()));
+        }
+    }
+
+    static ObjectNode historyToJson(List<TaskRunRecordData> runs, String workspaceId, ObjectMapper mapper) {
+        ObjectNode root = mapper.createObjectNode();
+        root.put("ok", true);
+        root.put("workspaceId", workspaceId);
+        root.put("retentionDays", TaskRunHistoryService.RETENTION.toDays());
+        ArrayNode rows = root.putArray("runs");
+        for (TaskRunRecordData run : runs) {
+            ObjectNode row = rows.addObject();
+            row.put("accountId", run.profileId());
+            row.put("accountName", run.profileName());
+            row.put("taskName", run.taskName());
+            row.put("startedAt", run.startedAt().toString());
+            row.put("finishedAt", run.finishedAt().toString());
+            row.put("outcome", run.outcome().name());
+            row.put("warningCount", run.warningCount());
+            if (run.detail() != null) {
+                row.put("detail", run.detail());
+            }
+            if (run.nextRunAt() != null) {
+                row.put("nextRunAt", run.nextRunAt().toString());
+            }
+        }
+        return root;
     }
 
     private void handleBotStartRequest(HttpExchange exchange) throws IOException {

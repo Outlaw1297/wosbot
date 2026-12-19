@@ -590,6 +590,7 @@ public class TelegramWatcher {
               + "`/screenshot`  — Capture & send emulator screen\n"
               + "`/queue`       — Task queue (schedule / remove / run)\n"
               + "`/stats`       — Bot activity statistics per profile\n"
+              + "`/recent`      — Last task runs and results (`/recent <account>` filters)\n"
               + "`/logs`        — Download the Frostguard log\n"
               + "`/profiles`    — View & toggle profiles on/off\n\n"
               + "❓ *Help*\n"
@@ -625,6 +626,7 @@ public class TelegramWatcher {
             keyboard.add(row3);
             ArrayNode row4 = mapper.createArrayNode();
             row4.add(mapper.createObjectNode().put("text", "ℹ️ STATUS"));
+            row4.add(mapper.createObjectNode().put("text", "🕘 RECENT"));
             row4.add(mapper.createObjectNode().put("text", "❓ HELP"));
             keyboard.add(row4);
 

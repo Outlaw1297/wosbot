@@ -31,6 +31,8 @@ import dev.frostguard.api.domain.TaskFailureReport;
 import dev.frostguard.api.domain.ImageSearchResultData;
 import dev.frostguard.api.domain.ProfileStatusData;
 import dev.frostguard.api.domain.TaskQueueStatusData;
+import dev.frostguard.api.domain.TaskRunOutcome;
+import dev.frostguard.api.domain.TaskRunRecordData;
 import dev.frostguard.api.domain.TaskStateData;
 import dev.frostguard.engine.emulator.EmulatorController;
 import dev.frostguard.engine.emulator.EmulatorSlotFairness;
@@ -57,6 +59,7 @@ import dev.frostguard.engine.service.LoggingService;
 import dev.frostguard.engine.service.ProfileService;
 import dev.frostguard.engine.service.ScheduleService;
 import dev.frostguard.engine.service.TaskManagementService;
+import dev.frostguard.engine.service.TaskRunHistoryService;
 import dev.frostguard.vision.convert.GameTimeUtils;
 
 /**
@@ -798,6 +801,10 @@ public class TaskQueue {
         LocalDateTime priorSchedule = task.getScheduled();
         TaskStateData st = recordPreExecution(task);
         long t0 = System.currentTimeMillis();
+        LocalDateTime startedAt = LocalDateTime.now();
+        TaskRunOutcome runOutcome = TaskRunOutcome.FAILED;
+        String runDetail = null;
+        task.runWarnings().reset();
         boolean ok;
         ExecutionContext ctx = new ExecutionContext(task);
         synchronized (this) {
@@ -812,6 +819,7 @@ public class TaskQueue {
             AnalyticsService.getInstance().trackTaskStarted(task.getTaskName());
             task.setLastExecutionTime(LocalDateTime.now());
             task.run();
+            runOutcome = TaskRunOutcome.COMPLETED;
             // Keep the initial force flag until Initialize reports success. A profile cooldown
             // persists and re-enqueues Initialize for the requested retry time instead.
             if (task.getTpTask() == TpDailyTaskEnum.INITIALIZE && !task.isRecurring()) {
@@ -835,11 +843,16 @@ public class TaskQueue {
             emitWarnTask(task, "PREEMPTED: " + ex.getReasoning());
             AnalyticsService.getInstance().trackTaskCompleted(task.getTaskName(), "preempted", (System.currentTimeMillis()-t0)/1000);
             task.reschedule(LocalDateTime.now()); ok = false;
+            runOutcome = TaskRunOutcome.PREEMPTED;
+            runDetail = ex.getReasoning();
         } catch (Exception ex) {
             if (shuttingDown) {
                 emitInfo("Task interrupted during shutdown: " + task.getTaskName());
                 ok = false;
             } else {
+                runOutcome = ex instanceof ProfileCooldownException
+                        ? TaskRunOutcome.COOLDOWN : TaskRunOutcome.FAILED;
+                runDetail = describeFailure(ex);
                 routeError(task, ex);
                 AnalyticsService.getInstance().trackTaskCompleted(task.getTaskName(), "failed", (System.currentTimeMillis()-t0)/1000);
                 ok = false;
@@ -854,14 +867,36 @@ public class TaskQueue {
                 task.reschedule(LocalDateTime.now().plusMinutes(1));
             }
             ok = false;
+            runDetail = describeFailure(failure);
         } finally {
             synchronized (this) { if (runningContext != null) runningContext.clear(); runningContext = null; }
             if (!shuttingDown) {
                 handleReschedule(task, priorSchedule);
                 recordPostExecution(task, st);
+                recordRunHistory(task, startedAt, runOutcome, runDetail);
             }
         }
         return ok;
+    }
+
+    private void recordRunHistory(DelayedTask task, LocalDateTime startedAt,
+            TaskRunOutcome outcome, String failureDetail) {
+        TaskRunWarnings warnings = task.runWarnings();
+        String detail = failureDetail != null ? failureDetail : warnings.first();
+        try {
+            TaskRunHistoryService.obtain().record(new TaskRunRecordData(
+                    profile.getId(), profile.getName(), task.getTaskName(),
+                    startedAt, LocalDateTime.now(), outcome, warnings.count(), detail,
+                    task.isRecurring() ? task.getScheduled() : null));
+        } catch (RuntimeException exception) {
+            emitWarnTask(task, "Could not record task run history: " + exception.getMessage());
+        }
+    }
+
+    private static String describeFailure(Throwable failure) {
+        String message = failure.getMessage();
+        return failure.getClass().getSimpleName()
+                + (message == null || message.isBlank() ? "" : ": " + message.strip());
     }
 
     private boolean deferForBearTrapProtection(DelayedTask task) {
