@@ -345,11 +345,21 @@ public class EmulatorController {
         }
     }
 
+    /**
+     * Closes the instance and confirms it stopped. A hung instance that ignores the
+     * normal shutdown is force-closed, so the next pass launches a fresh one instead
+     * of reusing it.
+     */
     public void closeEmulator(String i) {
         requireBackend();
         clearHandoffReservation(i);
-        backend.closeEmulator(i);
-        backend.invalidateAllCaches(i);
+        try {
+            backend.stopEmulator(i);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+        } finally {
+            backend.invalidateAllCaches(i);
+        }
     }
     public void    launchApp(String i, String pkg)        { requireBackend(); backend.launchApp(i, pkg); }
     public void    forceStopApp(String i, String pkg)     { requireBackend(); backend.forceStopApp(i, pkg); }

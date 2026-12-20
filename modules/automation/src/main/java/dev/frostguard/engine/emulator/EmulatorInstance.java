@@ -224,6 +224,19 @@ public abstract class EmulatorInstance {
         throw new ADBConnectionException("Exhausted retries for " + tag + " on " + idx);
     }
 
+    /**
+     * Closes the instance and confirms it stopped, force-closing a hung instance that
+     * ignores the normal shutdown. Blocks for at most two bounded stop waits.
+     */
+    final EmulatorRestart.StopEvidence stopEmulator(String idx) throws InterruptedException {
+        return stopEmulator(idx, Thread::sleep);
+    }
+
+    final EmulatorRestart.StopEvidence stopEmulator(String idx, EmulatorRestart.Sleeper sleeper)
+            throws InterruptedException {
+        return EmulatorRestart.stop(idx, restartLifecycle(idx), sleeper);
+    }
+
     private EmulatorRestart.Lifecycle restartLifecycle(String idx) {
         return new EmulatorRestart.Lifecycle() {
             @Override public void close() { closeEmulator(idx); }

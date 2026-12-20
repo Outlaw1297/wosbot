@@ -6,12 +6,14 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 /**
- * Restarts one emulator instance and proves the old one stopped first.
+ * Stops one emulator instance and proves it stopped, and restarts it on top of that.
  *
  * <p>A hung MuMu instance keeps reporting {@code start_finished} and ignores
- * {@code shutdown_player}; relaunching it changes nothing, so the ADB retries
- * failed again every 75 seconds for hours (17 Dec 2026). When the instance still
- * reports running after the shutdown wait, its backend force-closes the process.
+ * {@code shutdown_player}. Relaunching it changed nothing, so the ADB retries failed
+ * every 75 seconds for hours (17 Dec 2026); closing it at the end of a profile pass
+ * changed nothing either, so the next pass reused the frozen instance and its screen
+ * capture failed every 6.5 minutes for six hours (20 Dec 2026). When the instance
+ * still reports running after the shutdown wait, its backend force-closes the process.
  */
 final class EmulatorRestart {
 
@@ -49,25 +51,27 @@ final class EmulatorRestart {
     }
 
     static StopEvidence restart(String idx, Lifecycle lifecycle, Sleeper sleeper) throws InterruptedException {
-        lifecycle.close();
-        StopEvidence evidence;
-        if (awaitStopped(lifecycle, sleeper)) {
-            evidence = StopEvidence.STOPPED;
-        } else {
-            LOG.warn("Emulator {} still reports running {} seconds after shutdown; force-closing its process",
-                    idx, STOP_WAIT.toSeconds());
-            if (lifecycle.forceStop() && awaitStopped(lifecycle, sleeper)) {
-                evidence = StopEvidence.FORCED;
-                LOG.warn("Emulator {} stopped after a forced close", idx);
-            } else {
-                evidence = StopEvidence.STILL_RUNNING;
-                LOG.error("Emulator {} still reports running after a forced close attempt; "
-                        + "close it in the emulator's own manager if recovery keeps failing", idx);
-            }
-        }
+        StopEvidence evidence = stop(idx, lifecycle, sleeper);
         lifecycle.launch();
         sleeper.sleep(LAUNCH_SETTLE_MS);
         return evidence;
+    }
+
+    /** Requests a normal shutdown and force-closes the process when the instance ignores it. */
+    static StopEvidence stop(String idx, Lifecycle lifecycle, Sleeper sleeper) throws InterruptedException {
+        lifecycle.close();
+        if (awaitStopped(lifecycle, sleeper)) {
+            return StopEvidence.STOPPED;
+        }
+        LOG.warn("Emulator {} still reports running {} seconds after shutdown; force-closing its process",
+                idx, STOP_WAIT.toSeconds());
+        if (lifecycle.forceStop() && awaitStopped(lifecycle, sleeper)) {
+            LOG.warn("Emulator {} stopped after a forced close", idx);
+            return StopEvidence.FORCED;
+        }
+        LOG.error("Emulator {} still reports running after a forced close attempt; "
+                + "close it in the emulator's own manager if it keeps failing", idx);
+        return StopEvidence.STILL_RUNNING;
     }
 
     private static boolean awaitStopped(Lifecycle lifecycle, Sleeper sleeper) throws InterruptedException {
