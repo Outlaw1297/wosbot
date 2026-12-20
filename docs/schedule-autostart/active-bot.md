@@ -5,6 +5,10 @@ return the machine to standby after the run window. The imported startup example
 targets a Stable installation created by the MSI. A separate development mode
 runs a source checkout through the Maven Wrapper.
 
+To limit when individual profiles run while Frostguard stays open, set their
+active hours in the profile dialog instead; Task Scheduler controls the whole
+application and machine.
+
 ## Files
 
 - `Frostguard-Startup_bot.xml`: production example that wakes the machine and

@@ -1,10 +1,12 @@
 package dev.frostguard.app.panel.profile;
 
+import dev.frostguard.api.configs.ConfigurationKeyEnum;
 import dev.frostguard.api.configs.TpMessageSeverityEnum;
 import dev.frostguard.app.shared.FieldValidationPresenter;
 import dev.frostguard.app.shared.SettingValidator;
 import dev.frostguard.app.shared.SettingValidators;
 import dev.frostguard.app.shared.ValidationResult;
+import dev.frostguard.engine.schedule.ProfileActiveHours;
 import dev.frostguard.engine.service.LoggingService;
 import javafx.fxml.FXML;
 import javafx.fxml.Initializable;
@@ -72,6 +74,18 @@ public class EditProfileController implements Initializable {
     private Label lblReconnectionTimeError;
 
     @FXML
+    private TextField txtActiveHoursWeekday;
+
+    @FXML
+    private TextField txtActiveHoursWeekend;
+
+    @FXML
+    private Label lblActiveHoursWeekdayError;
+
+    @FXML
+    private Label lblActiveHoursWeekendError;
+
+    @FXML
     private TextField txtCharacterName;
 
     @FXML
@@ -98,6 +112,8 @@ public class EditProfileController implements Initializable {
     private FieldValidationPresenter profileNamePresenter;
     private FieldValidationPresenter emulatorNumberPresenter;
     private FieldValidationPresenter reconnectionTimePresenter;
+    private FieldValidationPresenter activeHoursWeekdayPresenter;
+    private FieldValidationPresenter activeHoursWeekendPresenter;
 
     @Override
     public void initialize(URL location, ResourceBundle resources) {
@@ -105,6 +121,8 @@ public class EditProfileController implements Initializable {
         profileNamePresenter = new FieldValidationPresenter(txtProfileName, lblProfileNameError);
         emulatorNumberPresenter = new FieldValidationPresenter(txtEmulatorNumber, lblEmulatorNumberError);
         reconnectionTimePresenter = new FieldValidationPresenter(txtReconnectionTime, lblReconnectionTimeError);
+        activeHoursWeekdayPresenter = new FieldValidationPresenter(txtActiveHoursWeekday, lblActiveHoursWeekdayError);
+        activeHoursWeekendPresenter = new FieldValidationPresenter(txtActiveHoursWeekend, lblActiveHoursWeekendError);
         installValidationListeners();
         bindPriorityLabel();
     }
@@ -135,6 +153,10 @@ public class EditProfileController implements Initializable {
             sliderPriority.setValue(profileToEdit.getPriority().doubleValue());
             lblPriorityValue.setText(String.valueOf(profileToEdit.getPriority()));
             txtReconnectionTime.setText(String.valueOf(profileToEdit.getReconnectionTime()));
+            txtActiveHoursWeekday.setText(orBlank(
+                profileToEdit.getConfiguration(ConfigurationKeyEnum.ACTIVE_HOURS_WEEKDAY_STRING)));
+            txtActiveHoursWeekend.setText(orBlank(
+                profileToEdit.getConfiguration(ConfigurationKeyEnum.ACTIVE_HOURS_WEEKEND_STRING)));
             txtCharacterId.setText(orBlank(profileToEdit.getCharacterId()));
             txtCharacterName.setText(orBlank(profileToEdit.getCharacterName()));
             txtCharacterAllianceCode.setText(orBlank(profileToEdit.getCharacterAllianceCode()));
@@ -182,7 +204,7 @@ public class EditProfileController implements Initializable {
         }
 
         applyFormValues();
-        boolean saved = actionController.saveProfile(profileToEdit);
+        boolean saved = actionController.saveProfile(profileToEdit) && saveActiveHours();
 
         if (saved) {
             saveClicked = true;
@@ -209,7 +231,31 @@ public class EditProfileController implements Initializable {
         boolean reconnectValid = validateField(
             txtReconnectionTime, SettingValidators.rangedLong("Reconnection time", 0, MAX_RECONNECTION_MINUTES),
             reconnectionTimePresenter, presentErrors);
-        return nameValid && emulatorValid && reconnectValid;
+        boolean weekdayValid = validateActiveHours(txtActiveHoursWeekday, activeHoursWeekdayPresenter, presentErrors);
+        boolean weekendValid = validateActiveHours(txtActiveHoursWeekend, activeHoursWeekendPresenter, presentErrors);
+        return nameValid && emulatorValid && reconnectValid && weekdayValid && weekendValid;
+    }
+
+    private boolean validateActiveHours(TextField field, FieldValidationPresenter presenter, boolean presentErrors) {
+        var error = ProfileActiveHours.validate(field.getText());
+        if (presentErrors) {
+            error.ifPresentOrElse(presenter::showError, presenter::clear);
+        }
+        return error.isEmpty();
+    }
+
+    private boolean saveActiveHours() {
+        return saveSetting(ConfigurationKeyEnum.ACTIVE_HOURS_WEEKDAY_STRING, txtActiveHoursWeekday)
+            & saveSetting(ConfigurationKeyEnum.ACTIVE_HOURS_WEEKEND_STRING, txtActiveHoursWeekend);
+    }
+
+    private boolean saveSetting(ConfigurationKeyEnum key, TextField field) {
+        String value = field.getText() == null ? "" : field.getText().trim();
+        boolean saved = actionController.saveProfileSetting(profileToEdit.getId(), key, value);
+        if (saved) {
+            profileToEdit.setConfig(key, value);
+        }
+        return saved;
     }
 
     private <T> boolean validateField(
@@ -229,7 +275,8 @@ public class EditProfileController implements Initializable {
     }
 
     private void installValidationListeners() {
-        List.of(txtProfileName, txtEmulatorNumber, txtReconnectionTime).forEach(field ->
+        List.of(txtProfileName, txtEmulatorNumber, txtReconnectionTime,
+                txtActiveHoursWeekday, txtActiveHoursWeekend).forEach(field ->
             field.textProperty().addListener((obs, oldValue, newValue) ->
                 btnSave.setDisable(!validateInput(true))));
         btnSave.setDisable(!validateInput(false));
