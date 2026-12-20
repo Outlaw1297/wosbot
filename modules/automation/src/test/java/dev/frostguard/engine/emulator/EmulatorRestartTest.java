@@ -64,6 +64,29 @@ class EmulatorRestartTest {
                 emulator.sleptMillis, "both shutdown waits stay bounded");
     }
 
+    @Test
+    void stopForceClosesAHungInstanceAndNeverLaunchesIt() throws Exception {
+        FakeEmulator emulator = new FakeEmulator();
+        emulator.stopsOnForce = true;
+
+        EmulatorRestart.StopEvidence evidence = EmulatorRestart.stop("1", emulator, emulator::sleep);
+
+        assertEquals(EmulatorRestart.StopEvidence.FORCED, evidence);
+        assertEquals(List.of("close", "probe", "force", "probe"), emulator.calls);
+        assertEquals(EmulatorRestart.STOP_WAIT.toMillis(), emulator.sleptMillis);
+    }
+
+    @Test
+    void stopThatCannotCloseTheInstanceReportsItStillRunningWithoutLaunching() throws Exception {
+        FakeEmulator emulator = new FakeEmulator();
+
+        EmulatorRestart.StopEvidence evidence = EmulatorRestart.stop("1", emulator, emulator::sleep);
+
+        assertEquals(EmulatorRestart.StopEvidence.STILL_RUNNING, evidence);
+        assertEquals(0, count(emulator.calls, "launch"));
+        assertEquals(EmulatorRestart.STOP_WAIT.toMillis(), emulator.sleptMillis);
+    }
+
     private static long count(List<String> calls, String call) {
         return calls.stream().filter(call::equals).count();
     }
