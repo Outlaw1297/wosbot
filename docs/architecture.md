@@ -144,6 +144,7 @@ Task-facing code should usually call `TemplateSearchHelper` or `BotOcrEngine` fr
 - Every `EmulatorController.closeEmulator` call (end of a profile pass, the unowned-emulator sweep, a failed character switch, Telegram) uses the same stop step: shutdown, a 30-second stop wait, then the forced close. Without it a hung instance survived every pass-end close, and the next pass reused it.
 - Initialization and Skip Tutorial start a stopped emulator through `EmulatorStartup`: one launch, then only polling for 3 minutes. MuMu can stay in `stopping` and ignore `launch_player`, so a launch that never reports running is followed by one forced close and one more launch; after that the profile yields the slot for 15 minutes.
 - Each MuMu `player_state` probe leaks about 1.3 threads in `MuMuNxMain` (121,808 threads and 12 GB after two days, which made Windows process listing take 24 seconds). Observers ask `isRunningCached`, a 5-second cache that a close or launch clears: the ADB pre-check, the global monitor (only for devices a profile holds, once per device per cycle), the reconnect check and the unowned-emulator sweep (once per emulator). Launch, slot reuse, startup polling and stop waits still probe live.
+- The cache slows the leak but does not stop it. Right before a MuMu launch, at most every 10 minutes, the bot reads MuMuNxMain's thread count from WMI. At 20,000 threads it closes MuMuNxMain, but only when no MuMu instance process (`MuMuNxDevice`, `MuMuPlayer`, `MuMuVMMHeadless`) is running on the PC, including one the operator started.
 
 ### Task Layer
 
