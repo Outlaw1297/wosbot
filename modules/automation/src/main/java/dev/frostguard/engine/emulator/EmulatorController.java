@@ -276,6 +276,7 @@ public class EmulatorController {
             boolean alreadyRunning = backend.isRunning(i);
             if (!alreadyRunning) {
                 backend.launchEmulator(i);
+                backend.invalidateRunningStatusCache(i);
             } else {
                 LOG.info("{} emulator {} already running; skipping cold launch", label(i), i);
             }
@@ -365,6 +366,12 @@ public class EmulatorController {
     public void    forceStopApp(String i, String pkg)     { requireBackend(); backend.forceStopApp(i, pkg); }
     public void    sendGameToBackground(String i)         { requireBackend(); backend.sendGameToBackground(i); }
     public boolean isRunning(String i)                    { requireBackend(); return backend.isRunning(i); }
+
+    /**
+     * Running state at most a few seconds old, for monitors and sweeps. A close or launch
+     * through this controller clears it. Use {@link #isRunning(String)} for lifecycle decisions.
+     */
+    public boolean isRunningCached(String i)              { requireBackend(); return backend.isRunningCached(i); }
     public String  reportedEmulatorState(String i)        { requireBackend(); return backend.reportedState(i); }
 
     /**

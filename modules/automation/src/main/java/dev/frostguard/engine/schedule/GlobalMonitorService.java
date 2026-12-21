@@ -1,6 +1,7 @@
 package dev.frostguard.engine.schedule;
 
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Queue;
@@ -11,6 +12,7 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.TimeUnit;
 import java.util.function.Function;
+import java.util.function.Predicate;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -132,11 +134,12 @@ public class GlobalMonitorService {
         var slotted = controller.slottedDeviceIndexes();
         var reserved = controller.reservedHandoffDeviceIndexes();
         var starting = controller.startingDeviceIndexes();
+        Predicate<String> monitorDevice = monitorFilter(slotted, reserved, starting, controller::isRunningCached);
         int monitored = 0;
         for (MonitoredEntry entry : monitoredProfiles.values()) {
             try {
                 String devIdx = entry.profile.getEmulatorNumber();
-                if (!shouldMonitorDevice(devIdx, controller.isRunning(devIdx), slotted, reserved, starting)) {
+                if (!monitorDevice.test(devIdx)) {
                     continue;
                 }
                 monitored++;
@@ -150,23 +153,27 @@ public class GlobalMonitorService {
         return monitored;
     }
 
-    /** Package-visible for unit tests: only leased/reserved running devices are captured. */
-    static boolean shouldMonitorDevice(
-            String deviceIndex,
-            boolean running,
+    /**
+     * Package-visible for unit tests. Asks {@code isRunning} only for devices a profile
+     * holds, and once per device per cycle: several profiles share one emulator, and each
+     * MuMu state probe leaks a MuMuNxMain thread.
+     */
+    static Predicate<String> monitorFilter(
             java.util.Set<String> slottedDevices,
-            java.util.Set<String> reservedDevices) {
-        return shouldMonitorDevice(deviceIndex, running, slottedDevices, reservedDevices, java.util.Set.of());
+            java.util.Set<String> reservedDevices,
+            java.util.Set<String> startingDevices,
+            Predicate<String> isRunning) {
+        Map<String, Boolean> runningByDevice = new HashMap<>();
+        return deviceIndex -> isMonitorCandidate(deviceIndex, slottedDevices, reservedDevices, startingDevices)
+                && runningByDevice.computeIfAbsent(deviceIndex, isRunning::test);
     }
 
-    /** Package-visible for unit tests: skips devices that are still booting or starting the game. */
-    static boolean shouldMonitorDevice(
+    private static boolean isMonitorCandidate(
             String deviceIndex,
-            boolean running,
             java.util.Set<String> slottedDevices,
             java.util.Set<String> reservedDevices,
             java.util.Set<String> startingDevices) {
-        if (deviceIndex == null || deviceIndex.isBlank() || !running) {
+        if (deviceIndex == null || deviceIndex.isBlank()) {
             return false;
         }
         if (startingDevices != null && startingDevices.contains(deviceIndex)) {
