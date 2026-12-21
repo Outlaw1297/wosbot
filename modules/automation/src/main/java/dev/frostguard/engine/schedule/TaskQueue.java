@@ -91,6 +91,7 @@ public class TaskQueue {
     private static final AtomicLong lastUnownedSweepMs = new AtomicLong();
 
     protected final EmulatorController deviceBridge = EmulatorController.getInstance();
+    private boolean keepingDeviceForOwnTask;
 
     final TaskQueueStatusData statusModel = new TaskQueueStatusData();
     private final TaskQueueExecutor executor = new TaskQueueExecutor();
@@ -285,6 +286,21 @@ public class TaskQueue {
                 Math.max(0, Duration.between(t.getScheduled(), now).getSeconds()),
                 t.getScheduled()));
         }
+
+    /** The earliest non-Initialize task due by {@code horizon}, used to reuse a running emulator. */
+    public synchronized Optional<OverdueRunnableSnapshot> peekEarliestTaskDueBy(LocalDateTime horizon) {
+        LocalDateTime now = LocalDateTime.now();
+        return taskBacklog.stream()
+                .filter(t -> t.getTpTask() != TpDailyTaskEnum.INITIALIZE)
+                .filter(t -> t.getScheduled() != null && !t.getScheduled().isAfter(horizon))
+                .min(Comparator.comparing(DelayedTask::getScheduled))
+                .map(t -> new OverdueRunnableSnapshot(
+                        t.getTaskName(),
+                        t.getTpTask(),
+                        rankingStrategy.getPriority(t),
+                        Math.max(0, Duration.between(t.getScheduled(), now).getSeconds()),
+                        t.getScheduled()));
+    }
 
     public boolean hasRunnableTasksWithin(int maxIdleMin) {
         if (taskBacklog.isEmpty()) return false;
@@ -1462,6 +1478,8 @@ public class TaskQueue {
     private boolean yieldCompletedVisit() {
         if (statusModel.isIdleTimeExceeded()) return false;
         if (!ProfilePassPolicy.yieldSlot(false, hasDueWork(), anotherEnabledProfile())) return false;
+        if (keepDeviceForOwnNextTask()) return false;
+        keepingDeviceForOwnTask = false;
         if (!trySameEmulatorHandoff()) {
             emitInfo("Profile pass complete. Closing this emulator and releasing the slot.");
             releaseSlotAndQuitEmulator();
@@ -1503,6 +1521,40 @@ public class TaskQueue {
         return true;
     }
 
+    private boolean keepDeviceForOwnNextTask() {
+        LocalDateTime now = LocalDateTime.now();
+        Optional<OverdueRunnableSnapshot> own = peekEarliestTaskDueBy(now.plus(ProfilePassPolicy.DEVICE_REUSE_WINDOW));
+        if (own.isEmpty()) {
+            return false;
+        }
+        boolean overduePeer = findPriorityBearClaimPeer().isPresent()
+                || findBestOverduePeerOnSameEmulator().isPresent();
+        LocalDateTime peerAt = findEarliestDueSoonPeerOnSameEmulator(now)
+                .map(candidate -> candidate.overdue().scheduledAt())
+                .orElse(null);
+        LocalDateTime ownAt = own.get().scheduledAt();
+        if (!ProfilePassPolicy.keepDeviceForOwnTask(ownAt, peerAt, overduePeer, otherEmulatorDemand(), now)) {
+            return false;
+        }
+        if (!keepingDeviceForOwnTask) {
+            keepingDeviceForOwnTask = true;
+            emitInfo("Pass complete, but " + own.get().taskName() + " is due in "
+                    + Math.max(0, Duration.between(now, ownAt).getSeconds())
+                    + "s. Keeping the emulator open instead of closing and relaunching it.");
+        }
+        return true;
+    }
+
+    /**
+     * Same-emulator siblings and their queued waiters on other emulators decide whether one
+     * emulator may keep the global lease. Overridable so tests can supply that demand.
+     */
+    protected boolean otherEmulatorDemand() {
+        return EmulatorSlotFairness.otherEmulatorDemand(
+                deviceBridge.hasWaitingProfilesOnOtherEmulators(profile.getEmulatorNumber()),
+                otherEmulatorsHaveDueWork());
+    }
+
     /**
      * Hands the device to an overdue same-emulator sibling only when no other
      * emulator already needs the global lease. Demand includes queued waiters
@@ -1521,6 +1573,11 @@ public class TaskQueue {
             return true;
         }
         Optional<PeerSwitchCandidate> peerCandidate = findBestOverduePeerOnSameEmulator();
+        boolean peerDueSoon = false;
+        if (peerCandidate.isEmpty()) {
+            peerCandidate = findEarliestDueSoonPeerOnSameEmulator(LocalDateTime.now());
+            peerDueSoon = peerCandidate.isPresent();
+        }
         boolean otherEmulatorWaiters = deviceBridge.hasWaitingProfilesOnOtherEmulators(
                 profile.getEmulatorNumber());
         boolean dueWorkOnOtherEmulators = otherEmulatorsHaveDueWork();
@@ -1537,7 +1594,7 @@ public class TaskQueue {
             }
             return false;
         }
-        handoverSlotToPeer(peerCandidate.get());
+        handoverSlotToPeer(peerCandidate.get(), peerDueSoon);
         return true;
     }
 
@@ -1786,6 +1843,32 @@ public class TaskQueue {
                         .thenComparingLong(c -> c.overdue().overdueSeconds()));
     }
 
+    private Optional<PeerSwitchCandidate> findEarliestDueSoonPeerOnSameEmulator(LocalDateTime now) {
+        if (profile == null || profile.getEmulatorNumber() == null || profile.getEmulatorNumber().isBlank()) {
+            return Optional.empty();
+        }
+        TaskDispatcher coordinator = ScheduleService.obtain().getCoordinator();
+        if (coordinator == null) {
+            return Optional.empty();
+        }
+        LocalDateTime horizon = now.plus(ProfilePassPolicy.DEVICE_REUSE_WINDOW);
+        return ProfileRosterCache.accounts().stream()
+                .filter(other -> other != null && other.getId() != null && !other.getId().equals(profile.getId()))
+                .filter(other -> Boolean.TRUE.equals(other.getEnabled()))
+                .filter(other -> profile.getEmulatorNumber().equals(other.getEmulatorNumber()))
+                .map(other -> {
+                    TaskQueue q = coordinator.getQueue(other.getId());
+                    if (q == null || !q.isActive()) {
+                        return null;
+                    }
+                    return q.peekEarliestTaskDueBy(horizon)
+                            .map(value -> new PeerSwitchCandidate(other, q, value))
+                            .orElse(null);
+                })
+                .filter(Objects::nonNull)
+                .min(Comparator.comparing((PeerSwitchCandidate c) -> c.overdue().scheduledAt()));
+    }
+
     private boolean hasEnabledSiblingOnSameEmulator() {
         // Changed by pernerch | Date: 2026-07-02 | Why: explicit sibling detection guard for
         // no-impact behavior in single-profile-per-emulator environments.
@@ -1800,6 +1883,10 @@ public class TaskQueue {
     }
 
     private void handoverSlotToPeer(PeerSwitchCandidate candidate) {
+        handoverSlotToPeer(candidate, false);
+    }
+
+    private void handoverSlotToPeer(PeerSwitchCandidate candidate, boolean dueSoon) {
         String emulator = profile != null ? profile.getEmulatorNumber() : null;
         Long peerId = candidate.account() != null ? candidate.account().getId() : null;
         if (profile != null && profile.getId() != null) {
@@ -1813,13 +1900,21 @@ public class TaskQueue {
             reportedTurnWait = false;
         }
         OverdueRunnableSnapshot overdue = candidate.overdue();
-        emitInfo(String.format(
-                "Idle exceeded - handing emulator slot to profile '%s' (task=%s, taskPriority=%d, profilePriority=%d, overdue=%ds)",
-                candidate.account().getName(),
-                overdue.taskType(),
-                overdue.taskPriority(),
-                candidate.account().getPriority(),
-                overdue.overdueSeconds()));
+        if (dueSoon) {
+            emitInfo(String.format(
+                    "Handing emulator slot to profile '%s' instead of closing it: %s is due in %ds",
+                    candidate.account().getName(),
+                    overdue.taskName(),
+                    Math.max(0, Duration.between(LocalDateTime.now(), overdue.scheduledAt()).getSeconds())));
+        } else {
+            emitInfo(String.format(
+                    "Idle exceeded - handing emulator slot to profile '%s' (task=%s, taskPriority=%d, profilePriority=%d, overdue=%ds)",
+                    candidate.account().getName(),
+                    overdue.taskType(),
+                    overdue.taskPriority(),
+                    candidate.account().getPriority(),
+                    overdue.overdueSeconds()));
+        }
 
         try {
             // Reserve before release so the freed lease cannot launch another emulator.
