@@ -8,7 +8,9 @@ import java.time.LocalDateTime;
 import java.time.ZoneId;
 import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
+import java.util.Collection;
 import java.util.Comparator;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
@@ -17,6 +19,8 @@ import java.util.Set;
 import java.util.concurrent.PriorityBlockingQueue;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicLong;
+import java.util.function.BiConsumer;
+import java.util.function.Predicate;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -528,7 +532,7 @@ public class TaskQueue {
                 return;
             }
         } else if (statusModel.isReadyToReconnect()
-                && !deviceBridge.isRunning(profile.getEmulatorNumber())) {
+                && !deviceBridge.isRunningCached(profile.getEmulatorNumber())) {
             emitInfo("Device offline - re-acquiring slot");
             acquireSlot();
         }
@@ -709,23 +713,10 @@ public class TaskQueue {
             return;
         }
 
-        java.util.Set<String> running = new java.util.LinkedHashSet<>();
-        for (AccountDescriptor account : ProfileRosterCache.accounts()) {
-            if (account == null || !Boolean.TRUE.equals(account.getEnabled())) {
-                continue;
-            }
-            String emulator = account.getEmulatorNumber();
-            if (emulator == null || emulator.isBlank()) {
-                continue;
-            }
-            try {
-                if (deviceBridge.isRunning(emulator)) {
-                    running.add(emulator);
-                }
-            } catch (RuntimeException ex) {
-                emitWarn("Could not check emulator " + emulator + ": " + ex.getMessage());
-            }
-        }
+        Set<String> running = runningEnabledEmulators(
+                ProfileRosterCache.accounts(),
+                deviceBridge::isRunningCached,
+                (emulator, ex) -> emitWarn("Could not check emulator " + emulator + ": " + ex.getMessage()));
         int idleMinutes = resolvePositiveIdleLimit();
         int maxRunning = deviceBridge.getMaxRunningEmulators();
         Set<String> slotted = deviceBridge.slottedDeviceIndexes();
@@ -743,6 +734,38 @@ public class TaskQueue {
                 emitWarn("Could not close idle emulator " + emulator + ": " + ex.getMessage());
             }
         }
+    }
+
+    /**
+     * Package-visible for unit tests. Probes each enabled profile's emulator once, not once
+     * per profile: several profiles share an emulator and each MuMu state probe leaks a
+     * MuMuNxMain thread.
+     */
+    static Set<String> runningEnabledEmulators(
+            Collection<AccountDescriptor> accounts,
+            Predicate<String> isRunning,
+            BiConsumer<String, RuntimeException> onProbeFailure) {
+        Set<String> emulators = new LinkedHashSet<>();
+        for (AccountDescriptor account : accounts) {
+            if (account == null || !Boolean.TRUE.equals(account.getEnabled())) {
+                continue;
+            }
+            String emulator = account.getEmulatorNumber();
+            if (emulator != null && !emulator.isBlank()) {
+                emulators.add(emulator);
+            }
+        }
+        Set<String> running = new LinkedHashSet<>();
+        for (String emulator : emulators) {
+            try {
+                if (isRunning.test(emulator)) {
+                    running.add(emulator);
+                }
+            } catch (RuntimeException ex) {
+                onProbeFailure.accept(emulator, ex);
+            }
+        }
+        return running;
     }
 
     DelayedTask createIdleWakeInitializeTask() {

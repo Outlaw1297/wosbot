@@ -33,6 +33,7 @@ public abstract class EmulatorInstance {
     protected static final int RETRY_CEILING = 10, INTER_RETRY_MS = 3000;
     protected static final int BRIDGE_PROBE_LOOPS = 10, BRIDGE_PROBE_WAIT = 500;
     private static final Duration ADB_CONNECT_TIMEOUT = Duration.ofSeconds(10);
+    static final long RUNNING_STATUS_CACHE_MS = 5_000L;
 
     protected String consolePath;
     protected AndroidDebugBridge bridge;
@@ -173,10 +174,17 @@ public abstract class EmulatorInstance {
 
     protected void invalidateDeviceCache(String idx) { devCache.remove(idx); devExpiry.remove(idx); }
 
+    /**
+     * Running state at most {@link #RUNNING_STATUS_CACHE_MS} old, for observers that only
+     * need to know whether an emulator is up. Each MuMu {@code player_state} probe leaked
+     * about 1.3 threads in MuMuNxMain; uncached probes before every ADB action and on
+     * every monitor tick reached 3,000 an hour and 121,808 threads by 20 Dec 2026.
+     * Launch, close and stop decisions probe live through {@link #isRunning(String)}.
+     */
     protected boolean isRunningCached(String idx) {
         long now = System.currentTimeMillis();
         Boolean v = runCache.get(idx); Long ts = runExpiry.get(idx);
-        if (v != null && ts != null && now - ts < 5_000) return v;
+        if (v != null && ts != null && now - ts < RUNNING_STATUS_CACHE_MS) return v;
         boolean live = isRunning(idx);
         runCache.put(idx, live); runExpiry.put(idx, now);
         return live;
@@ -188,7 +196,7 @@ public abstract class EmulatorInstance {
     // --- 3-phase retry ---
 
     protected <T> T withRetries(String idx, Function<IDevice, T> action, String tag) {
-        if (!isRunning(idx)) LOG.warn("Device {} appears offline before {} — will attempt retries", idx, tag);
+        if (!isRunningCached(idx)) LOG.warn("Device {} appears offline before {} — will attempt retries", idx, tag);
 
         // Phase 1: standard retries
         T result = retryLoop(idx, action, tag, "");
