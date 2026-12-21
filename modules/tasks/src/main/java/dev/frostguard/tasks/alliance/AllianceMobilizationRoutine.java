@@ -76,6 +76,8 @@ private static final class SearchOffsets {
         static final int TASK_TYPE_MAX_DELTA_X = 150;
         static final int TASK_TYPE_MAX_DELTA_Y = 100;
 
+        static final int SAME_SLOT_TOLERANCE = 60;
+
 
         static final int RUNNING_TASK_X = -50;
         static final int RUNNING_TASK_Y = 100;
@@ -220,7 +222,87 @@ private record AttemptStatusShape(int remaining, Integer total) {
     }
 
 private record TaskPassResult(boolean shouldStopProcessing, int shortestCooldown, boolean missionFound,
-            boolean onlyRunningMission) {
+            boolean onlyRunningMission, boolean accepted) {
+        TaskPassResult(boolean shouldStopProcessing, int shortestCooldown, boolean missionFound,
+                boolean onlyRunningMission) {
+            this(shouldStopProcessing, shortestCooldown, missionFound, onlyRunningMission, false);
+        }
+    }
+
+    static final List<TemplatesEnum> TASK_TYPE_TEMPLATES = List.of(
+            TemplatesEnum.AM_BUILD_SPEEDUPS,
+            TemplatesEnum.AM_BUY_PACKAGE,
+            TemplatesEnum.AM_CHIEF_GEAR_CHARM,
+            TemplatesEnum.AM_CHIEF_GEAR_SCORE,
+            TemplatesEnum.AM_DEFEAT_BEASTS,
+            TemplatesEnum.AM_FIRE_CRYSTAL,
+            TemplatesEnum.AM_GATHER_RESOURCES,
+            TemplatesEnum.AM_HERO_GEAR_STONE,
+            TemplatesEnum.AM_MYTHIC_SHARD,
+            TemplatesEnum.AM_RALLY,
+            TemplatesEnum.AM_TRAIN_TROOPS,
+            TemplatesEnum.AM_TRAINING_SPEEDUPS,
+            TemplatesEnum.AM_USE_GEMS,
+            TemplatesEnum.AM_USE_SPEEDUPS);
+
+    enum TaskDecision {
+        REFRESH_BONUS_NOT_SELECTED,
+        REFRESH_UNRECOGNIZED,
+        REFRESH_DISABLED,
+        REFRESH_LOW_POINTS,
+        WAIT_FOR_RUNNING_TASK,
+        ACCEPT,
+        LEAVE_FOR_MANUAL_ACCEPT;
+
+        boolean refreshes() {
+            return switch (this) {
+                case REFRESH_BONUS_NOT_SELECTED, REFRESH_UNRECOGNIZED, REFRESH_DISABLED, REFRESH_LOW_POINTS -> true;
+                case WAIT_FOR_RUNNING_TASK, ACCEPT, LEAVE_FOR_MANUAL_ACCEPT -> false;
+            };
+        }
+    }
+
+    /**
+     * An unrecognized task type is refreshed like a disabled one: the operator only opted into the types
+     * the bot can name, and leaving it alone would hold the slot until the event ends.
+     */
+    static TaskDecision decideTask(TemplatesEnum taskType, boolean typeEnabled, int points, int minimumPoints,
+            boolean bonusLevelSelected, boolean anyTaskRunning, boolean autoAccept) {
+        if (!bonusLevelSelected) {
+            return TaskDecision.REFRESH_BONUS_NOT_SELECTED;
+        }
+        if (taskType == null) {
+            return TaskDecision.REFRESH_UNRECOGNIZED;
+        }
+        if (!typeEnabled) {
+            return TaskDecision.REFRESH_DISABLED;
+        }
+        if (points < minimumPoints) {
+            return TaskDecision.REFRESH_LOW_POINTS;
+        }
+        if (anyTaskRunning) {
+            return TaskDecision.WAIT_FOR_RUNNING_TASK;
+        }
+        return autoAccept ? TaskDecision.ACCEPT : TaskDecision.LEAVE_FOR_MANUAL_ACCEPT;
+    }
+
+    static boolean isNearBonus(PointData bonusLocation, PointData iconLocation) {
+        return Math.abs(iconLocation.getX() - bonusLocation.getX()) < SearchOffsets.TASK_TYPE_MAX_DELTA_X
+                && Math.abs(iconLocation.getY() - bonusLocation.getY()) < SearchOffsets.TASK_TYPE_MAX_DELTA_Y;
+    }
+
+    /** The 200% badge scores about 0.84 against the 120% template, so a 120% hit on the 200% slot is ignored. */
+    static boolean isSameSlot(PointData first, PointData second) {
+        return Math.abs(first.getX() - second.getX()) < SearchOffsets.SAME_SLOT_TOLERANCE
+                && Math.abs(first.getY() - second.getY()) < SearchOffsets.SAME_SLOT_TOLERANCE;
+    }
+
+    /**
+     * The 120% slots are evaluated after the 200% slot unless the 200% task was just accepted. A refreshed,
+     * unrecognized or running 200% task must not leave a mismatched 120% task unrefreshed.
+     */
+    static boolean shouldScan120Percent(boolean search120, boolean accepted200) {
+        return search120 && !accepted200;
     }
 
 private record TaskFilterPack(
@@ -472,24 +554,8 @@ private boolean validateAttemptsRemainingFlow(AttemptStatusShape attemptStatus) 
 private TemplatesEnum detectTaskTypeNearBonusFlow(PointData bonusLocation) {
         logDebug(routineLogAllianceMobilizationLine("Detecting task type near bonus location: " + bonusLocation));
 
-        TemplatesEnum[] taskTypeTemplates = {
-                TemplatesEnum.AM_BUILD_SPEEDUPS,
-                TemplatesEnum.AM_BUY_PACKAGE,
-                TemplatesEnum.AM_CHIEF_GEAR_CHARM,
-                TemplatesEnum.AM_CHIEF_GEAR_SCORE,
-                TemplatesEnum.AM_DEFEAT_BEASTS,
-                TemplatesEnum.AM_FIRE_CRYSTAL,
-                TemplatesEnum.AM_GATHER_RESOURCES,
-                TemplatesEnum.AM_HERO_GEAR_STONE,
-                TemplatesEnum.AM_MYTHIC_SHARD,
-                TemplatesEnum.AM_RALLY,
-                TemplatesEnum.AM_TRAIN_TROOPS,
-                TemplatesEnum.AM_TRAINING_SPEEDUPS,
-                TemplatesEnum.AM_USE_GEMS,
-                TemplatesEnum.AM_USE_SPEEDUPS
-        };
 
-        for (TemplatesEnum template : taskTypeTemplates) {
+        for (TemplatesEnum template : TASK_TYPE_TEMPLATES) {
             List<ImageSearchResultData> results = templateSearchHelper.locateAllPatterns(
                     template,
                     SearchConfig.builder()
@@ -508,7 +574,7 @@ private TemplatesEnum detectTaskTypeNearBonusFlow(PointData bonusLocation) {
                             + deltaY + "px"));
 
 
-                    if (deltaX < SearchOffsets.TASK_TYPE_MAX_DELTA_X && deltaY < SearchOffsets.TASK_TYPE_MAX_DELTA_Y) {
+                    if (isNearBonus(bonusLocation, result.getPoint())) {
                         logInfo(routineLogAllianceMobilizationLine("Detected task type: " + template.name() + " at " + result.getPoint() +
                                 " (deltaX=" + deltaX + "px, deltaY=" + deltaY + "px)"));
                         return template;
@@ -690,44 +756,48 @@ private boolean seekAndProcessAllTasks() {
         int shortestCooldownSeconds = Integer.MAX_VALUE;
         boolean rescheduleWasSet = false;
         boolean anyMissionFound = false;
-
-        boolean onlyRunningMissions = false;
-
+        boolean anyAvailableMissionFound = false;
+        boolean accepted200 = false;
+        PointData bonus200Location = null;
 
         if (filters.search200) {
+            ImageSearchResultData result200 = locate200PercentBonus();
+            if (result200.isFound()) {
+                bonus200Location = result200.getPoint();
+            }
             TaskPassResult result = handle200PercentTask(
+                    result200,
                     filters.accept200,
                     anyTaskRunning,
                     shortestCooldownSeconds);
 
             shortestCooldownSeconds = result.shortestCooldown;
-            if (result.missionFound) {
-                anyMissionFound = true;
-                onlyRunningMissions = result.onlyRunningMission;
-            }
+            anyMissionFound = result.missionFound;
+            anyAvailableMissionFound = result.missionFound && !result.onlyRunningMission;
+            accepted200 = result.accepted;
             if (result.shouldStopProcessing) {
                 return true;
-
             }
         }
 
-        if (filters.search120 && !anyMissionFound) {
+        if (shouldScan120Percent(filters.search120, accepted200)) {
             TaskPassResult result = handle120PercentTasks(
                     filters.accept120,
                     anyTaskRunning,
-                    shortestCooldownSeconds);
+                    shortestCooldownSeconds,
+                    bonus200Location);
 
             shortestCooldownSeconds = result.shortestCooldown;
             if (result.missionFound) {
                 anyMissionFound = true;
-                onlyRunningMissions = result.onlyRunningMission;
+                anyAvailableMissionFound = anyAvailableMissionFound || !result.onlyRunningMission;
             }
             if (result.shouldStopProcessing) {
                 return true;
-
             }
         }
 
+        boolean onlyRunningMissions = anyMissionFound && !anyAvailableMissionFound;
 
         if (!anyMissionFound) {
             consecutiveNoMissionsCount++;
@@ -874,7 +944,8 @@ private boolean hasTaskAlreadyRunning(PointData bonusLocation) {
 private TaskPassResult handle120PercentTasks(
             boolean shouldAccept,
             boolean anyTaskRunning,
-            int currentShortestCooldown) {
+            int currentShortestCooldown,
+            PointData bonus200Location) {
 
         logDebug(routineLogAllianceMobilizationLine("Scanning for 120% bonus tasks (max 2 positions)..."));
 
@@ -885,6 +956,12 @@ private TaskPassResult handle120PercentTasks(
                         .withMaxAttempts(3)
                         .withMaxResults(RoutineLimits.MAX_TEMPLATE_SEARCH_RESULTS_120)
                         .build());
+
+        if (results120 != null && bonus200Location != null) {
+            results120 = results120.stream()
+                    .filter(hit -> !isSameSlot(bonus200Location, hit.getPoint()))
+                    .toList();
+        }
 
         if (results120 == null || results120.isEmpty()) {
             logDebug(routineLogAllianceMobilizationLine("Zero 120% bonus tasks detected"));
@@ -982,59 +1059,42 @@ private TaskPassResult makeTaskDecisionFlow(
             int currentShortestCooldown,
             String bonusPercentage) {
 
-        logInfo(routineLogAllianceMobilizationLine("Detected: " + taskType.name() + " (" + detectedPoints + "pts, " + bonusPercentage +
+        String typeName = taskType == null ? "UNRECOGNIZED" : taskType.name();
+        logInfo(routineLogAllianceMobilizationLine("Detected: " + typeName + " (" + detectedPoints + "pts, " + bonusPercentage +
                 ", enabled: " + hasTaskTypeEnabled + ")"));
 
+        TaskDecision decision = decideTask(taskType, hasTaskTypeEnabled, detectedPoints, minimumPoints,
+                shouldAcceptBonusLevel, anyTaskRunning, autoAcceptEnabled);
 
-        if (!shouldAcceptBonusLevel) {
-            logInfo(routineLogAllianceMobilizationLine("Refreshing (bonus level " + bonusPercentage + " not selected in filter)"));
+        if (decision.refreshes()) {
+            String reason = switch (decision) {
+                case REFRESH_BONUS_NOT_SELECTED -> "bonus level " + bonusPercentage + " not selected in filter";
+                case REFRESH_UNRECOGNIZED -> "task type not recognized";
+                case REFRESH_DISABLED -> "mission disabled";
+                case REFRESH_LOW_POINTS -> "low points: " + detectedPoints + " < " + minimumPoints;
+                default -> decision.name();
+            };
+            logInfo(routineLogAllianceMobilizationLine("Refreshing (" + reason + ")"));
             int cooldown = pressAndRefreshTask(bonusLocation);
             int newShortest = Math.min(cooldown, currentShortestCooldown);
             return new TaskPassResult(false, newShortest, true, false);
-
         }
 
-
-        if (!hasTaskTypeEnabled) {
-            logInfo(routineLogAllianceMobilizationLine("Refreshing (mission disabled)"));
-            int cooldown = pressAndRefreshTask(bonusLocation);
-            int newShortest = Math.min(cooldown, currentShortestCooldown);
-            return new TaskPassResult(false, newShortest, true, false);
-
-        }
-
-
-        if (detectedPoints < minimumPoints) {
-            logInfo(routineLogAllianceMobilizationLine("Refreshing (low points: " + detectedPoints + " < " + minimumPoints + ")"));
-            int cooldown = pressAndRefreshTask(bonusLocation);
-            int newShortest = Math.min(cooldown, currentShortestCooldown);
-            return new TaskPassResult(false, newShortest, true, false);
-
-        }
-
-
-        if (anyTaskRunning) {
+        if (decision == TaskDecision.WAIT_FOR_RUNNING_TASK) {
             logInfo(routineLogAllianceMobilizationLine("Waiting 1h (task good but another task running)"));
             LocalDateTime nextRun = LocalDateTime.now().plusHours(TimingPlan.RESCHEDULE_WAIT_HOURS);
             reschedule(nextRun);
             return new TaskPassResult(true, 0, true, false);
-
-
         }
 
-
-        if (autoAcceptEnabled) {
+        if (decision == TaskDecision.ACCEPT) {
             logInfo(routineLogAllianceMobilizationLine("Accepting task"));
             pressAndAcceptTask(bonusLocation);
-            return new TaskPassResult(false, currentShortestCooldown, true, false);
-
+            return new TaskPassResult(false, currentShortestCooldown, true, false, true);
         }
-
 
         logInfo(routineLogAllianceMobilizationLine("Skipping (auto-accept disabled - user will accept manually)"));
         return new TaskPassResult(false, currentShortestCooldown, true, false);
-
-
     }
 
 private void hydrateTaskTypeFlags() {
@@ -1146,15 +1206,15 @@ private TaskPassResult handleIndividualTask(
 
         TemplatesEnum taskType = detectTaskTypeNearBonusFlow(bonusLocation);
 
+        boolean isEnabled = false;
         if (taskType == null) {
-            logInfo(routineLogAllianceMobilizationLine("Task type not detected at " + bonusLocation));
-            return new TaskPassResult(false, currentShortestCooldown, true, false);
-
-
+            String snapshot = TaskDiagnosticSnapshots.capture(
+                    emuManager, EMULATOR_NUMBER, "alliancemobilization", "unrecognized-task-type", profile);
+            logInfo(routineLogAllianceMobilizationLine("Task type not recognized at " + bonusLocation + "; " + snapshot + "."));
+        } else {
+            logInfo(routineLogAllianceMobilizationLine("Task type detected: " + taskType.name()));
+            isEnabled = hasTaskTypeEnabled(taskType);
         }
-
-        logInfo(routineLogAllianceMobilizationLine("Task type detected: " + taskType.name()));
-        boolean isEnabled = hasTaskTypeEnabled(taskType);
 
         return makeTaskDecisionFlow(
                 bonusLocation,
@@ -1168,19 +1228,21 @@ private TaskPassResult handleIndividualTask(
                 bonusPercentage);
     }
 
-private TaskPassResult handle200PercentTask(
-            boolean shouldAccept,
-            boolean anyTaskRunning,
-            int currentShortestCooldown) {
-
+private ImageSearchResultData locate200PercentBonus() {
         logDebug(routineLogAllianceMobilizationLine("Scanning for 200% bonus task..."));
-
-        ImageSearchResultData result200 = templateSearchHelper.locatePattern(
+        return templateSearchHelper.locatePattern(
                 TemplatesEnum.AM_200_PERCENT,
                 SearchConfig.builder()
                         .withThreshold(MatchGates.BONUS)
                         .withMaxAttempts(1)
                         .build());
+    }
+
+private TaskPassResult handle200PercentTask(
+            ImageSearchResultData result200,
+            boolean shouldAccept,
+            boolean anyTaskRunning,
+            int currentShortestCooldown) {
 
         if (!result200.isFound()) {
             logDebug(routineLogAllianceMobilizationLine("Zero 200% bonus task detected"));
