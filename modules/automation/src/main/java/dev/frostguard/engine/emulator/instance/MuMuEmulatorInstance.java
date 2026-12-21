@@ -44,13 +44,22 @@ public class MuMuEmulatorInstance extends EmulatorInstance {
      * multi-instance window ({@code MuMuNxMain.exe}) is deliberately absent: closing it would
      * stop every instance.
      */
-    private static final Set<String> INSTANCE_PROCESS_NAMES =
+    static final Set<String> INSTANCE_PROCESS_NAMES =
             Set.of("mumunxdevice.exe", "mumuplayer.exe", "mumuvmmheadless.exe");
 
+    /** Serializes the host check with the launch it guards, so no launch starts in between. */
+    private static final Object LAUNCH_LOCK = new Object();
+
     private final ConcurrentHashMap<String, String> reportedStates = new ConcurrentHashMap<>();
+    private final MuMuHostWatchdog hostWatchdog;
 
     public MuMuEmulatorInstance(String executablePath) {
+        this(executablePath, MuMuHostWatchdog.forWindows());
+    }
+
+    MuMuEmulatorInstance(String executablePath, MuMuHostWatchdog hostWatchdog) {
         super(executablePath);
+        this.hostWatchdog = hostWatchdog;
     }
 
     /**
@@ -64,7 +73,10 @@ public class MuMuEmulatorInstance extends EmulatorInstance {
 
     @Override
     public void launchEmulator(String identifier) {
-        executeManagerAction(identifier, "launch_player");
+        synchronized (LAUNCH_LOCK) {
+            hostWatchdog.beforeLaunch(identifier);
+            executeManagerAction(identifier, "launch_player");
+        }
         log.info("Launch requested for MuMu instance {}", identifier);
     }
 
