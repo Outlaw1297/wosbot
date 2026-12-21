@@ -111,7 +111,6 @@ public class InitializeRoutine extends DelayedTask {
 	private static final int MAX_TREK_EXIT_HINT_DISMISSALS = 3;
 	private static final int MAX_FORMATION_CONFIRMATION_DISMISSALS = 3;
 	private static final int MAX_SYSTEM_UI_ANR_DISMISSALS = 2;
-	private static final int MAX_LAUNCHER_RELAUNCHES = 2;
 	private static final int MAX_TREK_HUB_BACKS = 3;
 	private static final int UNKNOWN_BLOCKER_BACK_SETTLE_MS = 2000;
 	private static final int MAX_UNKNOWN_BLOCKER_POSTCONDITION_ATTEMPTS = 3;
@@ -560,8 +559,8 @@ public class InitializeRoutine extends DelayedTask {
 			logInfo("Verified System UI ANR Close app dismissed. Waiting for home/world postcondition.");
 			return true;
 		}
-		if (recoverAndroidLauncherIfPresent()) {
-			logInfo("Android launcher detected; game relaunch requested. Waiting for home/world postcondition.");
+		if (relaunchGameIfNotOnScreen()) {
+			logInfo("Game relaunch requested. Waiting for home/world postcondition.");
 			return true;
 		}
 		if (dismissTrekHubIfPresent()) {
@@ -833,29 +832,47 @@ public class InitializeRoutine extends DelayedTask {
 		return true;
 	}
 
-	private boolean recoverAndroidLauncherIfPresent() {
-		if (launcherRelaunches >= MAX_LAUNCHER_RELAUNCHES) {
+	/**
+	 * Relaunches the game when it has left the screen during startup. The Search games
+	 * template only covers the LDPlayer launcher; the MuMu launcher scored 27% against it
+	 * (21 Dec 2026), so a lost foreground focus is accepted as evidence on its own.
+	 */
+	private boolean relaunchGameIfNotOnScreen() {
+		if (launcherRelaunches >= StartupRecoveryPolicy.MAX_GAME_RELAUNCHES) {
 			return false;
 		}
 		RawImageData capture = captureStartupFrame("Android launcher inspection");
 		if (capture == null && usableStartupFrame(lastStartupFrame)) {
 			capture = lastStartupFrame;
 		}
-		if (capture == null) {
-			return false;
-		}
-		AndroidLauncherScreen.Evidence evidence = AndroidLauncherScreen.inspect(capture);
-		if (!evidence.detected()) {
+		boolean launcherVisible = capture != null && AndroidLauncherScreen.inspect(capture).detected();
+		boolean gameForeground = !launcherVisible && gameForegroundOrAssumed();
+		if (!StartupRecoveryPolicy.shouldRelaunchGame(launcherVisible, gameForeground, launcherRelaunches)) {
 			return false;
 		}
 		launcherRelaunches++;
-		lastVerifiedStartupState = "Android launcher Search games";
-		logInfo("Android launcher verified from Search games; relaunching Whiteout Survival"
-				+ "; attempt=" + launcherRelaunches + "/" + MAX_LAUNCHER_RELAUNCHES);
+		lastVerifiedStartupState = launcherVisible
+				? "Android launcher Search games"
+				: "Whiteout Survival not in the foreground window";
+		logInfo((launcherVisible
+				? "Android launcher verified from Search games"
+				: "Whiteout Survival does not own the foreground window")
+				+ "; relaunching Whiteout Survival"
+				+ "; attempt=" + launcherRelaunches + "/" + StartupRecoveryPolicy.MAX_GAME_RELAUNCHES);
 		emuManager.launchApp(EMULATOR_NUMBER, EmulatorController.GAME.getPackageName());
 		sleepTask(10_000);
-		lastVerifiedStartupState = "game launch requested from Android launcher";
+		lastVerifiedStartupState = "game launch requested after it left the screen";
 		return true;
+	}
+
+	/** An unreadable focus check must not trigger a relaunch, so it counts as foreground. */
+	private boolean gameForegroundOrAssumed() {
+		try {
+			return isGameForeground();
+		} catch (RuntimeException failure) {
+			logDebug("Game foreground check unavailable: " + failure.getMessage());
+			return true;
+		}
 	}
 
 	private boolean dismissTrekHubIfPresent() {
@@ -1230,8 +1247,8 @@ public class InitializeRoutine extends DelayedTask {
 					logInfo("Verified System UI Close app after bounded Android Back recovery.");
 					continue;
 				}
-				if (recoverAndroidLauncherIfPresent()) {
-					logInfo("Android launcher relaunch after bounded Android Back recovery.");
+				if (relaunchGameIfNotOnScreen()) {
+					logInfo("Game relaunch requested after bounded Android Back recovery.");
 					continue;
 				}
 				if (dismissTrekHubIfPresent()) {

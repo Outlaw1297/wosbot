@@ -21,6 +21,8 @@ final class StartupRecoveryPolicy {
     /** The second launch follows a forced close of the instance's process. */
     static final int MAX_EMULATOR_LAUNCHES = 2;
     static final Duration EMULATOR_START_COOLDOWN = Duration.ofMinutes(15);
+    /** Game relaunches per Initialize when the game has left the screen during startup. */
+    static final int MAX_GAME_RELAUNCHES = 2;
 
     private StartupRecoveryPolicy() {
     }
@@ -29,6 +31,14 @@ final class StartupRecoveryPolicy {
         return gameForeground && completedBackAttempts < MAX_UNKNOWN_BLOCKER_BACK_ATTEMPTS
                 ? UnknownBlockerAction.TRY_GAME_BACK
                 : UnknownBlockerAction.COOLDOWN_AND_RELEASE_SLOT;
+    }
+
+    /**
+     * A recognized launcher or a game that no longer owns the foreground window both mean
+     * waiting cannot bring the home screen back; only a new launch can.
+     */
+    static boolean shouldRelaunchGame(boolean launcherVisible, boolean gameForeground, int completedRelaunches) {
+        return completedRelaunches < MAX_GAME_RELAUNCHES && (launcherVisible || !gameForeground);
     }
 
     enum UnknownBlockerAction {

@@ -5,6 +5,8 @@ import org.junit.jupiter.api.Test;
 import java.time.Duration;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class StartupRecoveryPolicyTest {
 
@@ -22,6 +24,31 @@ class StartupRecoveryPolicyTest {
     void sendsNoRecoveryInputOutsideTheForegroundGame() {
         assertEquals(StartupRecoveryPolicy.UnknownBlockerAction.COOLDOWN_AND_RELEASE_SLOT,
                 StartupRecoveryPolicy.forUnknownBlocker(false, 0));
+    }
+
+    @Test
+    void relaunchesAGameThatLeftTheForegroundEvenOnAnUnrecognizedLauncher() {
+        // MuMu launcher, 21 Dec 2026: Search games template missed, game not focused.
+        assertTrue(StartupRecoveryPolicy.shouldRelaunchGame(false, false, 0));
+        assertTrue(StartupRecoveryPolicy.shouldRelaunchGame(true, false, 0));
+    }
+
+    @Test
+    void stillRelaunchesFromARecognizedLauncher() {
+        assertTrue(StartupRecoveryPolicy.shouldRelaunchGame(true, true, 0));
+    }
+
+    @Test
+    void keepsWaitingWhileTheGameOwnsTheForegroundOnAnUnknownScreen() {
+        assertFalse(StartupRecoveryPolicy.shouldRelaunchGame(false, true, 0));
+    }
+
+    @Test
+    void stopsRelaunchingAfterTheBoundSoTheCooldownCanTakeOver() {
+        assertEquals(2, StartupRecoveryPolicy.MAX_GAME_RELAUNCHES);
+        assertTrue(StartupRecoveryPolicy.shouldRelaunchGame(false, false, 1));
+        assertFalse(StartupRecoveryPolicy.shouldRelaunchGame(false, false, 2));
+        assertFalse(StartupRecoveryPolicy.shouldRelaunchGame(true, false, 2));
     }
 
     @Test
