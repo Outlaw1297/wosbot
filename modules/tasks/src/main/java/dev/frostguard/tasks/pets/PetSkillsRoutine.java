@@ -86,9 +86,15 @@ public class PetSkillsRoutine extends DelayedTask {
     private static final PointData TREASURE_SKILL_BOTTOM_RIGHT = new PointData(320, 490);
 
     // ========== Skill Details UI (overlay on pets menu) ==========
-    private static final AreaData TREASURE_COOLDOWN_OCR_AREA = new AreaData(
-            new PointData(231, 428),
-            new PointData(330, 470));
+    /*
+     * Spans the two-line gathering box's height, moved down one tile row
+     * (146 px: the single-line Stamina and Treasure clocks start at y=301 and
+     * y=447). A day-long Treasure clock wraps to "1d" over the time; ending at
+     * y=470 clipped it.
+     */
+    static final AreaData TREASURE_COOLDOWN_OCR_AREA = new AreaData(
+            new PointData(229, 428),
+            new PointData(334, 484));
     static final AreaData GATHERING_COOLDOWN_OCR_AREA = new AreaData(
             new PointData(379, 282),
             new PointData(477, 338));
@@ -102,10 +108,13 @@ public class PetSkillsRoutine extends DelayedTask {
      * After the skill icon is tapped, the selected skill's cooldown is the red
      * line under the description, not the small clock on the icon.
      * The 11 Nov 2026 gathering frame reads that line at about y=1082-1098.
+     * The line is centred: "On cooldown: 06:41:44" spans x=230-488 on the
+     * 21 Dec 2026 Treasure frame, and a "1d " prefix widens it on both sides,
+     * so ending at x=490 cut the last digit off day-long timers (":106:59:5").
      */
     static final AreaData SELECTED_SKILL_COOLDOWN = new AreaData(
             new PointData(230, 1076),
-            new PointData(490, 1104));
+            new PointData(600, 1104));
     private static final PointData SKILL_LEVEL_OCR_TOP_LEFT = new PointData(276, 779);
     private static final PointData SKILL_LEVEL_OCR_BOTTOM_RIGHT = new PointData(363, 811);
 
@@ -700,36 +709,48 @@ public class PetSkillsRoutine extends DelayedTask {
         return switch (skill) {
             case STAMINA -> readSkillCooldown(STAMINA_COOLDOWN_OCR_AREA);
             case FOOD -> readSkillCooldown(FOOD_COOLDOWN_OCR_AREA);
-            case TREASURE -> readSkillCooldown(TREASURE_COOLDOWN_OCR_AREA);
-            case GATHERING -> {
-                Duration gathering = readSkillCooldown(
-                        GATHERING_COOLDOWN_OCR_AREA,
-                        CommonOCRSettings.RED_DURATION_SETTINGS);
-                if (gathering == null) {
-                    gathering = readSkillCooldown(
-                            GATHERING_COOLDOWN_OCR_AREA,
-                            CommonOCRSettings.RED_MULTILINE_DURATION_SETTINGS);
-                }
-                yield gathering;
-            }
+            case TREASURE -> readWrappingIconCooldown(TREASURE_COOLDOWN_OCR_AREA);
+            case GATHERING -> readWrappingIconCooldown(GATHERING_COOLDOWN_OCR_AREA);
         };
     }
 
-    private void finishCooldownRead(PetSkill skill, Duration cooldownDuration) {
-        if (cooldownDuration == null) {
-            logInfo("Failed to read cooldown for " + skill.name()
-                    + ". Using a 5 minute fallback, not a validated timer.");
-            cooldownDuration = Duration.ofMinutes(FALLBACK_RESCHEDULE_MINUTES);
+    /** Skills whose cooldown can exceed a day wrap the icon clock onto a "1d" line. */
+    private Duration readWrappingIconCooldown(AreaData area) {
+        Duration cooldown = readSkillCooldown(area, CommonOCRSettings.RED_DURATION_SETTINGS);
+        if (cooldown == null) {
+            cooldown = readSkillCooldown(area, CommonOCRSettings.RED_MULTILINE_DURATION_SETTINGS);
         }
+        return cooldown;
+    }
 
-        LocalDateTime cooldownEnd = LocalDateTime.now().plus(cooldownDuration);
+    private void finishCooldownRead(PetSkill skill, Duration cooldownDuration) {
+        CooldownEstimate estimate = estimateCooldownEnd(cooldownDuration, LocalDateTime.now());
+        if (estimate.validated()) {
+            logInfo(String.format("%s skill cooldown until: %s (in %s)",
+                    skill.name(),
+                    estimate.end().format(DATETIME_FORMATTER),
+                    GameTimeUtils.formatCountdown(estimate.end())));
+        } else {
+            String snapshot = TaskDiagnosticSnapshots.capture(
+                    emuManager, EMULATOR_NUMBER, "petskills",
+                    skill.name().toLowerCase() + "-cooldown-unread", profile);
+            logWarning("Expected a " + skill.name() + " cooldown clock but read none. Using a "
+                    + FALLBACK_RESCHEDULE_MINUTES + " minute fallback until "
+                    + estimate.end().format(DATETIME_FORMATTER) + ", not a validated timer"
+                    + (snapshot.isBlank() ? "" : "; " + snapshot) + ".");
+        }
+        updateEarliestCooldown(estimate.end());
+    }
 
-        logInfo(String.format("%s skill cooldown until: %s (in %s)",
-                skill.name(),
-                cooldownEnd.format(DATETIME_FORMATTER),
-                GameTimeUtils.formatCountdown(cooldownEnd)));
+    /** A cooldown end; {@code validated} is false when it is the unread-timer fallback. */
+    record CooldownEstimate(LocalDateTime end, boolean validated) {
+    }
 
-        updateEarliestCooldown(cooldownEnd);
+    static CooldownEstimate estimateCooldownEnd(Duration cooldown, LocalDateTime now) {
+        if (cooldown == null) {
+            return new CooldownEstimate(now.plusMinutes(FALLBACK_RESCHEDULE_MINUTES), false);
+        }
+        return new CooldownEstimate(now.plus(cooldown), true);
     }
 
     /**
@@ -749,8 +770,8 @@ public class PetSkillsRoutine extends DelayedTask {
                 5, // Max retries
                 200L, // Retry delay in ms
                 settings,
-                GameTimeUtils::isAcceptedFormat,
-                GameTimeUtils::parseDuration);
+                PetSkillCooldownText::isCooldown,
+                PetSkillCooldownText::parse);
     }
 
     /**
