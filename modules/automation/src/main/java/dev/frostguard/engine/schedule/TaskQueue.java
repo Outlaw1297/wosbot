@@ -110,6 +110,10 @@ public class TaskQueue {
     private volatile boolean    stoppedCleanly = false;
     private volatile boolean    reportedTurnWait = false;
     private volatile LocalDateTime idleSince;
+    private volatile int        consecutiveTickFailures = 0;
+    /** The task taken off the backlog by the current tick, and when, so an error cannot lose it. */
+    private DelayedTask         claimedTask;
+    private LocalDateTime       claimedAt;
 
     public enum StopStatus {
         TERMINATED,
@@ -152,6 +156,15 @@ public class TaskQueue {
 
     public LocalDateTime     getScheduledUntil() { return statusModel.getDelayUntil(); }
     public boolean           isActive()          { return statusModel.isRunning(); }
+
+    /**
+     * True when siblings may hand this queue the emulator or wait for its turn. An active queue
+     * whose worker has ended, or whose loop keeps failing, would never give the turn back.
+     */
+    boolean canTakeTurn() {
+        return isActive() && executor.isAlive()
+                && !SchedulerFailurePolicy.mustYield(consecutiveTickFailures);
+    }
 
     /** True while this profile holds the emulator or still has a task that should run now. */
     boolean passStillOpen() {
@@ -403,6 +416,8 @@ public class TaskQueue {
         idleWakeInitializationPending = false;
         idleWakeInitializationForceNow = false;
         startupRequiredAfterRelease = false;
+        consecutiveTickFailures = 0;
+        claimedTask = null;
         statusModel.setRunning(true);
         executor.start(this::mainLoop, "TaskQueue-" + profile.getName());
     }
@@ -510,12 +525,85 @@ public class TaskQueue {
     // ========================================================================
 
     private void mainLoop() {
-        if (outsideActiveHours().isEmpty()) {
-            acquireSlot();
-        }
+        runGuarded(() -> {
+            if (outsideActiveHours().isEmpty()) {
+                acquireSlot();
+            }
+        });
         while (statusModel.isRunning() && !shuttingDown) {
-            runSchedulerTick();
+            runGuarded(this::runSchedulerTick);
         }
+    }
+
+    private void runGuarded(Runnable step) {
+        try {
+            step.run();
+            consecutiveTickFailures = 0;
+        } catch (Throwable failure) {
+            recoverFromTickFailure(failure);
+        }
+    }
+
+    /** Keeps the worker alive: an error that escaped here would end the queue without a log line. */
+    private void recoverFromTickFailure(Throwable failure) {
+        // Clear a leftover interrupt so it cannot fail every retry. requestStop sets
+        // shuttingDown before it interrupts, so a real stop is still seen below.
+        boolean interrupted = Thread.interrupted();
+        if (shuttingDown || !statusModel.isRunning()) {
+            logger.info("{} - Queue loop ended during shutdown: {}", profile.getName(), describeFailure(failure));
+            return;
+        }
+        int failures = consecutiveTickFailures + 1;
+        consecutiveTickFailures = failures;
+        Duration delay = SchedulerFailurePolicy.retryDelay(failures);
+        try {
+            logger.error(profile.getName() + " - Unexpected scheduler error (consecutive=" + failures
+                    + ", interrupted=" + interrupted + ", holdsSlot=" + (sessionOrigin != null)
+                    + "). The queue stays alive and retries in " + delay.toSeconds() + "s.", failure);
+            requeueClaimedTask();
+            LoggingService.obtain().emit(TpMessageSeverityEnum.ERROR, "TaskQueue", profile.getName(),
+                    "Unexpected scheduler error: " + describeFailure(failure)
+                            + ". Retrying in " + delay.toSeconds() + "s.");
+            if (SchedulerFailurePolicy.mustYield(failures) && sessionOrigin != null) {
+                emitWarn("The scheduler failed " + failures
+                        + " times in a row. Releasing the emulator so other profiles can run.");
+                noteFinishedPass();
+                releaseSlotAndQuitEmulator();
+                markIdleUntilNextTurn();
+            }
+        } catch (Throwable recoveryFailure) {
+            logger.error(profile.getName() + " - Scheduler recovery was incomplete", recoveryFailure);
+        }
+        sleepAfterTickFailure(delay);
+    }
+
+    protected void sleepAfterTickFailure(Duration delay) {
+        try {
+            Thread.sleep(delay.toMillis());
+        } catch (InterruptedException exception) {
+            Thread.currentThread().interrupt();
+        }
+    }
+
+    /** Returns a task that was selected but never re-queued. Its unknown outcome is not recorded as a run. */
+    private synchronized void requeueClaimedTask() {
+        DelayedTask task = claimedTask;
+        claimedTask = null;
+        if (task == null || taskBacklog.contains(task)) {
+            return;
+        }
+        LocalDateTime lastRun = task.getLastExecutionTime();
+        boolean started = lastRun != null && !lastRun.isBefore(claimedAt);
+        if (started && !task.isRecurring()) {
+            return;
+        }
+        LocalDateTime now = LocalDateTime.now();
+        if (task.getScheduled() == null || !task.getScheduled().isAfter(now)) {
+            task.reschedule(now.plus(TaskFailureIncidentService.DEFAULT_UNHANDLED_RETRY_DELAY));
+        }
+        taskBacklog.offer(task);
+        emitWarn("Kept " + task.getTaskName() + " in the queue after the error. Next attempt: "
+                + task.getScheduled().format(TS_FMT));
     }
 
     void runSchedulerTick() {
@@ -575,10 +663,13 @@ public class TaskQueue {
         }
 
         if (chosen != null) {
+            claimedAt = LocalDateTime.now();
+            claimedTask = chosen;
             statusModel.getLoopState().setExecutedTask(executeTask(chosen));
             if (startsEmulator(chosen) && !requiresSlotAcquisition(sessionOrigin) && !statusModel.isPaused()) {
                 startupRequiredAfterRelease = false;
             }
+            claimedTask = null;
             clearIdleHold();
         } else if (!statusModel.isPaused() && !startupRequiredAfterRelease) {
             tryIdleInjection();
@@ -1684,7 +1775,7 @@ public class TaskQueue {
                 .filter(BearTrapParticipationSchedule::shouldClaimEmulatorNow)
                 .map(other -> {
                     TaskQueue q = coordinator.getQueue(other.getId());
-                    if (q == null || !q.isActive()) {
+                    if (q == null || !q.canTakeTurn()) {
                         return null;
                     }
                     OverdueRunnableSnapshot snapshot = q.peekMostRelevantOverdueRunnableTask()
@@ -1762,7 +1853,7 @@ public class TaskQueue {
         return next != null && next.getDelay(TimeUnit.MILLISECONDS) <= 0;
     }
 
-    private boolean waitingForAnotherProfile() {
+    boolean waitingForAnotherProfile() {
         if (profile == null || profile.getId() == null) {
             return false;
         }
@@ -1798,7 +1889,7 @@ public class TaskQueue {
                 continue;
             }
             TaskQueue queue = coordinator.getQueue(other.getId());
-            if (queue == null || !queue.isActive()) {
+            if (queue == null || !queue.canTakeTurn()) {
                 continue;
             }
             if (queue.passStillOpen()) {
@@ -1832,7 +1923,7 @@ public class TaskQueue {
                 continue;
             }
             TaskQueue queue = coordinator.getQueue(other.getId());
-            if (queue == null || !queue.isActive()) {
+            if (queue == null || !queue.canTakeTurn()) {
                 continue;
             }
             if (queue.passStillOpen()) {
@@ -1874,7 +1965,7 @@ public class TaskQueue {
                 .filter(other -> profile.getEmulatorNumber().equals(other.getEmulatorNumber()))
                 .map(other -> {
                     TaskQueue q = coordinator.getQueue(other.getId());
-                    if (q == null || !q.isActive()) {
+                    if (q == null || !q.canTakeTurn()) {
                         return null;
                     }
                     Optional<OverdueRunnableSnapshot> snapshot = q.peekMostRelevantOverdueRunnableTask();
@@ -1902,7 +1993,7 @@ public class TaskQueue {
                 .filter(other -> profile.getEmulatorNumber().equals(other.getEmulatorNumber()))
                 .map(other -> {
                     TaskQueue q = coordinator.getQueue(other.getId());
-                    if (q == null || !q.isActive()) {
+                    if (q == null || !q.canTakeTurn()) {
                         return null;
                     }
                     return q.peekEarliestTaskDueBy(horizon)
