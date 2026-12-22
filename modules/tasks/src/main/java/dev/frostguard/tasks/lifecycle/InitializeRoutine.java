@@ -104,6 +104,8 @@ public class InitializeRoutine extends DelayedTask {
 	private static final int MAX_FORMATION_CONFIRMATION_DISMISSALS = 3;
 	private static final int MAX_SYSTEM_UI_ANR_DISMISSALS = 2;
 	private static final int MAX_TREK_HUB_BACKS = 3;
+	/** Story chapters can follow each other, so more than one Skip may be needed. */
+	private static final int MAX_STORY_SCENE_SKIPS = 5;
 	private static final int UNKNOWN_BLOCKER_BACK_SETTLE_MS = 2000;
 	private static final int MAX_UNKNOWN_BLOCKER_POSTCONDITION_ATTEMPTS = 3;
 	private static final int STARTUP_PATTERN_THRESHOLD = 90;
@@ -119,6 +121,7 @@ public class InitializeRoutine extends DelayedTask {
 	private int systemUiAnrDismissals = 0;
 	private int launcherRelaunches = 0;
 	private int trekHubBacks = 0;
+	private int storySceneSkips = 0;
 	private String lastVerifiedStartupState = "initialization started";
 	private RawImageData lastStartupFrame;
 	private final DiagnosticSnapshotStore startupSnapshots = DiagnosticSnapshotStore.forCurrentWorkspace();
@@ -557,6 +560,10 @@ public class InitializeRoutine extends DelayedTask {
 			logInfo("Verified Exploration back arrow dismissed. Waiting for home/world postcondition.");
 			return true;
 		}
+		if (skipStorySceneIfPresent()) {
+			logInfo("Verified story scene Skip tapped. Waiting for home/world postcondition.");
+			return true;
+		}
 		if (dismissCloseableStartupOverlayIfPresent()) {
 			logInfo("Verified closeable startup overlay dismissed. Waiting for home/world postcondition.");
 			return true;
@@ -648,6 +655,49 @@ public class InitializeRoutine extends DelayedTask {
 		}
 		lastVerifiedStartupState = "Getting Popular Amazing action sent";
 		return true;
+	}
+
+	/**
+	 * Story scenes (a survivor talking over the city) hide every home anchor, ignore Android
+	 * Back, and return on each launch until they are skipped.
+	 */
+	private boolean skipStorySceneIfPresent() {
+		if (storySceneSkips >= MAX_STORY_SCENE_SKIPS) {
+			return false;
+		}
+		RawImageData capture = captureStartupFrame("story scene Skip inspection");
+		if (capture == null) {
+			return false;
+		}
+		ImageSearchResultData skip = locateStorySceneSkip(capture);
+		if (!skip.isFound()) {
+			return false;
+		}
+
+		storySceneSkips++;
+		lastVerifiedStartupState = "story scene with Skip control";
+		logInfo("Story scene verified from a fresh frame; skipScore="
+				+ String.format(java.util.Locale.ROOT, "%.1f", skip.getMatchScore())
+				+ "%; skip=" + storySceneSkips + "/" + MAX_STORY_SCENE_SKIPS + ".");
+		if (!tapInside(skip)) {
+			logWarning("Verified story Skip area was unavailable for a safe tap; no fallback input sent.");
+			return false;
+		}
+		lastVerifiedStartupState = "story scene Skip action sent";
+		return true;
+	}
+
+	/** Never finds a Skip on a dialog whose choice is left to the operator. */
+	static ImageSearchResultData locateStorySceneSkip(RawImageData capture) {
+		if (EventDialogBlocker.detect(capture).isPresent()) {
+			return new ImageSearchResultData(false, null, 0.0);
+		}
+		return OpenCvPatternLocator.locatePattern(
+				capture,
+				TemplatesEnum.SKIP_TUTORIAL_BUTTON.getTemplate(),
+				CommonGameAreas.STARTUP_STORY_SKIP_AREA.topLeft(),
+				CommonGameAreas.STARTUP_STORY_SKIP_AREA.bottomRight(),
+				STARTUP_PATTERN_THRESHOLD);
 	}
 
 	private boolean dismissCloseableStartupOverlayIfPresent() {
@@ -1243,6 +1293,10 @@ public class InitializeRoutine extends DelayedTask {
 				}
 				if (dismissExplorationScreenIfPresent()) {
 					logInfo("Verified Exploration back arrow after bounded Android Back recovery.");
+					continue;
+				}
+				if (skipStorySceneIfPresent()) {
+					logInfo("Verified story scene Skip after bounded Android Back recovery.");
 					continue;
 				}
 				if (dismissCloseableStartupOverlayIfPresent()) {

@@ -76,6 +76,8 @@ public final class CommonGameAreas {
     // English "Tap anywhere to exit" hints are rendered in this lower strip on result overlays.
     public static final AreaData STARTUP_EXIT_HINT_OCR_AREA = region(0, 1160, 719, 1279);
     public static final AreaData STARTUP_EXIT_HINT_TAP_AREA = region(180, 1160, 540, 1279);
+    /** "Skip" pill on story scenes; it was centred at (631, 95) in every saved frame (720×1280). */
+    public static final AreaData STARTUP_STORY_SKIP_AREA = region(537, 44, 715, 140);
     /** Frontier / Tundra path signs on the trek hub (720×1280). */
     public static final AreaData STARTUP_TREK_HUB_OCR_AREA = region(80, 320, 640, 720);
     // First-visit Alliance Championship overlay on 720x1280. The white
