@@ -52,8 +52,10 @@ Initialization distinguishes startup blockers before attempting recovery:
 - An unknown blocker first receives ten passive checks. Each of those checks is
   a retry, so it is logged without pausing the queue. The same pass looks again
   for Welcome back, Getting Popular, unsaved-formation Confirmation (Exit only),
-  System UI ANR (Close app then relaunch if needed), Android launcher (Search
-  games → relaunch Whiteout Survival), Frontier/Tundra trek hub (top-left Back
+  System UI ANR (Close app then relaunch if needed), the game leaving the screen
+  (LDPlayer Search games template, or Whiteout Survival no longer owning the
+  foreground window → relaunch it, at most twice; the template misses the MuMu
+  launcher), Frontier/Tundra trek hub (top-left Back
   only; never the Frontier tutorial hand), Journey of Light launch promo (title
   + Set Forth; tap the top-right X near y=266 — generic closeable overlays stop
   at y=240), Arena of Expedition season tutorial or leftover ranking (header
