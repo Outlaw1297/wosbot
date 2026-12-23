@@ -37,6 +37,14 @@ Initialization distinguishes startup blockers before attempting recovery:
   runs first and keeps its own Skip step. What follows a tapped Skip has not
   been captured yet, so the tap never counts as startup success. Dialogs left
   to the operator ([event dialogs](event-dialogs.md)) are never skipped.
+- A chat-style story scene (survivors exchanging messages in white bubbles) has
+  no `Skip`, ignores Android Back, and restarts on each launch. It blocked the
+  two profiles sharing an emulator for over three hours on 22 December 2026.
+  Frostguard taps the newest bubble, at most twelve times per initialization and
+  only while a fresh frame shows the bubble plus one blue name plate. That
+  layout matched all 27 scene frames and none of 851 other saved frames; the
+  names and text are not used. The scene had four messages and ended on home
+  with a pointing hand at the Wish Station, which did not block startup.
 - An English Trek result overlay is dismissed at most three times only after OCR
   of the lower `(0, 1160)`–`(719, 1279)` band normalizes to ordered whole words
   `tap` then `exit`; `anywhere` is optional. Frostguard taps the lower-centre

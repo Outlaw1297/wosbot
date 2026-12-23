@@ -106,6 +106,9 @@ public class InitializeRoutine extends DelayedTask {
 	private static final int MAX_TREK_HUB_BACKS = 3;
 	/** Story chapters can follow each other, so more than one Skip may be needed. */
 	private static final int MAX_STORY_SCENE_SKIPS = 5;
+	/** The December 2026 Wish Station scene had four messages. */
+	private static final int MAX_CHAT_SCENE_TAPS = 12;
+	private static final int CHAT_SCENE_SETTLE_MS = 1800;
 	private static final int UNKNOWN_BLOCKER_BACK_SETTLE_MS = 2000;
 	private static final int MAX_UNKNOWN_BLOCKER_POSTCONDITION_ATTEMPTS = 3;
 	private static final int STARTUP_PATTERN_THRESHOLD = 90;
@@ -122,6 +125,7 @@ public class InitializeRoutine extends DelayedTask {
 	private int launcherRelaunches = 0;
 	private int trekHubBacks = 0;
 	private int storySceneSkips = 0;
+	private int chatSceneTaps = 0;
 	private String lastVerifiedStartupState = "initialization started";
 	private RawImageData lastStartupFrame;
 	private final DiagnosticSnapshotStore startupSnapshots = DiagnosticSnapshotStore.forCurrentWorkspace();
@@ -564,6 +568,10 @@ public class InitializeRoutine extends DelayedTask {
 			logInfo("Verified story scene Skip tapped. Waiting for home/world postcondition.");
 			return true;
 		}
+		if (advanceChatSceneIfPresent()) {
+			logInfo("Verified chat scene advanced. Waiting for home/world postcondition.");
+			return true;
+		}
 		if (dismissCloseableStartupOverlayIfPresent()) {
 			logInfo("Verified closeable startup overlay dismissed. Waiting for home/world postcondition.");
 			return true;
@@ -698,6 +706,29 @@ public class InitializeRoutine extends DelayedTask {
 				CommonGameAreas.STARTUP_STORY_SKIP_AREA.topLeft(),
 				CommonGameAreas.STARTUP_STORY_SKIP_AREA.bottomRight(),
 				STARTUP_PATTERN_THRESHOLD);
+	}
+
+	/**
+	 * Chat-style story scenes have no Skip control. Each tap shows the next message, and the scene
+	 * restarts from the first one on every launch, so it is tapped through in a single pass.
+	 */
+	private boolean advanceChatSceneIfPresent() {
+		int taps = ChatSceneClassifier.advance(
+				() -> captureStartupFrame("chat scene inspection"),
+				() -> {
+					lastVerifiedStartupState = "chat-style story scene message";
+					tapInside(CommonGameAreas.STARTUP_CHAT_ADVANCE_TAP_AREA);
+					sleepTask(CHAT_SCENE_SETTLE_MS);
+				},
+				MAX_CHAT_SCENE_TAPS - chatSceneTaps);
+		if (taps == 0) {
+			return false;
+		}
+		chatSceneTaps += taps;
+		lastVerifiedStartupState = "chat-style story scene advanced";
+		logInfo("Chat scene messages tapped through=" + taps
+				+ "; total=" + chatSceneTaps + "/" + MAX_CHAT_SCENE_TAPS + ".");
+		return true;
 	}
 
 	private boolean dismissCloseableStartupOverlayIfPresent() {
@@ -1297,6 +1328,10 @@ public class InitializeRoutine extends DelayedTask {
 				}
 				if (skipStorySceneIfPresent()) {
 					logInfo("Verified story scene Skip after bounded Android Back recovery.");
+					continue;
+				}
+				if (advanceChatSceneIfPresent()) {
+					logInfo("Verified chat scene advanced after bounded Android Back recovery.");
 					continue;
 				}
 				if (dismissCloseableStartupOverlayIfPresent()) {
