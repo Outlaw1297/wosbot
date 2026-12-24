@@ -30,6 +30,7 @@ import dev.frostguard.vision.convert.GameTimeUtils;
 import dev.frostguard.vision.convert.ImageConverter;
 import dev.frostguard.vision.ocr.ResilientOcrExecutor;
 import java.awt.image.BufferedImage;
+import java.time.Duration;
 import java.time.LocalDateTime;
 import java.time.ZoneId;
 import java.util.ArrayList;
@@ -102,6 +103,12 @@ private static final int INTEL_EXECUTE_COLOR_SAMPLES = 3;
 private static final int INTEL_CLAIM_GREEN_MIN_PIXELS = 800;
 private static final long INTEL_EXECUTE_ALL_SETTLE_MS = 5_000L;
 private static final int INTEL_BUTTON_LOOP_LIMIT = 6;
+/**
+ * Wait when Execute All is still blue behind a screen its own tap opened. One
+ * hour regenerates 12 stamina, so a short wait finds the same screen again.
+ */
+static final Duration INTEL_NOT_DISPATCHED_RETRY = Duration.ofMinutes(60);
+static final Duration INTEL_COVERED_UNREAD_RETRY = Duration.ofMinutes(10);
 
 private static final PointData MARCH_RECALL_CONFIRM_TOP_LEFT = new PointData(446, 780);
 
@@ -602,6 +609,9 @@ private IntelPass drainExecuteAndClaim() {
 					&& hasVisibleIntelMissionFlow();
 			IntelDispatch dispatch = chooseIntelDispatch(
 					executeAll.state(), markersVisible, claimAll == ClaimRead.ACTIVE);
+			if (dispatch == IntelDispatch.REREAD && intelDispatchedMissions) {
+				return leaveCoveredExecuteAll();
+			}
 			if (dispatch == IntelDispatch.REREAD) {
 				logInfo(routineLogIntelligenceLine(
 						"Execute All color could not be read. Retrying Intel in 1 minute."));
@@ -667,6 +677,42 @@ private IntelPass drainExecuteAndClaim() {
 				"Intel Execute All and Claim All were still active after " + INTEL_BUTTON_LOOP_LIMIT + " passes."));
 		processingTask = false;
 		return IntelPass.STOP;
+	}
+
+/**
+ * The tap on Execute All can open a screen over the Intel map instead of
+ * dispatching, which hides the button from every later read. Close that screen
+ * and decide from the uncovered button.
+ */
+private IntelPass leaveCoveredExecuteAll() {
+		String snapshot = TaskDiagnosticSnapshots.capture(
+				emuManager, EMULATOR_NUMBER, "intel", "execute-all-covered", profile);
+		pressBack();
+		sleepTask(1_000);
+		intelScreenHelper.ensureOnIntelScreen();
+		return settleCoveredExecuteAll(readExecuteAll().state(), snapshot, LocalDateTime.now())
+				? IntelPass.CONTINUE
+				: IntelPass.STOP;
+	}
+
+/** Returns true when the uncovered button lets this visit continue; otherwise schedules the retry. */
+boolean settleCoveredExecuteAll(ExecuteAllState uncovered, String snapshot, LocalDateTime now) {
+		if (uncovered == ExecuteAllState.EXHAUSTED) {
+			logInfo(routineLogIntelligenceLine(
+					"Execute All was covered after the tap and is grey once uncovered. Continuing this visit. "
+							+ snapshot));
+			return true;
+		}
+		boolean stillBlue = uncovered == ExecuteAllState.ACTIVE;
+		LocalDateTime retryAt = now.plus(stillBlue ? INTEL_NOT_DISPATCHED_RETRY : INTEL_COVERED_UNREAD_RETRY);
+		logWarning(routineLogIntelligenceLine((stillBlue
+				? "Execute All opened another screen and is still blue behind it, so missions remain. "
+						+ "Too little stamina for the total cost is the likely reason, but it was not read. "
+				: "Execute All was covered after the tap and could not be read once uncovered. ")
+				+ "Fallback retry at " + retryAt.format(DATETIME_FORMATTER) + "; " + snapshot));
+		reschedule(retryAt);
+		processingTask = false;
+		return false;
 	}
 
 /**
