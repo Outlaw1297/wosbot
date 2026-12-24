@@ -53,6 +53,14 @@ class PetAdventureFrameTest {
         }
     }
 
+    /** Diagnostic frame from a 2026-12-24 miss: Start was complete just after the old single look. */
+    @Test
+    void openPetPickerShowsStartAndNoTreasureSheet() throws IOException {
+        ImageSearchResultData start = locate("select-pet-picker-open.png", TemplatesEnum.PETS_CHEST_START);
+        assertTrue(start.isFound(), () -> "start=" + start.getMatchPercentage());
+        assertFalse(locate("select-pet-picker-open.png", TemplatesEnum.PETS_CHEST_SELECT).isFound());
+    }
+
     @Test
     void staminaObtainMoreIsNotInAdventure() throws IOException {
         ImageSearchResultData overlay = locate("stamina-obtain-more.png",
