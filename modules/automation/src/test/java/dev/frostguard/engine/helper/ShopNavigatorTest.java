@@ -19,6 +19,27 @@ import dev.frostguard.engine.nav.ShopTab;
 class ShopNavigatorTest {
 
     @Test
+    void tapsTheLabyrinthLabelWhereItIsSeen() {
+        FakeInteractions fake = new FakeInteractions(ShopTab.MYSTERY_SHOP);
+        fake.labelSeenAfterSwipes = 2;
+
+        assertTrue(new ShopNavigator(fake).navigateTo(ShopTab.LABYRINTH_SHOP));
+        assertEquals(2, fake.swipes.size());
+        assertEquals(new PointData(444, 1248), fake.tappedLabel);
+        assertEquals(-1, fake.tappedSlot);
+    }
+
+    @Test
+    void stopsWithoutATapWhenTheLabyrinthLabelNeverAppears() {
+        FakeInteractions fake = new FakeInteractions(ShopTab.MYSTERY_SHOP);
+
+        assertFalse(new ShopNavigator(fake).navigateTo(ShopTab.LABYRINTH_SHOP));
+        assertEquals(ShopTab.LABYRINTH_SHOP.position(), fake.swipes.size());
+        assertEquals(null, fake.tappedLabel);
+        assertEquals(-1, fake.tappedSlot);
+    }
+
+    @Test
     void selectsNomadicMerchantFromFreshViewportWithoutSwiping() {
         FakeInteractions fake = new FakeInteractions(ShopTab.MYSTERY_SHOP);
 
@@ -120,6 +141,8 @@ class ShopNavigatorTest {
         private final List<ShopSwipeCalibration.Gesture> gestures = new ArrayList<>();
         private int tappedSlot = -1;
         private int tappedSlotFromRight = -1;
+        private int labelSeenAfterSwipes = Integer.MAX_VALUE;
+        private PointData tappedLabel;
 
         private FakeInteractions(ShopTab... tabs) {
             Arrays.stream(tabs)
@@ -157,6 +180,22 @@ class ShopNavigatorTest {
             swipes.add(direction);
             gestures.add(gesture);
             return true;
+        }
+
+        @Override
+        public boolean canFindLabel(ShopTab tab) {
+            return tab == ShopTab.LABYRINTH_SHOP;
+        }
+
+        @Override
+        public Optional<PointData> findLabel(ShopTab tab) {
+            return swipes.size() >= labelSeenAfterSwipes
+                    ? Optional.of(new PointData(444, 1248)) : Optional.empty();
+        }
+
+        @Override
+        public void tapLabel(PointData label) {
+            tappedLabel = label;
         }
 
         @Override

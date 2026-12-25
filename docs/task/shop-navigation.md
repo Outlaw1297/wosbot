@@ -14,6 +14,10 @@ explicit duration. Earlier navigation reverses the configured endpoints. Default
 profiles are `(600,1240)` to `(350,1240)`, default duration, and a 1500 ms settle. Navigation
 never assumes how many positions a gesture moved.
 
+Labyrinth Shop is the exception to slot taps. Its tab was seen off the 198 px grid after
+swipes (x=217 and x=444 on 2026-12-25), so navigation swipes later until the tab's label
+template is found and taps the label itself.
+
 The strip is end-clamped rather than circular. At the final position, Canyon is not aligned
 with the original left edge; Gem is aligned against the right edge instead. Canyon, Skin,
 and Gem therefore never use a left-derived tap position. Navigation continues swiping later

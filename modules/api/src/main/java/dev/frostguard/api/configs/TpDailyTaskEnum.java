@@ -121,6 +121,7 @@ public enum TpDailyTaskEnum {
 
     /* ── shop ── */
 
+    SHOP_LABYRINTH         (81,  "Shop Labyrinth",               ConfigurationKeyEnum.BOOL_LABYRINTH_SHOP,                    RoutineCategory.SHOP),
     SHOP_MYSTERY           (80,  "Shop Mystery",                 ConfigurationKeyEnum.BOOL_MYSTERY_SHOP,                      RoutineCategory.SHOP);
 
     /* ================================================================

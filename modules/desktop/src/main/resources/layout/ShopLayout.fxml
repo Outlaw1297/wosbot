@@ -66,6 +66,19 @@
                 </VBox>
             </TitledPane>
 
+            <!-- Labyrinth Shop -->
+            <TitledPane text="Labyrinth Shop" expanded="true" collapsible="false"
+                        styleClass="content-card">
+                <VBox spacing="10" styleClass="task-section-inner">
+                    <Label styleClass="task-card-description"
+                           text="Spends Glowstones once a week, in this order: 1 Mithril, 3 Refined Fire Crystals, 5 Mythic General Hero Shards (9,500 in total)"
+                           wrapText="true" />
+                    <Separator style="-fx-opacity: 0.25;" />
+                    <CheckBox fx:id="checkBoxLabyrinthShop" mnemonicParsing="false"
+                              text="Buy weekly items" />
+                </VBox>
+            </TitledPane>
+
         </VBox>
     </ScrollPane>
 </StackPane>

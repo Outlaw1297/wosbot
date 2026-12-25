@@ -9,6 +9,7 @@ import dev.frostguard.api.configs.TemplatesEnum;
 import dev.frostguard.api.domain.AccountDescriptor;
 import dev.frostguard.api.domain.AreaData;
 import dev.frostguard.api.domain.ImageSearchResultData;
+import dev.frostguard.api.domain.PointData;
 import dev.frostguard.engine.emulator.EmulatorController;
 import dev.frostguard.engine.input.TapInteractionService;
 import dev.frostguard.engine.nav.CommonGameAreas;
@@ -62,6 +63,10 @@ public final class ShopNavigator {
         if (initial.get() != ShopTab.MYSTERY_SHOP) {
             warn.accept("Fresh Shop did not open at Mystery Shop: observed=" + initial.get().displayName());
             return false;
+        }
+
+        if (interactions.canFindLabel(target)) {
+            return navigateByLabel(target);
         }
 
         ShopTab leftmost = initial.get();
@@ -135,6 +140,33 @@ public final class ShopNavigator {
         return false;
     }
 
+    /**
+     * The footer does not settle on whole tabs, so a tab with a saved label is
+     * tapped where that label is seen instead of at a computed slot. A fresh
+     * Shop starts at the first tab, which makes later the only direction.
+     */
+    private boolean navigateByLabel(ShopTab target) {
+        ShopSwipeCalibration calibration = this.calibration.get();
+        for (int swipes = 0; ; swipes++) {
+            Optional<PointData> label = interactions.findLabel(target);
+            if (label.isPresent()) {
+                info.accept("Selecting shop tab by its label: target=" + target.displayName()
+                        + " at=" + label.get() + " swipes=" + swipes);
+                interactions.tapLabel(label.get());
+                return true;
+            }
+            if (swipes == target.position()) {
+                warn.accept("Shop tab label was not seen after " + swipes + " swipes: target="
+                        + target.displayName());
+                return false;
+            }
+            if (!interactions.swipe(SwipeDirection.LATER, calibration.forAttempt(swipes + 1))) {
+                warn.accept("Shop tab swipe was interrupted: direction=" + SwipeDirection.LATER);
+                return false;
+            }
+        }
+    }
+
     static int visibleSlot(ShopTab leftmost, ShopTab target) {
         int slot = target.position() - leftmost.position();
         return slot >= 0 && slot < CommonGameAreas.SHOP_TAB_VISIBLE_COUNT ? slot : -1;
@@ -175,6 +207,9 @@ public final class ShopNavigator {
         boolean swipe(SwipeDirection direction, ShopSwipeCalibration.Gesture gesture);
         void tapSlot(int visibleSlot);
         void tapSlotFromRight(int visibleSlotFromRight);
+        boolean canFindLabel(ShopTab tab);
+        Optional<PointData> findLabel(ShopTab tab);
+        void tapLabel(PointData label);
     }
 
     private static final class EmulatorInteractions implements Interactions {
@@ -274,6 +309,29 @@ public final class ShopNavigator {
         @Override
         public void tapSlotFromRight(int visibleSlotFromRight) {
             taps.tapInside(CommonGameAreas.shopTabTapAreaFromRight(visibleSlotFromRight), 1, 1_000);
+        }
+
+        @Override
+        public boolean canFindLabel(ShopTab tab) {
+            return tab == ShopTab.LABYRINTH_SHOP;
+        }
+
+        @Override
+        public Optional<PointData> findLabel(ShopTab tab) {
+            ImageSearchResultData label = searcher.locatePattern(
+                    TemplatesEnum.SHOP_LABYRINTH_TAB,
+                    TemplateSearchHelper.SearchConfig.builder()
+                            .withMaxAttempts(1)
+                            .withThreshold(90)
+                            .withArea(CommonGameAreas.SHOP_FOOTER)
+                            .build());
+            return label != null && label.isFound() ? Optional.of(label.getPoint()) : Optional.empty();
+        }
+
+        @Override
+        public void tapLabel(PointData label) {
+            taps.tapNear(label);
+            interruptibleWait(1_000);
         }
 
         private static boolean interruptibleWait(long milliseconds) {
