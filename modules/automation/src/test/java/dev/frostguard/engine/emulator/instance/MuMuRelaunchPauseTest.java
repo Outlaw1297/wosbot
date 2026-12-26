@@ -78,7 +78,7 @@ class MuMuRelaunchPauseTest {
             }
         }, () -> now);
         return new MuMuEmulatorInstance("C:/missing-mumu/shell", healthy,
-                new MuMuInstanceProcesses(() -> Optional.of("")), pause) {
+                new MuMuInstanceProcesses(() -> Optional.of("")), pause, NoFreezeRecorder.create()) {
             @Override
             protected void initBridge() {
                 // No ADB server in unit tests.

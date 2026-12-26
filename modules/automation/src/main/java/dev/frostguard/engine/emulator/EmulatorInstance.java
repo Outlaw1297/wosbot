@@ -59,6 +59,12 @@ public abstract class EmulatorInstance {
      */
     protected boolean forceStopEmulator(String idx) { return false; }
 
+    /**
+     * Called when every screencap attempt ran into its timeout without a single byte, which a
+     * frozen renderer causes. A closed or booting emulator fails faster or differently.
+     */
+    protected void onScreenCaptureHung(String idx, String detail) { }
+
     /** The backend's own lifecycle state from its last running probe, for logs; empty when unknown. */
     public String reportedState(String idx) { return ""; }
 
@@ -421,6 +427,7 @@ public abstract class EmulatorInstance {
         ExposedByteArrayOutputStream buf = SCREENCAP_BUFFER.get();
         Exception lastFailure = null;
         int lastBytes = 0;
+        int hungAttempts = 0;
         for (int attempt = 1; attempt <= SCREENCAP_RETRY_ATTEMPTS; attempt++) {
             buf.reset();
             try {
@@ -456,6 +463,7 @@ public abstract class EmulatorInstance {
                 }
                 lastFailure = e;
                 lastBytes = buf.size();
+                if (e instanceof com.android.ddmlib.TimeoutException && lastBytes == 0) hungAttempts++;
                 // Overnight bursts often saw receivedBytes=0 or truncated frames under load.
                 // Retry briefly before escalating to a hard task failure.
                 if (attempt < SCREENCAP_RETRY_ATTEMPTS) {
@@ -471,6 +479,9 @@ public abstract class EmulatorInstance {
                     }
                 }
             }
+        }
+        if (hungAttempts == SCREENCAP_RETRY_ATTEMPTS) {
+            onScreenCaptureHung(idx, hungAttempts + " screenshots in a row timed out without data");
         }
         throw new RuntimeException(
                 captureFailureMessage(idx, serial, lastBytes, lastFailure) + "; attempts="
