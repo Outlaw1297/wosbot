@@ -39,23 +39,38 @@ preparation until the end.
 Unverified: turns have been simulated, not run in a live trap. A failed own
 rally saves a frame under `logs/snapshot/beartrap/`.
 
+## Joining
+
+A rally this account already joined keeps a grey "+" at the top of the list until
+it leaves; only a green "+" is open. Two cards fit on the screen, so the task
+scrolls by one and a half cards while it sees no green "+", at most six times or
+until the list no longer moves.
+
 ## Refused marches
 
 The game can refuse a join or an own rally: the rally is full, the march would
-arrive late, or the troops exceed the size limit. In each case the formation
-screen stays open after Deploy, below a short message or a dialog. The task
-checks for that instead of recognizing each message:
+arrive late, or the troops exceed the size limit. The formation screen then stays
+open after Deploy.
 
-- A march counts only when the Deploy button is gone, looked at twice 0.7
-  seconds apart.
-- A warning is never confirmed. Back leaves the dialog and the formation screen.
-- The next open rally is tried, at most three per check. The following check
-  starts behind the refused ones, so a full rally cannot hold up the trap.
+- Late arrival opens a "Confirmation" dialog ("You won't arrive in time without a
+  Speedup! Send anyway?"). It blurs the screen below, so the Deploy button is no
+  longer recognizable. The task looks for the Deploy button or the dialog title.
+- A march counts only when both are gone on two looks in a row, 0.7 seconds
+  apart.
+- A warning is never confirmed, and "Don't show this again today!" is never
+  touched. If someone ticks it and confirms, the game sends late marches without
+  asking for the rest of the day.
+- The task closes the dialog, returns to the map, opens the list again, and tries
+  the next open rally, at most three per check. A refused rally is recognized by
+  the picture of its leader's name and skipped for 60 seconds.
+- A formation that is unavailable does not count against the rally.
 - The frame with the message is saved under `logs/snapshot/beartrap/` as
   `join-refused` or `own-rally-refused`.
 
-Unverified: no frame of these messages exists yet. The three causes come from
-players' reports on 2026-12-26.
+Evidence: the late-arrival dialog and a list with a joined and an open rally are
+covered by redacted operator screenshots from 2026-12-26, scaled to 720x1280.
+Unverified: a live trap, scrolling the list, and the messages for a full rally
+and for the size limit, of which no frame exists yet.
 
 ## Priority slot
 
