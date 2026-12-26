@@ -61,6 +61,9 @@ public class BearTrapLayoutController extends AbstractProfileController {
     private CheckBox checkBoxPrioritySlot;
 
     @FXML
+    private CheckBox checkBoxTakeTurns;
+
+    @FXML
     private TextField textFieldPriorityLead;
 
     @FXML
@@ -141,6 +144,7 @@ public class BearTrapLayoutController extends AbstractProfileController {
         checkBoxMappings.put(checkBoxActivePets, ConfigurationKeyEnum.BEAR_TRAP_ACTIVE_PETS_BOOL);
         checkBoxMappings.put(checkBoxRecallTroops, ConfigurationKeyEnum.BEAR_TRAP_RECALL_TROOPS_BOOL);
         checkBoxMappings.put(checkBoxPrioritySlot, ConfigurationKeyEnum.BEAR_TRAP_PRIORITY_SLOT_BOOL);
+        checkBoxMappings.put(checkBoxTakeTurns, ConfigurationKeyEnum.BEAR_TRAP_TAKE_TURNS_BOOL);
         checkBoxMappings.put(checkBoxCallRally, ConfigurationKeyEnum.BEAR_TRAP_CALL_RALLY_BOOL);
         checkBoxMappings.put(checkBoxEnableJoin, ConfigurationKeyEnum.BEAR_TRAP_JOIN_RALLY_BOOL);
         checkBoxMappings.put(checkBoxJoinPriority, ConfigurationKeyEnum.BEAR_TRAP_JOIN_PRIORITY_BOOL);
@@ -309,6 +313,7 @@ public class BearTrapLayoutController extends AbstractProfileController {
         checkBoxActivePets.disableProperty().bind(disabledUntilEnabled);
         checkBoxRecallTroops.disableProperty().bind(disabledUntilEnabled);
         checkBoxPrioritySlot.disableProperty().bind(disabledUntilEnabled);
+        checkBoxTakeTurns.disableProperty().bind(disabledUntilEnabled);
         textFieldPriorityLead.disableProperty().bind(
                 disabledUntilEnabled.or(checkBoxPrioritySlot.selectedProperty().not()));
         comboBoxTrapNumber.disableProperty().bind(

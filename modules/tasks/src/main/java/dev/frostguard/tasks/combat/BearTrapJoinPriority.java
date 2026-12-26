@@ -10,7 +10,8 @@ import dev.frostguard.api.domain.AccountDescriptor;
 /**
  * Bear Trap keeps one character on a shared emulator for the whole window.
  * Joining is limited to the marked account so the other characters do not
- * contend for the same rallies.
+ * contend for the same rallies. Accounts that take turns all join, because
+ * each of them has its own marches to send.
  */
 final class BearTrapJoinPriority {
 
@@ -33,6 +34,9 @@ final class BearTrapJoinPriority {
     static Decision decide(AccountDescriptor self, List<AccountDescriptor> accounts) {
         if (self == null || !flag(self, ConfigurationKeyEnum.BEAR_TRAP_JOIN_RALLY_BOOL)) {
             return new Decision(Outcome.JOIN_DISABLED, false);
+        }
+        if (flag(self, ConfigurationKeyEnum.BEAR_TRAP_TAKE_TURNS_BOOL)) {
+            return new Decision(Outcome.JOIN, false);
         }
         List<AccountDescriptor> peers = peersOnEmulator(self, accounts);
         if (peers.isEmpty()) {

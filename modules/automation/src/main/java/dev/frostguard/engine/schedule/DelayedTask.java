@@ -472,6 +472,7 @@ public abstract class DelayedTask implements Runnable, Delayed, StaminaWaitSched
             throw new StopExecutionException("Task interrupted by user request");
         }
         if (preemptionToken != null) preemptionToken.check();
+        BearTrapTurns.requireTurn(profile, tpTask);
     }
 
     // ── logging ─────────────────────────────────────────────────────

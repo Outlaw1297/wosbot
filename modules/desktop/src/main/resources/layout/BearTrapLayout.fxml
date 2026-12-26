@@ -117,6 +117,12 @@
                             <CheckBox fx:id="checkBoxRecallTroops" maxWidth="Infinity"
                                       mnemonicParsing="false"
                                       text="Recall gathering troops before Bear Trap" />
+                            <CheckBox fx:id="checkBoxTakeTurns" maxWidth="Infinity"
+                                      mnemonicParsing="false"
+                                      text="Take turns with other accounts on this emulator" />
+                            <Label maxWidth="Infinity" styleClass="task-card-description"
+                                   text="Turn this on for each account that should play the same trap. The bot switches between them until the trap ends, and each account calls and joins rallies on its turn. Their other tasks wait until the trap is over."
+                                   wrapText="true" />
                             <CheckBox fx:id="checkBoxPrioritySlot" maxWidth="Infinity"
                                       mnemonicParsing="false"
                                       text="Priority slot for this account's Bear Trap" />
@@ -153,7 +159,7 @@
                             <CheckBox fx:id="checkBoxJoinPriority" mnemonicParsing="false"
                                       text="Priority joiner on this emulator" />
                             <Label maxWidth="Infinity" styleClass="task-card-description"
-                                   text="Several accounts share one emulator, and Bear Trap stays on the character that started it. Mark the account that should join rallies."
+                                   text="Several accounts share one emulator, and Bear Trap stays on the character that started it unless they take turns. Mark the account that should join rallies."
                                    wrapText="true" />
                             <HBox alignment="CENTER_LEFT" spacing="10">
                                 <Label minWidth="90.0" styleClass="task-field-label"
@@ -180,7 +186,7 @@
                                text="Participation uses the UTC schedule selected under Participate in; protection remains independent."
                                wrapText="true" />
                         <Label styleClass="task-info-panel-bullet"
-                               text="On a shared emulator, only the account marked as the priority joiner joins rallies. The trap does not switch characters until it ends."
+                               text="On a shared emulator, only the account marked as the priority joiner joins rallies, and the trap does not switch characters until it ends. Accounts that take turns are switched during the trap and all of them join."
                                wrapText="true" />
                         <Label styleClass="task-info-panel-bullet"
                                text="Priority slot claims the emulator for the selected trap window: earlier schedule, Initialize handoff, and same-emulator yield from a sibling holding the device."

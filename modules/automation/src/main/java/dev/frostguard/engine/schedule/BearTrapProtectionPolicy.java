@@ -148,7 +148,8 @@ public final class BearTrapProtectionPolicy {
         result.add(new ActiveProtection(
                 Integer.toString(settings.trapNumber()),
                 Boolean.TRUE.equals(profile.getConfig(settings.blockRalliesKey(), Boolean.class)),
-                Boolean.TRUE.equals(profile.getConfig(settings.pauseAllTasksKey(), Boolean.class)),
+                Boolean.TRUE.equals(profile.getConfig(settings.pauseAllTasksKey(), Boolean.class))
+                        || takesTurnsIn(profile, settings),
                 window.getCurrentWindowEnd()));
     }
 
@@ -159,7 +160,16 @@ public final class BearTrapProtectionPolicy {
         return configured != null && configured >= 0 ? configured : DEFAULT_LEAD_TIME_MINUTES;
     }
 
+    /** Any other task would use up the short time an account has between two switches. */
+    private static boolean takesTurnsIn(AccountDescriptor profile, TrapSettings settings) {
+        Integer trap = profile.getConfig(ConfigurationKeyEnum.BEAR_TRAP_NUMBER_INT, Integer.class);
+        return BearTrapTurns.enabled(profile) && settings.trapNumber() == (trap != null && trap == 2 ? 2 : 1);
+    }
+
     private static boolean isTimerEnabled(AccountDescriptor profile, TrapSettings settings) {
+        if (takesTurnsIn(profile, settings)) {
+            return true;
+        }
         boolean explicitlyConfigured = profile.getEntries().stream()
                 .anyMatch(entry -> settings.enabledKey().equals(entry.getSettingKey()));
         if (explicitlyConfigured) {
