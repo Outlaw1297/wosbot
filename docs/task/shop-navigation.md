@@ -15,8 +15,13 @@ profiles are `(600,1240)` to `(350,1240)`, default duration, and a 1500 ms settl
 never assumes how many positions a gesture moved.
 
 Labyrinth Shop is the exception to slot taps. Its tab was seen off the 198 px grid after
-swipes (x=217 and x=444 on 2026-12-25), so navigation swipes later until the tab's label
-template is found and taps the label itself.
+swipes (x=217 and x=444 on 2026-12-25), so navigation drags later until the tab's label
+template is found and taps the label itself. The drags last at least one second: with the
+default duration a live visit flung the strip past Labyrinth to the Gem end without the tab
+ever being fully visible at rest. If the end is reached, the search continues back earlier.
+
+That live footer also showed a Wish Shop between Skin and Gem. `ShopTab` does not know it, so
+the right-end slots for Skin and Canyon described below are off by one on such accounts.
 
 The strip is end-clamped rather than circular. At the final position, Canyon is not aligned
 with the original left edge; Gem is aligned against the right edge instead. Canyon, Skin,

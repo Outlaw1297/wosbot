@@ -25,6 +25,7 @@ public final class ShopNavigator {
     static final int MAX_SWIPE_ATTEMPTS = 10;
     private static final int OCR_ATTEMPTS = 2;
     private static final int OCR_RETRY_MS = 300;
+    static final int LABEL_SEARCH_DRAG_MS = 1_000;
 
     private final Interactions interactions;
     private final Supplier<ShopSwipeCalibration> calibration;
@@ -142,11 +143,12 @@ public final class ShopNavigator {
 
     /**
      * The footer does not settle on whole tabs, so a tab with a saved label is
-     * tapped where that label is seen instead of at a computed slot. A fresh
-     * Shop starts at the first tab, which makes later the only direction.
+     * tapped where that label is seen instead of at a computed slot. The drags
+     * are slow because a fast swipe can fling the strip past the tab unseen.
      */
     private boolean navigateByLabel(ShopTab target) {
         ShopSwipeCalibration calibration = this.calibration.get();
+        int reach = ShopTab.values().length;
         for (int swipes = 0; ; swipes++) {
             Optional<PointData> label = interactions.findLabel(target);
             if (label.isPresent()) {
@@ -155,13 +157,17 @@ public final class ShopNavigator {
                 interactions.tapLabel(label.get());
                 return true;
             }
-            if (swipes == target.position()) {
-                warn.accept("Shop tab label was not seen after " + swipes + " swipes: target="
-                        + target.displayName());
+            if (swipes == 2 * reach) {
+                warn.accept("Shop tab label was not seen in either direction: target="
+                        + target.displayName() + " swipes=" + swipes);
                 return false;
             }
-            if (!interactions.swipe(SwipeDirection.LATER, calibration.forAttempt(swipes + 1))) {
-                warn.accept("Shop tab swipe was interrupted: direction=" + SwipeDirection.LATER);
+            SwipeDirection direction = swipes < reach ? SwipeDirection.LATER : SwipeDirection.EARLIER;
+            ShopSwipeCalibration.Gesture gesture = calibration.forAttempt(swipes + 1)
+                    .lastingAtLeast(LABEL_SEARCH_DRAG_MS);
+            if (!interactions.swipe(direction,
+                    direction == SwipeDirection.LATER ? gesture : gesture.reversed())) {
+                warn.accept("Shop tab swipe was interrupted: direction=" + direction);
                 return false;
             }
         }

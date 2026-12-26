@@ -24,9 +24,26 @@ class ShopNavigatorTest {
         fake.labelSeenAfterSwipes = 2;
 
         assertTrue(new ShopNavigator(fake).navigateTo(ShopTab.LABYRINTH_SHOP));
-        assertEquals(2, fake.swipes.size());
+        assertEquals(List.of(ShopNavigator.SwipeDirection.LATER,
+                ShopNavigator.SwipeDirection.LATER), fake.swipes);
+        assertTrue(fake.gestures.stream().allMatch(
+                gesture -> gesture.durationMs() >= ShopNavigator.LABEL_SEARCH_DRAG_MS));
         assertEquals(new PointData(444, 1248), fake.tappedLabel);
         assertEquals(-1, fake.tappedSlot);
+    }
+
+    @Test
+    void searchesBackWhenTheLabyrinthTabWasPassedUnseen() {
+        int reach = ShopTab.values().length;
+        FakeInteractions fake = new FakeInteractions(ShopTab.MYSTERY_SHOP);
+        fake.labelSeenAfterSwipes = reach + 1;
+
+        assertTrue(new ShopNavigator(fake).navigateTo(ShopTab.LABYRINTH_SHOP));
+        assertEquals(ShopNavigator.SwipeDirection.LATER, fake.swipes.get(reach - 1));
+        assertEquals(ShopNavigator.SwipeDirection.EARLIER, fake.swipes.get(reach));
+        assertEquals(new PointData(350, 1240), fake.gestures.get(reach).from());
+        assertEquals(new PointData(600, 1240), fake.gestures.get(reach).to());
+        assertEquals(new PointData(444, 1248), fake.tappedLabel);
     }
 
     @Test
@@ -34,7 +51,7 @@ class ShopNavigatorTest {
         FakeInteractions fake = new FakeInteractions(ShopTab.MYSTERY_SHOP);
 
         assertFalse(new ShopNavigator(fake).navigateTo(ShopTab.LABYRINTH_SHOP));
-        assertEquals(ShopTab.LABYRINTH_SHOP.position(), fake.swipes.size());
+        assertEquals(2 * ShopTab.values().length, fake.swipes.size());
         assertEquals(null, fake.tappedLabel);
         assertEquals(-1, fake.tappedSlot);
     }

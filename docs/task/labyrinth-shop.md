@@ -49,6 +49,7 @@ A lower item is never bought while a higher one is unaffordable.
 ## Evidence
 
 Saved frames cover the balance, all three cards, their sold-out state, both tab
-labels and the Buy dialogs. The frames come from purchases made by hand. The
-task itself has not run live yet, and the plus button path and the shelf swipe
-have no live confirmation.
+labels and the Buy dialogs. The frames come from purchases made by hand. A live
+visit on 2026-12-25 reached the shop and read all three items as sold out. No
+live purchase by the task has been confirmed, and neither has the plus button
+path or the shelf swipe.
