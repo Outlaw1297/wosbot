@@ -2,10 +2,12 @@ package dev.frostguard.tasks.events;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.io.IOException;
 import java.nio.file.Files;
+import java.time.Duration;
 import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.List;
@@ -88,14 +90,62 @@ class MercenaryEventVisitTest {
         assertEquals(0, routine.snapshots);
     }
 
+    @Test
+    void announcedEventIsVisitedAgainWhenItStarts() {
+        TestRoutine routine = new TestRoutine();
+        routine.startLabel = "Event Coming Soon";
+        routine.startTimer = Duration.ofHours(13).plusMinutes(24);
+        LocalDateTime before = LocalDateTime.now();
+
+        assertTrue(routine.waitForAnnouncedStart());
+
+        LocalDateTime expected = before.plusHours(13).plusMinutes(25);
+        assertFalse(routine.scheduledAt.isBefore(expected));
+        assertTrue(routine.scheduledAt.isBefore(expected.plusMinutes(1)));
+        assertTrue(routine.warnings.isEmpty());
+    }
+
+    @Test
+    void unreadableStartCountdownStaysAShortRetry() {
+        TestRoutine routine = new TestRoutine();
+        routine.startLabel = "Event Coming Soon";
+
+        assertTrue(routine.waitForAnnouncedStart());
+
+        assertTrue(routine.scheduledAt.isBefore(LocalDateTime.now().plusMinutes(6)));
+        assertTrue(routine.warnings.get(0).contains("could not be read"));
+        assertEquals(1, routine.snapshots);
+    }
+
+    @Test
+    void runningEventIsNotHeldBackByItsOwnTimer() {
+        TestRoutine routine = new TestRoutine();
+        routine.startTimer = Duration.ofHours(6);
+
+        assertFalse(routine.waitForAnnouncedStart());
+        assertNull(routine.scheduledAt);
+    }
+
     private static final class TestRoutine extends MercenaryEventRoutine {
         private final List<String> warnings = new ArrayList<>();
         private final List<String> infos = new ArrayList<>();
         private LocalDateTime scheduledAt;
         private int snapshots;
+        private String startLabel;
+        private Duration startTimer;
 
         private TestRoutine() {
             super(new AccountDescriptor(1L, "Test", "1", true, 1L, 30L), TpDailyTaskEnum.MERCENARY_EVENT);
+        }
+
+        @Override
+        String readStartLabel() {
+            return startLabel;
+        }
+
+        @Override
+        Duration readStartTimer() {
+            return startTimer;
         }
 
         @Override
