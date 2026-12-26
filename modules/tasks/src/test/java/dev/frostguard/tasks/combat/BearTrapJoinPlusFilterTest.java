@@ -2,8 +2,6 @@ package dev.frostguard.tasks.combat;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
-import static org.junit.jupiter.api.Assertions.assertNotNull;
-import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.awt.Color;
@@ -42,11 +40,22 @@ class BearTrapJoinPlusFilterTest {
         assertFalse(BearTrapRoutine.isGreenJoinPlus(frame, greyHit));
         assertTrue(BearTrapRoutine.isGreenJoinPlus(frame, greenHit));
 
-        ImageSearchResultData chosen = BearTrapRoutine.firstGreenJoinPlus(frame, List.of(greyHit, greenHit));
-        assertNotNull(chosen);
-        assertEquals(620, chosen.getPoint().getY());
+        assertEquals(List.of(greenHit), BearTrapRoutine.greenJoinPluses(frame, List.of(greyHit, greenHit)));
+        assertTrue(BearTrapRoutine.greenJoinPluses(frame, List.of(greyHit)).isEmpty());
+    }
 
-        assertNull(BearTrapRoutine.firstGreenJoinPlus(frame, List.of(greyHit)));
+    @Test
+    void listsOpenRalliesFromTopToBottomWhateverTheirMatchScore() {
+        BufferedImage frame = new BufferedImage(720, 1280, BufferedImage.TYPE_INT_RGB);
+        Graphics2D g = frame.createGraphics();
+        g.setColor(new Color(38, 188, 92));
+        g.fillRect(615, 365, 50, 50);
+        g.fillRect(615, 595, 50, 50);
+        g.dispose();
+        ImageSearchResultData upper = ImageSearchResultData.hit(640, 390, 92.0, 50, 50);
+        ImageSearchResultData lower = ImageSearchResultData.hit(640, 620, 99.0, 50, 50);
+
+        assertEquals(List.of(upper, lower), BearTrapRoutine.greenJoinPluses(frame, List.of(lower, upper)));
     }
 
     @Test

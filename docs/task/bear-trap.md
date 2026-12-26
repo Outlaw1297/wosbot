@@ -39,6 +39,24 @@ preparation until the end.
 Unverified: turns have been simulated, not run in a live trap. A failed own
 rally saves a frame under `logs/snapshot/beartrap/`.
 
+## Refused marches
+
+The game can refuse a join or an own rally: the rally is full, the march would
+arrive late, or the troops exceed the size limit. In each case the formation
+screen stays open after Deploy, below a short message or a dialog. The task
+checks for that instead of recognizing each message:
+
+- A march counts only when the Deploy button is gone, looked at twice 0.7
+  seconds apart.
+- A warning is never confirmed. Back leaves the dialog and the formation screen.
+- The next open rally is tried, at most three per check. The following check
+  starts behind the refused ones, so a full rally cannot hold up the trap.
+- The frame with the message is saved under `logs/snapshot/beartrap/` as
+  `join-refused` or `own-rally-refused`.
+
+Unverified: no frame of these messages exists yet. The three causes come from
+players' reports on 2026-12-26.
+
 ## Priority slot
 
 When Priority slot is enabled for participation:
