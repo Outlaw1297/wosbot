@@ -4,6 +4,7 @@ import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Optional;
+import java.util.concurrent.CopyOnWriteArrayList;
 
 import dev.frostguard.api.configs.ConfigurationKeyEnum;
 
@@ -27,7 +28,12 @@ public class AccountDescriptor {
     private String guildTag;
     private String serverName;
     private int queueSlot = Integer.MAX_VALUE;
-    private List<ConfigData> entries = new ArrayList<>();
+    /**
+     * The scheduler, the global monitor and running tasks share one descriptor,
+     * and reading an absent setting adds its default. Iterating must therefore
+     * survive an insertion from another thread.
+     */
+    private volatile List<ConfigData> entries = new CopyOnWriteArrayList<>();
     private List<String> tags = new ArrayList<>();
     private HashMap<String, String> globalOverrides = new HashMap<>();
 
@@ -102,7 +108,9 @@ public class AccountDescriptor {
     // ---- Configuration entries ----
 
     public List<ConfigData> getEntries() { return entries; }
-    public void setEntries(List<ConfigData> entries) { this.entries = entries; }
+    public synchronized void setEntries(List<ConfigData> entries) {
+        this.entries = entries == null ? new CopyOnWriteArrayList<>() : new CopyOnWriteArrayList<>(entries);
+    }
     public List<String> getTags() { return tags; }
     public void setTags(List<String> tags) { this.tags = tags == null ? new ArrayList<>() : new ArrayList<>(tags); }
 
@@ -113,8 +121,10 @@ public class AccountDescriptor {
      * Reads the value of a specific config key from this profile's entries,
      * falling back to the key's default value when not found. Inserts a
      * default entry on first access to ensure subsequent lookups succeed.
+     * Synchronized with {@link #writeSetting} so that a default is never
+     * inserted ahead of a value written at the same moment.
      */
-    public <T> T readSetting(ConfigurationKeyEnum key, Class<T> clazz) {
+    public synchronized <T> T readSetting(ConfigurationKeyEnum key, Class<T> clazz) {
         Optional<ConfigData> match = entries.stream()
                 .filter(e -> key.equals(e.getSettingKey()) || key.name().equalsIgnoreCase(String.valueOf(e.getSettingKey())))
                 .findFirst();
@@ -130,7 +140,7 @@ public class AccountDescriptor {
     /**
      * Writes or updates a config key on this profile.
      */
-    public <T> void writeSetting(ConfigurationKeyEnum key, T value) {
+    public synchronized <T> void writeSetting(ConfigurationKeyEnum key, T value) {
         String serialized = value.toString();
         Optional<ConfigData> match = entries.stream()
                 .filter(e -> key.equals(e.getSettingKey()) || key.name().equalsIgnoreCase(String.valueOf(e.getSettingKey())))
@@ -169,7 +179,7 @@ public class AccountDescriptor {
     public int getQueuePosition() { return queueSlot; }
     public void setQueuePosition(int p) { this.queueSlot = p; }
     public List<ConfigData> getConfigs() { return entries; }
-    public void setConfigs(List<ConfigData> configs) { this.entries = configs; }
+    public void setConfigs(List<ConfigData> configs) { setEntries(configs); }
     public HashMap<String, String> getGlobalsettings() { return globalOverrides; }
     public void setGlobalsettings(HashMap<String, String> gs) { this.globalOverrides = gs; }
     public void setGlobalSettings(HashMap<String, String> gs) { this.globalOverrides = gs; }
