@@ -8,6 +8,7 @@ import java.time.ZoneId;
 import java.time.format.DateTimeFormatter;
 import java.util.*;
 import java.util.concurrent.*;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.locks.ReentrantLock;
 import java.util.function.Function;
 import java.util.function.Supplier;
@@ -34,6 +35,8 @@ public abstract class EmulatorInstance {
     protected static final int BRIDGE_PROBE_LOOPS = 10, BRIDGE_PROBE_WAIT = 500;
     private static final Duration ADB_CONNECT_TIMEOUT = Duration.ofSeconds(10);
     static final long RUNNING_STATUS_CACHE_MS = 5_000L;
+    /** The 26 Dec 2026 freeze timed out eight commands in a row; one slow command is not a freeze. */
+    static final int HUNG_COMMAND_TIMEOUTS = 3;
 
     protected String consolePath;
     protected volatile AndroidDebugBridge bridge;
@@ -60,10 +63,10 @@ public abstract class EmulatorInstance {
     protected boolean forceStopEmulator(String idx) { return false; }
 
     /**
-     * Called when every screencap attempt ran into its timeout without a single byte, which a
-     * frozen renderer causes. A closed or booting emulator fails faster or differently.
+     * Called while the instance still runs, when its ADB commands or every screencap attempt
+     * ran into their timeouts. A closed or booting emulator fails faster or differently.
      */
-    protected void onScreenCaptureHung(String idx, String detail) { }
+    protected void onInstanceHung(String idx, String detail) { }
 
     /** The backend's own lifecycle state from its last running probe, for logs; empty when unknown. */
     public String reportedState(String idx) { return ""; }
@@ -212,7 +215,8 @@ public abstract class EmulatorInstance {
         }
 
         // Phase 1: standard retries
-        T result = retryLoop(idx, action, tag, "");
+        AtomicInteger timeouts = new AtomicInteger();
+        T result = retryLoop(idx, action, tag, "", timeouts);
         if (result != null) { recoveryBackoff.succeeded(idx); return result; }
 
         // Phase 2: emulator restart, unless recent restarts kept failing
@@ -222,6 +226,8 @@ public abstract class EmulatorInstance {
         if (paused.isPresent())
             throw new ADBConnectionException("Emulator " + idx + " recovery is paused until "
                     + localTime(paused.get()) + " after repeated failed restarts; " + tag + " not attempted");
+        if (timeouts.get() >= HUNG_COMMAND_TIMEOUTS)
+            onInstanceHung(idx, timeouts.get() + " ADB commands timed out during " + tag);
         LOG.warn("Recovering emulator for {} on dev {}", tag, idx);
         try {
             EmulatorRestart.restart(idx, restartLifecycle(idx), Thread::sleep);
@@ -235,7 +241,7 @@ public abstract class EmulatorInstance {
         }
 
         // Phase 3: post-restart retries
-        result = retryLoop(idx, action, tag, "post-restart ");
+        result = retryLoop(idx, action, tag, "post-restart ", new AtomicInteger());
         if (result != null) { recoveryBackoff.succeeded(idx); return result; }
 
         Optional<Instant> pause = recoveryBackoff.failed(idx);
@@ -302,22 +308,24 @@ public abstract class EmulatorInstance {
         return DateTimeFormatter.ofPattern("HH:mm:ss").withZone(ZoneId.systemDefault()).format(instant);
     }
 
-    private <T> T retryLoop(String idx, Function<IDevice, T> action, String tag, String prefix) {
+    private <T> T retryLoop(String idx, Function<IDevice, T> action, String tag, String prefix,
+                            AtomicInteger timeouts) {
         for (int i = 1; i <= RETRY_CEILING; i++) {
             if (Thread.currentThread().isInterrupted())
                 throw new ADBConnectionException("Interrupted during " + prefix + tag);
             try {
                 IDevice d = findDevice(idx);
-                if (d == null) { if (i == RETRY_CEILING / 2) restartAdbIfShared(idx, tag); sleep(INTER_RETRY_MS / 2); continue; }
-                if (!d.isOnline()) { sleep(2000); continue; }
+                if (d == null) { if (i == RETRY_CEILING / 2) restartAdbIfShared(idx, tag); pause(INTER_RETRY_MS / 2); continue; }
+                if (!d.isOnline()) { pause(2000); continue; }
                 return action.apply(d);
             } catch (InterruptedException e) {
                 Thread.currentThread().interrupt();
                 throw new ADBConnectionException("Interrupted during " + prefix + tag, e);
             } catch (Exception e) {
+                if (isCommandTimeout(e)) timeouts.incrementAndGet();
                 LOG.warn("{}Attempt {}/{} for {}: {}", prefix, i, RETRY_CEILING, tag, e.getMessage());
-                if (i >= RETRY_CEILING - 2) { try { restartAdbIfShared(idx, tag); } catch (Exception ignored) {} sleep(INTER_RETRY_MS); }
-                else sleep(INTER_RETRY_MS / 2);
+                if (i >= RETRY_CEILING - 2) { try { restartAdbIfShared(idx, tag); } catch (Exception ignored) {} pause(INTER_RETRY_MS); }
+                else pause(INTER_RETRY_MS / 2);
             }
         }
         return null;
@@ -371,6 +379,13 @@ public abstract class EmulatorInstance {
             }
         }
         return other.startsWith(local) && serial.startsWith(alias) && sameDevice(other, serial);
+    }
+
+    private static boolean isCommandTimeout(Throwable failure) {
+        for (Throwable t = failure; t != null; t = t.getCause())
+            if (t instanceof com.android.ddmlib.TimeoutException
+                    || t instanceof com.android.ddmlib.ShellCommandUnresponsiveException) return true;
+        return false;
     }
 
     // --- ADB health check ---
@@ -481,7 +496,7 @@ public abstract class EmulatorInstance {
             }
         }
         if (hungAttempts == SCREENCAP_RETRY_ATTEMPTS) {
-            onScreenCaptureHung(idx, hungAttempts + " screenshots in a row timed out without data");
+            onInstanceHung(idx, hungAttempts + " screenshots in a row timed out without data");
         }
         throw new RuntimeException(
                 captureFailureMessage(idx, serial, lastBytes, lastFailure) + "; attempts="
@@ -698,7 +713,7 @@ public abstract class EmulatorInstance {
         return bit == -1 ? 0 : img.data[base + (bit / 8)] & 0xFF;
     }
 
-    private static void sleep(long ms) {
+    protected void pause(long ms) {
         try { Thread.sleep(ms); } catch (InterruptedException e) { Thread.currentThread().interrupt(); }
     }
 }

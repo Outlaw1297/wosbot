@@ -67,7 +67,7 @@ class EmulatorInstanceCaptureHangTest {
         }
 
         @Override
-        protected void onScreenCaptureHung(String idx, String detail) {
+        protected void onInstanceHung(String idx, String detail) {
             hangs.add(idx);
         }
 

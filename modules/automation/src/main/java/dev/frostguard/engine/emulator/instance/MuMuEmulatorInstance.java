@@ -249,7 +249,7 @@ public class MuMuEmulatorInstance extends EmulatorInstance {
     }
 
     @Override
-    protected void onScreenCaptureHung(String identifier, String detail) {
+    protected void onInstanceHung(String identifier, String detail) {
         freezeRecorder.record(identifier, detail);
     }
 
