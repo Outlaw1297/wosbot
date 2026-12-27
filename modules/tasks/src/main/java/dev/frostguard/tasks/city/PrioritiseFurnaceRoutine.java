@@ -9,6 +9,7 @@ import dev.frostguard.api.domain.PointData;
 import dev.frostguard.api.domain.OcrSettingsData;
 import dev.frostguard.api.domain.RawImageData;
 import dev.frostguard.engine.helper.FurnacePanelDetector;
+import dev.frostguard.engine.helper.SidebarHandle;
 import dev.frostguard.engine.helper.TemplateSearchHelper.SearchConfig;
 import dev.frostguard.tasks.diagnostics.TaskDiagnosticSnapshots;
 import dev.frostguard.vision.convert.GameTimeUtils;
@@ -78,6 +79,8 @@ private static final PointData BUILDING_QUEUE_HANDLE = new PointData(15, 552);
 
 private static final long UNREADABLE_QUEUE_RETRY_MINUTES = 5L;
 
+private static final int SIDEBAR_ABSENCE_CHECKS = 2;
+
 private final List<AreaData> queues = new ArrayList<>(Arrays.asList(QUEUE_AREA_1_VALUE, QUEUE_AREA_2_VALUE));
 
 private int retryCount = 0;
@@ -118,6 +121,15 @@ FurnaceUpgradeHandoff.Outcome attemptFurnaceUpgrade() {
             logInfo(routineLogPrioritiseFurnaceLine("Neither World nor City image detected."));
         }
 
+
+        if (cityHasNoSidebar()) {
+            logInfo(routineLogPrioritiseFurnaceLine(
+                    "This city has no left sidebar yet. Going to the furnace directly."));
+            SmallCityFurnaceVisit visit = new SmallCityFurnaceVisit(profile, getTpTask());
+            this.reschedule(visit.upgrade());
+            visit.returnToCity();
+            return FurnaceUpgradeHandoff.Outcome.STARTED;
+        }
 
         boolean panelAlreadyOpen = buildingQueuePanelOpen();
         if (panelAlreadyOpen) {
@@ -313,6 +325,22 @@ FurnaceUpgradeHandoff.Outcome attemptFurnaceUpgrade() {
                 "Furnace upgrade was not started."));
         leaveFurnacePanel();
         return FurnaceUpgradeHandoff.decide(false, true, false);
+    }
+
+/** Two frames without the handle, so a passing effect over it cannot reroute a developed city. */
+private boolean cityHasNoSidebar() {
+        for (int check = 0; check < SIDEBAR_ABSENCE_CHECKS; check++) {
+            if (check > 0) {
+                sleepTask(800);
+            }
+            RawImageData frame = emuManager.captureScreen(EMULATOR_NUMBER);
+            ImageSearchResultData home = emuManager.locatePattern(EMULATOR_NUMBER, frame,
+                    GAME_HOME_FURNACE, SearchConfigConstants.DEFAULT_SINGLE.getThreshold());
+            if (!home.isFound() || SidebarHandle.isVisible(ImageConverter.toBufferedImage(frame))) {
+                return false;
+            }
+        }
+        return true;
     }
 
 /**

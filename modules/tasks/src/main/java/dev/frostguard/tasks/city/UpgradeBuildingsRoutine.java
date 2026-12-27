@@ -302,9 +302,9 @@ private enum RefillOutcome {
         FAILED
     }
 
-private RefillOutcome refillResourcesIfNeededFlow() {
-        resourceShortfallParked = false;
-        var result = RepeatedResourceReplenishmentFlow.run(
+/** Covers missing resources with owned items only; a grey Replenish All is a shortfall, never a purchase. */
+RepeatedResourceReplenishmentFlow.Result replenishMissingResources() {
+        return RepeatedResourceReplenishmentFlow.run(
                 new RepeatedResourceReplenishmentFlow.Ui() {
                     @Override
                     public PointData findReplenishAll() {
@@ -346,6 +346,11 @@ private RefillOutcome refillResourcesIfNeededFlow() {
                     }
                 },
                 MAX_RESOURCE_REPLENISHMENTS);
+    }
+
+private RefillOutcome refillResourcesIfNeededFlow() {
+        resourceShortfallParked = false;
+        var result = replenishMissingResources();
 
         if (result.ready()) {
             if (result.replenishedResources() > 0) {
@@ -1052,7 +1057,7 @@ private List<UpgradeBuildingsRoutine.QueueReadout> inspectAllQueues() {
         return results;
     }
 
-private boolean tapAllianceHelp() {
+boolean tapAllianceHelp() {
         ImageSearchResultData help = templateSearchHelper.locatePatternMultiScale(
                 GAME_HOME_SHORTCUTS_HELP_REQUEST4, SearchConfigConstants.HIGH_SENSITIVITY);
 
@@ -1305,7 +1310,7 @@ private Attempt<QueueHandlingResult> buildingAttempt(FailureReason failure, int 
         return Attempt.unresolved(failure);
     }
 
-private FurnacePanelDetector.Matcher matcherOn(RawImageData frame) {
+FurnacePanelDetector.Matcher matcherOn(RawImageData frame) {
         return (template, area, threshold) -> locateOnFrame(frame, template, area, threshold);
     }
 
