@@ -22,9 +22,12 @@ The loop stops at three confirmed claims. Ignored taps remain inside the
 six-capture bound; exhausting that bound without a clean finish uses the same
 retry policy. The weekly scroll and the Like action run only after a clean
 finish. The free scroll follows the Marketplace weekly cycle (`Refreshes In:
-Nd …`). A Marketplace page that shows that multi-day refresh banner and no
-free-scroll tile is already claimed for the week: persist the next Monday
-reset and do not climb the short unknown-offer retry ladder. The Life Essence
+[Nd] HH:MM:SS`). A Marketplace page with no free-scroll tile is already claimed
+for the week when its refresh banner counts down to within five minutes of the
+next Monday 00:00 UTC: persist that reset and do not climb the short
+unknown-offer retry ladder. The countdown is read separately with digits only,
+because the full-line read turns day counts into letters such as `Ad` or `Id`.
+The stored scroll time is UTC and must be compared in UTC. The Life Essence
 Shop / Mark of Revival Shop sub-tab row (2026-12-18 frame) pushed that banner to
 y 303-322; the single-line OCR band must not include the sub-tab label above it.
 The player confirmed the unclaimed free scroll appears in the top rows without
@@ -32,8 +35,13 @@ scrolling, so its absence from the first screen is meaningful.
 The Marketplace reopens on the last sub-tab used. The Mark of Revival Shop has
 neither the banner nor the free scroll, and its paid treasure maps must never be
 taken for the offer, so the routine selects the Life Essence Shop sub-tab first
-and confirms its light-blue pill before reading anything. If two taps do not
-select it, the outcome stays unknown.
+and confirms its light-blue pill, the active Marketplace tab, and the refresh
+banner below the row before reading anything. Snowy city and world views share
+that light blue. If two taps do not select it, the outcome stays unknown. No
+sub-tab tap is sent while the Marketplace tab is not visible.
+Accounts without the Mark of Revival Shop have no sub-tab row. Their blue
+refresh banner fills that row, so the routine reads it there and sends no
+sub-tab tap. The Marketplace tab must also be the active one.
 
 Alliance Life Essence caring is a separate routine: it spends up to three
 daily assists on other members' islands, then schedules the reset. Before

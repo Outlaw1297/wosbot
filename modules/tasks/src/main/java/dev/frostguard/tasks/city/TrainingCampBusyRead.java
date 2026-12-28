@@ -28,6 +28,10 @@ final class TrainingCampBusyRead {
     /** Hours may pass 23. Minutes and seconds stay within a clock face. */
     private static final Pattern FULL_CLOCK = Pattern.compile("(\\d{2}):([0-5]\\d):([0-5]\\d)");
 
+    private static final Pattern COUNTDOWN =
+            Pattern.compile("(?:(\\d{1,2})d\\s?)?([01]\\d|2[0-3]):([0-5]\\d):([0-5]\\d)");
+    private static final Pattern MISSING_DAY_COUNT = Pattern.compile("d\\s?\\d{2}:\\d{2}:\\d{2}");
+
     static final int UNREAD_COUNTDOWN_RETRY_MINUTES = 5;
 
     record Decision(Set<Consumer> camps, Duration remaining) {
@@ -41,7 +45,7 @@ final class TrainingCampBusyRead {
             return null;
         }
         Set<Consumer> camps = campsFromTitle(buildingName);
-        Duration remaining = fullClock(clockText);
+        Duration remaining = countdown(clockText);
         if (camps.isEmpty() || remaining == null) {
             return null;
         }
@@ -70,16 +74,45 @@ final class TrainingCampBusyRead {
         return clock(match);
     }
 
-    /** A countdown may sit beside a badge or other words. The first full clock is used. */
-    static Duration clockIn(String text) {
+    /**
+     * A complete {@code HH:MM:SS} or {@code NdHH:MM:SS} countdown. Partial reads such as
+     * {@code d14:56:22} or {@code 4405:24:54} are rejected because they hide the day count.
+     */
+    static Duration countdown(String text) {
         if (text == null) {
             return null;
         }
-        Matcher match = FULL_CLOCK.matcher(text);
-        if (!match.find()) {
+        Matcher match = COUNTDOWN.matcher(text.trim());
+        if (!match.matches()) {
             return null;
         }
-        return clock(match);
+        long days = match.group(1) == null ? 0 : Long.parseLong(match.group(1));
+        return Duration.ofDays(days)
+                .plusHours(Long.parseLong(match.group(2)))
+                .plusMinutes(Long.parseLong(match.group(3)))
+                .plusSeconds(Long.parseLong(match.group(4)));
+    }
+
+    static boolean missesDayCount(String text) {
+        return text != null && MISSING_DAY_COUNT.matcher(text.trim()).matches();
+    }
+
+    /**
+     * The march-timer reader drops a lone leading 1. The day-duration reader sees it as
+     * {@code I} or {@code l}, but sometimes doubles it, so only a single leading one
+     * followed by the same clock is accepted.
+     */
+    static String withRecoveredDay(String primary, String dayRead) {
+        if (!missesDayCount(primary) || dayRead == null) {
+            return primary;
+        }
+        String clock = primary.trim();
+        String second = dayRead.trim();
+        if (second.length() == clock.length() + 1 && second.endsWith(clock)
+                && "1Il".indexOf(second.charAt(0)) >= 0) {
+            return "1" + clock;
+        }
+        return primary;
     }
 
     /**
@@ -87,7 +120,7 @@ final class TrainingCampBusyRead {
      * countdown waits a short interval instead of tapping Finish or Speedup.
      */
     static LocalDateTime retryAt(LocalDateTime now, String clockText) {
-        Duration remaining = clockIn(clockText);
+        Duration remaining = countdown(clockText);
         return remaining == null ? now.plusMinutes(UNREAD_COUNTDOWN_RETRY_MINUTES) : now.plus(remaining);
     }
 

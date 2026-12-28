@@ -45,6 +45,16 @@ public class MobilizationLayoutController extends AbstractProfileController {
     private CheckBox useGemsCheck;
     @FXML
     private CheckBox useSpeedupsCheck;
+    @FXML
+    private CheckBox expertSkillSpeedupsCheck;
+    @FXML
+    private CheckBox expertSigilsCheck;
+    @FXML
+    private CheckBox booksOfKnowledgeCheck;
+    @FXML
+    private CheckBox petAdvancementCheck;
+    @FXML
+    private CheckBox advancedWildMarksCheck;
 
     @FXML
     private TextField minimumPoints200Field;
@@ -82,6 +92,11 @@ public class MobilizationLayoutController extends AbstractProfileController {
             Map.entry(trainingSpeedupsCheck, ConfigurationKeyEnum.ALLIANCE_MOBILIZATION_TRAINING_SPEEDUPS_BOOL),
             Map.entry(useGemsCheck, ConfigurationKeyEnum.ALLIANCE_MOBILIZATION_USE_GEMS_BOOL),
             Map.entry(useSpeedupsCheck, ConfigurationKeyEnum.ALLIANCE_MOBILIZATION_USE_SPEEDUPS_BOOL),
+            Map.entry(expertSkillSpeedupsCheck, ConfigurationKeyEnum.ALLIANCE_MOBILIZATION_EXPERT_SKILL_SPEEDUPS_BOOL),
+            Map.entry(expertSigilsCheck, ConfigurationKeyEnum.ALLIANCE_MOBILIZATION_EXPERT_SIGILS_BOOL),
+            Map.entry(booksOfKnowledgeCheck, ConfigurationKeyEnum.ALLIANCE_MOBILIZATION_BOOKS_OF_KNOWLEDGE_BOOL),
+            Map.entry(petAdvancementCheck, ConfigurationKeyEnum.ALLIANCE_MOBILIZATION_PET_ADVANCEMENT_BOOL),
+            Map.entry(advancedWildMarksCheck, ConfigurationKeyEnum.ALLIANCE_MOBILIZATION_ADVANCED_WILD_MARKS_BOOL),
             Map.entry(autoAcceptCheck, ConfigurationKeyEnum.ALLIANCE_MOBILIZATION_AUTO_ACCEPT_BOOL),
             Map.entry(useGemsBottomCheck, ConfigurationKeyEnum.ALLIANCE_MOBILIZATION_USE_GEMS_FOR_ACCEPT_BOOL)
         );

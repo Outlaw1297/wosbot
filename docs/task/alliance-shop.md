@@ -15,8 +15,15 @@ Measured on live frames (`AllianceShopCardFrameTest`):
 The threshold is 70. At 70, sold-out cards are still identified, so the
 sold-out check reports them as sold out rather than absent.
 
+The shop is opened through the shared Alliance navigation. A plain wait after
+tapping Alliance let the Alliance Help injection tap through to Alliance Tech.
+A missed Shop button is retried once from the home screen, and an unreadable
+coin balance reopens the coin details once.
+
 The expert discount banner moves the grid down by 121 px.
-`AllianceShopCardLocator` owns the grid geometry.
+`AllianceShopCardLocator` owns the grid geometry. A tab without a fourth row
+also sits about 13 px lower, so each tab visit measures the grid offset from
+the pale price strip and shifts every card region by it.
 
 On two accounts' Week tabs, the weekly cards are Scene Fragments at 1, Mythic
 Hero Shards at 2, Pet Food at 3, Pet Chest at 4, and Transfer Pass at 5. These hints only set which
@@ -35,8 +42,17 @@ ten reads half a second apart. Right after a purchase on the same tab, a live
 card read once as price 900 and quantity 1 while it showed 20,000 and 9. A
 price that implies more than a 90% discount is also rejected; the deepest
 badge seen is -85%. A price read too low would size the purchase past the coin
-reserve before the coin-balance check catches it. If no stable, plausible price
-is read, the purchase cycle stops with an `allianceshop/price-unread` snapshot.
+reserve before the coin-balance check catches it.
+
+`AllianceShopPriceReader` finds the price strip and the digit span on each
+frame, because the coin icon moves right as the price gets shorter. It reads
+slate digits and the red digits of unaffordable prices with separate colour
+settings, and rejects a reading whose digit count does not fit the span. On
+145 saved shop frames it read all 1,149 visible prices.
+
+If no stable, plausible price or quantity is read, only that card is skipped,
+with an `allianceshop/price-unread` or `allianceshop/quantity-ocr` snapshot.
+An unverified purchase still stops the cycle.
 
 Base prices reproduce the live badge discounts on two characters
 (`AllianceShopPurchaseQuantityTest`).
@@ -50,11 +66,7 @@ Known gaps:
 - The Today tab can show twelve cards. Only the nine visible without scrolling
   are searched, so March Recall and the 10 VIP pack, when they sit on the
   fourth row, are never reached.
-- Prices the character cannot afford are drawn in red, and red digits OCR
-  unreliably: 125,000 read as 195000 and 91,660 as nothing. Such a card is
-  unaffordable anyway, but a red misread can end the cycle as "cannot
-  afford" before a cheaper later priority is checked.
+- An item that meets the discount but cannot be afforded ends the cycle, so a
+  cheaper later priority is not checked.
 - A sold-out VIP card is fully grey, so its icon no longer matches and it is
   reported as not on the tab instead of sold out. Nothing is bought either way.
-- Advanced Teleport and Territory Teleport still use wiki icons. They had no
-  live frame yet, so they will not match.

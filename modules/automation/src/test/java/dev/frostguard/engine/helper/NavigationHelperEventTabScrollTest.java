@@ -27,7 +27,7 @@ class NavigationHelperEventTabScrollTest {
 
         assertEquals(700, NavigationHelper.EVENT_TAB_SWIPE_DURATION_MS);
         assertEquals(2, NavigationHelper.EVENT_TAB_EDGE_STABLE_CONFIRMATIONS);
-        assertEquals(20, NavigationHelper.EVENT_TAB_MAX_SWIPES_PER_DIRECTION);
+        assertEquals(24, NavigationHelper.EVENT_TAB_MAX_SWIPES_PER_DIRECTION);
         int leftTravel = NavigationHelper.EVENT_TAB_LEFT_TO.getX() - NavigationHelper.EVENT_TAB_LEFT_FROM.getX();
         int rightTravel = NavigationHelper.EVENT_TAB_RIGHT_FROM.getX() - NavigationHelper.EVENT_TAB_RIGHT_TO.getX();
         assertEquals(120, leftTravel);

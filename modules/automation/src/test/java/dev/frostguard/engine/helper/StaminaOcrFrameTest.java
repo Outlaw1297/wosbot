@@ -1,7 +1,9 @@
 package dev.frostguard.engine.helper;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.awt.image.BufferedImage;
 import java.util.Objects;
@@ -13,6 +15,7 @@ import org.junit.jupiter.api.Test;
 import dev.frostguard.api.domain.RawImageData;
 import dev.frostguard.engine.nav.CommonGameAreas;
 import dev.frostguard.engine.nav.CommonOCRSettings;
+import dev.frostguard.vision.match.OpenCvPatternLocator;
 import dev.frostguard.vision.ocr.OcrEngine;
 
 class StaminaOcrFrameTest {
@@ -27,6 +30,49 @@ class StaminaOcrFrameTest {
 
         assertEquals("130/200", text);
         assertEquals(130, StaminaHelper.parseHudStamina(text));
+    }
+
+    @Test
+    void splitReadRecoversOverCapFractionsWhereSevenReadsAsSlash() throws Exception {
+        assertEquals(2765, readWithFallback("/stamina/obtain-more-2765-of-200-20261226.png"));
+        assertEquals(2271, readWithFallback("/stamina/obtain-more-2271-of-200-20261222.png"));
+        assertEquals(2747, readWithFallback("/stamina/obtain-more-2747-of-200-20261219.png"));
+        assertEquals(5702, readWithFallback("/stamina/obtain-more-5702-of-200-20261215.png"));
+    }
+
+    @Test
+    void splitReadRejectsWelcomeBackAndMalformedNumerators() throws Exception {
+        assertNull(readWithFallback("/stamina/welcome-back-over-hud-20261227.png"));
+        assertNull(StaminaFractionSplit.parseNumerator(""));
+        assertNull(StaminaFractionSplit.parseNumerator("2,27"));
+        assertNull(StaminaFractionSplit.parseNumerator("2147483648"));
+    }
+
+    @Test
+    void recognizesWelcomeBackThatLooksLikeTheStaminaDialog() throws Exception {
+        try {
+            OpenCvPatternLocator.loadNativeLibrary();
+        } catch (UnsatisfiedLinkError ignored) {
+            // Another saved-frame test may already have loaded OpenCV in this JVM.
+        }
+        BufferedImage welcomeBack = image("/stamina/welcome-back-over-hud-20261227.png");
+        assertTrue(StaminaDialogPresence.looksOpen(welcomeBack));
+
+        WelcomeBackDialog.Evidence evidence = WelcomeBackDialog.inspect(rgbaFrame(welcomeBack));
+        assertTrue(evidence.detected());
+        assertTrue(evidence.confirm().hasMatchedArea());
+        assertFalse(WelcomeBackDialog.inspect(rgbaFrame(image("/stamina/obtain-more-130-of-200.png"))).detected());
+    }
+
+    private Integer readWithFallback(String resource) throws Exception {
+        RawImageData frame = rgbaFrame(image(resource));
+        String text = OcrEngine.recognizeText(frame,
+                CommonGameAreas.STAMINA_OCR_AREA.topLeft(),
+                CommonGameAreas.STAMINA_OCR_AREA.bottomRight(),
+                CommonOCRSettings.HUD_STAMINA_FRACTION_SETTINGS);
+        Integer value = StaminaHelper.parseHudStamina(StaminaHelper.withSplitFallback(text, frame));
+        assertEquals(value, StaminaFractionSplit.read(frame), resource);
+        return value;
     }
 
     @Test

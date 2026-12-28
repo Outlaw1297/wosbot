@@ -18,8 +18,15 @@ pause or spend a progress visit. An unreadable clock rechecks in 30 minutes.
 A missing track on any other page remains unknown.
 
 Navigation and unknown progress each have a three-visit budget per profile.
+An incomplete Events strip search spends a navigation visit, while a tab missing
+from a complete search waits for the reset (`docs/task/event-navigation.md`).
 The last failure timestamp is stored in UTC and compared with the game's 00:00
 UTC daily reset, including after a bot restart. An unreadable bar does not prove
 that the event is complete or that a rally was sent.
 Claim reachable reward chests before scheduling the next reset, including when
 the progress bar has reached the final reward.
+
+Stamina and a free march slot are checked on the world map before the event
+opens. Do not read the march queue while the event is open: opening the
+Wilderness sidebar backs out of the event, which left every December 2026
+visit without its Trace or Capture button.

@@ -16,6 +16,11 @@ class AllianceTechScheduleTest {
     }
 
     @Test
+    void incompleteScanRetriesInAnHour() {
+        assertEquals(NOW.plusHours(1), AllianceTechSchedule.incompleteScanRetry(NOW));
+    }
+
+    @Test
     void navFailureRetriesInTenMinutes() {
         assertEquals(NOW.plusMinutes(10), AllianceTechSchedule.navFailedRetry(NOW));
     }

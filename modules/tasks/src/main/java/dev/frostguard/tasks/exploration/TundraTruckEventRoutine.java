@@ -144,9 +144,15 @@ public class TundraTruckEventRoutine extends DelayedTask {
 					return;
 
 				case TAB_ABSENT:
+					respondToMenu(EventMenuOpenResult.TAB_ABSENT);
 					sleepTask(300);
 					pressBack();
-					respondToMenu(EventMenuOpenResult.TAB_ABSENT);
+					return;
+
+				case SEARCH_INCOMPLETE:
+					respondToMenu(EventMenuOpenResult.SEARCH_INCOMPLETE);
+					sleepTask(300);
+					pressBack();
 					return;
 
 				case PANEL_CLOSED:
@@ -261,15 +267,24 @@ public class TundraTruckEventRoutine extends DelayedTask {
 			return;
 		}
 
-		// TAB_ABSENT: Events opened and the strip seek missed Tundra Truck. The
+		if (opened == EventMenuOpenResult.SEARCH_INCOMPLETE) {
+			EventMenuRetryState.Choice choice = menuRetry.choose(LocalDateTime.now(), activationRest());
+			logWarning("Events strip search for Tundra Truck was incomplete. "
+					+ (choice.resting() ? "Next visit at " : "Retrying at ")
+					+ choice.at().format(DATETIME_FORMATTER) + "; "
+					+ diagnosticSnapshot("event-navigation") + ".");
+			reschedule(choice.at());
+			return;
+		}
+
+		// TAB_ABSENT: the whole strip was walked without Tundra Truck. The
 		// event is not available right now (often another body such as King of
 		// Icefield). Rest until activation/reset — never a five-minute false retry.
 		LocalDateTime rest = activationRest();
 		menuRetry.found();
 		String bodyHint = isOtherEventBodyVisible() ? "another Events body is visible; " : "";
 		logInfo("Tundra Truck tab is not available right now. " + bodyHint
-				+ "Next visit at " + rest.format(DATETIME_FORMATTER) + "; "
-				+ diagnosticSnapshot("event-navigation") + ".");
+				+ "Next visit at " + rest.format(DATETIME_FORMATTER) + ".");
 		reschedule(rest);
 	}
 
@@ -331,12 +346,12 @@ public class TundraTruckEventRoutine extends DelayedTask {
 			logWarning("Failed to navigate to Tundra Truck event");
 			return TundraNavigationResult.PANEL_CLOSED;
 		}
-		if (opened == EventMenuOpenResult.TAB_ABSENT) {
+		if (opened != EventMenuOpenResult.REACHED) {
 			if (isTundraTruckAlreadyVisible()) {
 				logInfo("Tundra Truck tab was already selected in Events panel");
 			} else {
-				logWarning("Failed to navigate to Tundra Truck event");
-				return TundraNavigationResult.TAB_ABSENT;
+				return opened == EventMenuOpenResult.SEARCH_INCOMPLETE
+						? TundraNavigationResult.SEARCH_INCOMPLETE : TundraNavigationResult.TAB_ABSENT;
 			}
 		}
 
@@ -968,6 +983,7 @@ public class TundraTruckEventRoutine extends DelayedTask {
 		SUCCESS,
 		PANEL_CLOSED,
 		TAB_ABSENT,
+		SEARCH_INCOMPLETE,
 		COUNTDOWN,
 		ENDED
 	}

@@ -92,6 +92,66 @@ class TaskQueueProfileCooldownTest {
     }
 
     @Test
+    void newLeaseAfterReleaseRunsInitializeBeforeNormalWork() {
+        AccountDescriptor profile = persistedProfile();
+        IdleRecordingTaskQueue queue = new IdleRecordingTaskQueue(profile);
+        queue.retainLease();
+        queue.releaseActiveSlotLease();
+        RecordingTask dueTask = new RecordingTask(
+                profile, TpDailyTaskEnum.CUSTOM_TASK, LocalDateTime.now());
+        dueTask.setCustomPriority(2_000);
+        queue.enqueue(dueTask);
+
+        queue.runSchedulerTick();
+        queue.runSchedulerTick();
+
+        assertEquals(List.of(
+                "release",
+                "acquire",
+                "execute:INITIALIZE",
+                "execute:CUSTOM_TASK"), queue.events);
+    }
+
+    @Test
+    void failedStartupAfterReleaseKeepsNormalWorkWaiting() {
+        AccountDescriptor profile = persistedProfile();
+        IdleRecordingTaskQueue queue = new IdleRecordingTaskQueue(profile);
+        queue.initializeSucceeds = false;
+        queue.retainLease();
+        queue.releaseActiveSlotLease();
+        queue.enqueue(new RecordingTask(profile, TpDailyTaskEnum.DUMMY_TASK, LocalDateTime.now()));
+
+        queue.runSchedulerTick();
+        queue.runSchedulerTick();
+
+        assertEquals(List.of(
+                "release",
+                "acquire",
+                "execute:INITIALIZE",
+                "release"), queue.events);
+    }
+
+    @Test
+    void dueInitializeAfterReleaseRunsOnceBeforeNormalWork() {
+        AccountDescriptor profile = persistedProfile();
+        IdleRecordingTaskQueue queue = new IdleRecordingTaskQueue(profile);
+        queue.retainLease();
+        queue.releaseActiveSlotLease();
+        queue.enqueue(new RecordingTask(profile, TpDailyTaskEnum.INITIALIZE, LocalDateTime.now()));
+        queue.enqueue(new RecordingTask(profile, TpDailyTaskEnum.DUMMY_TASK, LocalDateTime.now()));
+
+        queue.runSchedulerTick();
+        queue.runSchedulerTick();
+
+        assertEquals(List.of(
+                "release",
+                "acquire",
+                "execute:INITIALIZE",
+                "execute:DUMMY_TASK"), queue.events);
+        assertEquals(0, queue.initializeCreationCount);
+    }
+
+    @Test
     void failedSlotReleaseKeepsLeaseOwnershipAndPreventsReacquisition() {
         AccountDescriptor profile = persistedProfile();
         LocalDateTime retryAt = LocalDateTime.now().plusHours(1).truncatedTo(ChronoUnit.SECONDS);

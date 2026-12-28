@@ -31,4 +31,13 @@ record CampUpgradeRow(AreaData title, AreaData timer) {
         String text = title.toLowerCase(Locale.ROOT);
         return text.contains(troopName.toLowerCase(Locale.ROOT)) && text.contains("camp");
     }
+
+    /** True when an OCR'd row title is "Research Center Upgrading". */
+    static boolean titleNamesResearchCenter(String title) {
+        if (title == null) {
+            return false;
+        }
+        String text = title.toLowerCase(Locale.ROOT);
+        return text.contains("research") && text.contains("center");
+    }
 }

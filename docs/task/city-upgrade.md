@@ -83,28 +83,34 @@ bubble is tapped once before the attempt is treated as unrecognized. The search
 stays inside the city view, so the right-side event icons and the bottom bar
 are not tap targets.
 
-A selected idle building shows Zzz and the Details, Upgrade, and Train hexes.
-War Academy can show a fourth idle hex (Fire Crystal / Flame Tech); that flatter
-row is not treated as busy Finish/Speedup. When the guide hand merges blue fills
-so geometry fails, radial OCR containing `Upgrade` (and not Finish/Speedup) taps
-the middle-hex estimate near `(360, 860)`.
-On the 9 November 2026 Infantry Camp frame the guide hand covers the Upgrade
-arrow, so that arrow template scores 70.0 at the bottom bar and is not the
-button. The three blue hexes are still present around y=853. The middle hex is
-tapped at its row height, about (359, 853), including while the hand covers it.
-That tap opens the upgrade panel. The blue Upgrade confirmation stays in the
-right-hand action region. The yellow Finish gem button is outside that region.
-When the hand removes the middle fill, the tap is the midpoint of Details and
-Train. The vehicle icon can widen Train to about 138px; that hex still counts.
-A busy building shows a countdown such as 14:55:25 and, once the building is
-selected while troops are training, four hexes: Details, Finish, Speedup, and
-Train. Finish and Speedup sit lower than the outer pair. That row is not an
-upgrade. None of those hexes is tapped. The same countdown over the building
-with no menu is the active building before that menu opens. On the full
-720x1280 frame those digits sit around (300, 640)-(450, 700). The visit waits
-for the countdown when it can be read, otherwise five minutes. Construction is
-not started. A busy camp is reserved only when the upgrade hex is absent and
-the building shows a full training clock.
+If the queue menu is still open after the row tap, shown by a sidebar Go arrow
+beside the rows, that row is tapped once more. The navy header check is not
+used here because some city backgrounds exceed its threshold.
+
+The selected-building menu is classified from its Details button, which is
+always leftmost and stays clear of the guide hand. Its position fixes the
+layout and the button beside it: two buttons put Details at (300, 880) and the
+next at (418, 880); three use (235, 854) and (359, 883); four use (193, 814) and
+(301, 880). The Finish lightning bolt in that slot means busy. Otherwise the
+slot is Upgrade only when its white `Upgrade` label matches the saved glyph mask
+or the arrow template scores at least 90. Heal, Research, and unmeasured layouts
+are left untapped. The guide hand is not evidence, because it also points at
+Speedup and Research. Relaxed arrow matches and radial OCR were removed after
+December 2026 logs showed them tapping Details and Finish. A menu still
+animating into place is retried on the next poll.
+
+A busy building's Finish and Speedup are never tapped. Its countdown is read
+from `(300, 640)-(470, 700)` and keeps the `Nd` day prefix. Partial reads are
+rejected; a dropped lone `1` before `d` may be recovered by the day-duration
+reader. The visit waits for that countdown, otherwise five minutes. A camp
+title with a readable countdown reserves that camp.
+
+When the confirmation Upgrade is grey and an unmet prerequisite shows `Go`,
+nothing is tapped and the visit returns after two hours or when a busy
+construction slot frees, whichever is sooner. After the furnace entry, the
+guide hand can lower the confirmation label to 48-63 at (538, 1196). That
+button is accepted only with the yellow Finish button, an enabled blue Upgrade
+button, and the hand over it.
 
 Each handled construction queue, including a production blocker left on a
 Speedup panel, returns to confirmed Home before the next queue. Two unresolved
@@ -148,8 +154,8 @@ The construction guide can open a training camp that is already training. On
 from `(260, 510)-(510, 575)` and the white march-timer reader returns `07:41:01`
 from `(300, 640)-(470, 700)`. The upgrade template scores 70.0 at the bottom
 edge, below 90, and the Train and Speedup templates stay below 90 under the
-tutorial hand. A positive needs all three: a title containing `camp`, a full `HH:MM:SS`
-clock, and the upgrade control already absent. `LancerCamp`, `Infantry Camp`,
+tutorial hand. A positive needs all three: a title containing `camp`, a complete
+countdown, and the upgrade control already absent. `LancerCamp`, `Infantry Camp`,
 and `Marksman Camp` reserve that camp. `Camp` or `Campo` alone reserves all
 three. Two of the three stay an unknown short retry. The training countdown plus
 the existing two-second settle is one candidate for the next visit. A busy

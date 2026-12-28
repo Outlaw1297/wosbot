@@ -50,8 +50,46 @@ class EventStripMenuVisitTest {
         HeroProbe probe = new HeroProbe();
         probe.respond(EventMenuOpenResult.TAB_ABSENT);
         assertEquals(probe.rest(), probe.scheduledAt());
-        assertTrue(probe.warning().contains("not available"));
-        assertTrue(probe.warning().contains(probe.rest().format(java.time.format.DateTimeFormatter.ofPattern("dd-MM-yyyy HH:mm:ss"))));
+        assertNull(probe.warning());
+        assertTrue(probe.info.contains("not available"));
+        assertTrue(probe.info.contains(probe.rest().format(java.time.format.DateTimeFormatter.ofPattern("dd-MM-yyyy HH:mm:ss"))));
+    }
+
+    @Test
+    void heroMissionRetriesAnIncompleteStripSearchWithinItsNavigationBudget() {
+        Clock midday = Clock.fixed(Instant.parse("2026-12-17T19:00:00Z"), ZoneId.of("America/Denver"));
+        LocalDateTime now = LocalDateTime.now(midday);
+        LocalDateTime utcReset = LocalDateTime.of(2026, 12, 17, 17, 0);
+        HeroProbe probe = new HeroProbe(midday);
+        for (int attempt = 1; attempt <= 3; attempt++) {
+            probe.respond(EventMenuOpenResult.SEARCH_INCOMPLETE);
+            assertEquals(attempt < 3 ? now.plusMinutes(5) : utcReset, probe.scheduledAt());
+            assertTrue(probe.warning().contains("incomplete"));
+            assertTrue(probe.warning().contains("navigation attempt " + attempt + "/3"));
+            assertTrue(probe.warning().contains("snapshot=test"));
+        }
+    }
+
+    @Test
+    void tundraTruckRetriesAnIncompleteStripSearchOnceThenRests() {
+        assertOneRetryAfterAnIncompleteSearch(new TundraProbe());
+    }
+
+    @Test
+    void allianceMobilizationRetriesAnIncompleteStripSearchOnceThenRests() {
+        assertOneRetryAfterAnIncompleteSearch(new MobilizationProbe());
+    }
+
+    private static void assertOneRetryAfterAnIncompleteSearch(Probe probe) {
+        probe.respond(EventMenuOpenResult.SEARCH_INCOMPLETE);
+        assertTrue(probe.scheduledAt().isAfter(LocalDateTime.now().plusMinutes(4)));
+        assertTrue(probe.scheduledAt().isBefore(LocalDateTime.now().plusMinutes(6)));
+        assertTrue(probe.warning().contains("incomplete"));
+        assertTrue(probe.warning().contains("snapshot=test"));
+
+        probe.respond(EventMenuOpenResult.SEARCH_INCOMPLETE);
+        assertEquals(probe.rest(), probe.scheduledAt());
+        assertTrue(probe.warning().contains("Next visit at "));
     }
 
     @Test
@@ -112,7 +150,7 @@ class EventStripMenuVisitTest {
         assertNull(probe.warning());
         assertTrue(probe.info().contains("not available right now"));
         assertTrue(probe.info().contains("Next visit at "));
-        assertTrue(probe.info().contains("snapshot=test"));
+        assertFalse(probe.info().contains("snapshot="));
     }
 
     @Test
@@ -157,6 +195,7 @@ class EventStripMenuVisitTest {
     private static final class HeroProbe extends HeroMissionEventRoutine implements Probe {
         private LocalDateTime scheduledAt;
         private String warning;
+        private String info;
         private int menuOpenCount;
         private HeroMissionProgressBar.State progress = HeroMissionProgressBar.State.IN_PROGRESS;
         private final List<String> actionOrder = new ArrayList<>();
@@ -217,11 +256,6 @@ class EventStripMenuVisitTest {
         }
 
         @Override
-        boolean hasIdleMarchQueue() {
-            return true;
-        }
-
-        @Override
         HeroMissionVisitBudget visitBudget() {
             return budget;
         }
@@ -255,6 +289,11 @@ class EventStripMenuVisitTest {
         @Override
         public void logWarning(String message) {
             warning = message;
+        }
+
+        @Override
+        public void logInfo(String message) {
+            info = message;
         }
     }
 

@@ -24,22 +24,16 @@ public class SkipTutorialRoutine extends DelayedTask {
     private static final int HAND_CLICK_OFFSET_Y = 88;
 
 
-    private boolean isStarted = false;
-
     public SkipTutorialRoutine(AccountDescriptor profile, TpDailyTaskEnum tpTask) {
         super(profile, tpTask);
     }
 
     private void ensureEmulatorRunning() {
         logInfo("Checking emulator status...");
-
-        if (!isStarted) {
-            new EmulatorStartup(EmulatorStartup.Emulator.of(emuManager, EMULATOR_NUMBER), EMULATOR_NUMBER,
-                    profile.getName(), EmulatorStartup.Log.of(this), this::sleepTask, this::checkPreemption)
-                    .ensureRunning();
-            isStarted = true;
-            logInfo("Emulator is running.");
-        }
+        new EmulatorStartup(EmulatorStartup.Emulator.of(emuManager, EMULATOR_NUMBER), EMULATOR_NUMBER,
+                profile.getName(), EmulatorStartup.Log.of(this), this::sleepTask, this::checkPreemption)
+                .ensureRunning();
+        logInfo("Emulator is running.");
     }
 
     private void ensureGameRunning() {

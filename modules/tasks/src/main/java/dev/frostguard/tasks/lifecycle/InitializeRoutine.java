@@ -10,7 +10,6 @@ import dev.frostguard.engine.error.LoggedInElsewhereException;
 import dev.frostguard.engine.error.ProfileCooldownException;
 import dev.frostguard.engine.error.ProfileInReconnectStateException;
 import dev.frostguard.engine.error.StartupCaptureException;
-import dev.frostguard.engine.error.StopExecutionException;
 import dev.frostguard.engine.helper.LoggedInElsewhereClassifier;
 import dev.frostguard.engine.schedule.LoggedInElsewherePolicy;
 import dev.frostguard.api.domain.ImageSearchResultData;
@@ -20,7 +19,9 @@ import dev.frostguard.api.domain.RawImageData;
 import dev.frostguard.engine.schedule.DelayedTask;
 import dev.frostguard.engine.schedule.LaunchPoint;
 import dev.frostguard.engine.helper.CharacterSwitchHelper;
+import dev.frostguard.engine.helper.EventDialogBlocker;
 import dev.frostguard.engine.helper.FishingMinigameExit;
+import dev.frostguard.engine.helper.WelcomeBackDialog;
 import dev.frostguard.engine.nav.CommonGameAreas;
 import dev.frostguard.engine.nav.CommonOCRSettings;
 import dev.frostguard.vision.convert.ImageConverter;
@@ -60,17 +61,12 @@ import java.time.LocalDateTime;
  * <b>Error Handling:</b>
  * <ul>
  * <li>Emulator not running after two launches and a forced close: pauses the profile</li>
- * <li>Game not installed: Throws StopExecutionException (stops queue)</li>
+ * <li>Game not installed: rechecks, then pauses the profile for a cooldown</li>
  * <li>Reconnect state detected: Throws ProfileInReconnectStateException</li>
  * <li>Home screen not found: Tries one bounded in-game Back action, then pauses the profile</li>
  * <li>Verified Google Play redirect: Requires operator action and releases the
  * emulator slot during a profile cooldown</li>
  * </ul>
- * 
- * <p>
- * <b>State Management:</b>
- * The {@code isStarted} field avoids repeating emulator checks during one
- * initialization execution.
  */
 public class InitializeRoutine extends DelayedTask {
 
@@ -83,10 +79,6 @@ public class InitializeRoutine extends DelayedTask {
 	private static final int MAX_RESOURCE_DOWNLOAD_ATTEMPTS =
 			RESOURCE_DOWNLOAD_TIMEOUT_MINUTES * 60_000 / RESOURCE_DOWNLOAD_POLL_DELAY_MS;
 	private static final int RESOURCE_DOWNLOAD_PROGRESS_LOG_INTERVAL = 12;
-	private static final PointData WELCOME_BACK_TITLE_AREA_TOP_LEFT = new PointData(170, 170);
-	private static final PointData WELCOME_BACK_TITLE_AREA_BOTTOM_RIGHT = new PointData(550, 340);
-	private static final PointData WELCOME_BACK_CONFIRM_AREA_TOP_LEFT = new PointData(150, 880);
-	private static final PointData WELCOME_BACK_CONFIRM_AREA_BOTTOM_RIGHT = new PointData(570, 1140);
 	// "You're getting popular!" ribbon + blue Amazing! dismiss control on 720x1280.
 	private static final PointData GETTING_POPULAR_TITLE_AREA_TOP_LEFT = new PointData(120, 250);
 	private static final PointData GETTING_POPULAR_TITLE_AREA_BOTTOM_RIGHT = new PointData(600, 430);
@@ -117,11 +109,6 @@ public class InitializeRoutine extends DelayedTask {
 	private static final int STARTUP_PATTERN_THRESHOLD = 90;
 
 	// ========== Instance State ==========
-	/**
-	 * Tracks whether the emulator has been successfully started.
-	 * The flag remains valid for the rest of the current initialization flow.
-	 */
-	boolean isStarted = false;
 	private int unknownBlockerBackAttempts = 0;
 	private int welcomeBackDismissals = 0;
 	private int startupBootWaits = 0;
@@ -175,7 +162,7 @@ public class InitializeRoutine extends DelayedTask {
 	 * <li>Throws a bounded cooldown exception (queue persists the retry)</li>
 	 * </ul>
 	 * 
-	 * @throws StopExecutionException           if game is not installed
+	 * @throws ProfileCooldownException         if game is not installed
 	 * @throws ProfileInReconnectStateException if profile needs reconnection
 	 */
 	@Override
@@ -222,38 +209,29 @@ public class InitializeRoutine extends DelayedTask {
 
 	/**
 	 * Ensures the emulator is running through the bounded {@link EmulatorStartup} launches.
-	 *
-	 * <p>
-	 * The {@code isStarted} flag prevents redundant checks on subsequent
-	 * calls within the same execution.
+	 * The queue reuses this instance after closing the emulator, so every run checks again.
 	 */
 	private void ensureEmulatorRunning() {
 		logInfo("Checking emulator status...");
-
-		if (!isStarted) {
-			new EmulatorStartup(EmulatorStartup.Emulator.of(emuManager, EMULATOR_NUMBER), EMULATOR_NUMBER,
-					profile.getName(), EmulatorStartup.Log.of(this), this::sleepTask, this::checkPreemption)
-					.ensureRunning();
-			isStarted = true;
-			lastVerifiedStartupState = "emulator running";
-			logInfo("Emulator is running.");
-		}
+		new EmulatorStartup(EmulatorStartup.Emulator.of(emuManager, EMULATOR_NUMBER), EMULATOR_NUMBER,
+				profile.getName(), EmulatorStartup.Log.of(this), this::sleepTask, this::checkPreemption)
+				.ensureRunning();
+		lastVerifiedStartupState = "emulator running";
+		logInfo("Emulator is running.");
 	}
 
 	/**
 	 * Verifies that Whiteout Survival is installed on the emulator.
-	 * 
-	 * <p>
-	 * If the game is not installed, throws StopExecutionException to halt
-	 * the task queue, as automation cannot proceed without the game.
-	 * 
-	 * @throws StopExecutionException if game is not installed
+	 *
+	 * @throws ProfileCooldownException if the game is still missing after the rechecks
 	 */
 	private void ensureGameInstalled() {
-		if (!emuManager.isGameInstalled(EMULATOR_NUMBER)) {
-			logError("Whiteout Survival is not installed. Stopping the task queue.");
-			throw new StopExecutionException("Game not installed");
-		}
+		GameInstallCheck.ensureInstalled(
+				() -> emuManager.isGameInstalled(EMULATOR_NUMBER),
+				EMULATOR_NUMBER,
+				EmulatorStartup.Log.of(this),
+				this::sleepTask,
+				this::checkPreemption);
 		lastVerifiedStartupState = "game installed";
 	}
 
@@ -606,21 +584,12 @@ public class InitializeRoutine extends DelayedTask {
 		if (capture == null) {
 			return false;
 		}
-		ImageSearchResultData title = OpenCvPatternLocator.locatePattern(
-				capture,
-				TemplatesEnum.GAME_START_WELCOME_BACK_TITLE.getTemplate(),
-				WELCOME_BACK_TITLE_AREA_TOP_LEFT,
-				WELCOME_BACK_TITLE_AREA_BOTTOM_RIGHT,
-				UPDATE_PATTERN_THRESHOLD);
-		ImageSearchResultData confirm = OpenCvPatternLocator.locatePattern(
-				capture,
-				TemplatesEnum.GAME_START_WELCOME_BACK_CONFIRM_BUTTON.getTemplate(),
-				WELCOME_BACK_CONFIRM_AREA_TOP_LEFT,
-				WELCOME_BACK_CONFIRM_AREA_BOTTOM_RIGHT,
-				UPDATE_PATTERN_THRESHOLD);
-		if (!title.isFound() || !confirm.isFound()) {
+		WelcomeBackDialog.Evidence evidence = WelcomeBackDialog.inspect(capture);
+		if (!evidence.detected()) {
 			return false;
 		}
+		ImageSearchResultData title = evidence.title();
+		ImageSearchResultData confirm = evidence.confirm();
 
 		lastVerifiedStartupState = "Welcome back dialog and Confirm button";
 		logInfo("Welcome back startup dialog and Confirm action verified"
@@ -1006,6 +975,15 @@ public class InitializeRoutine extends DelayedTask {
 
 	private boolean searchForHomeScreen() {
 		RawImageData frame = captureStartupFrame("home/world pattern inspection");
+		EventDialogBlocker.detect(frame).ifPresent(kind -> {
+			ProfileCooldownException blocker = EventDialogBlocker.blocker(kind, frame, profile);
+			logError(blocker.getMessage() + " for profile=" + profile.getName()
+					+ ", kind=" + kind.key()
+					+ ", fallback=stop-game-and-release-slot, retryAt=" + blocker.getRetryAt()
+					+ ", snapshot=" + (blocker.getEvidencePath().isEmpty() ? "unavailable" : blocker.getEvidencePath())
+					+ ".");
+			throw blocker;
+		});
 		ImageSearchResultData home = emuManager.locatePattern(
 				EMULATOR_NUMBER, frame, TemplatesEnum.GAME_HOME_FURNACE, STARTUP_PATTERN_THRESHOLD);
 		ImageSearchResultData world = emuManager.locatePattern(
@@ -1650,7 +1628,6 @@ public class InitializeRoutine extends DelayedTask {
 			// Character not found - emulator already closed by helper
 			// According to requirements: do not retry, continue to next profile
 			logError("Character switching failed. Character not found. Continuing to next profile.");
-			isStarted = false;
 			return false;
 		}
 

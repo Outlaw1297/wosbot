@@ -7,21 +7,24 @@ import dev.frostguard.api.domain.AccountDescriptor;
 import dev.frostguard.api.domain.AreaData;
 import dev.frostguard.api.domain.ImageSearchResultData;
 import dev.frostguard.api.domain.PointData;
-import dev.frostguard.api.domain.OcrSettingsData;
+import dev.frostguard.api.domain.RawImageData;
 import dev.frostguard.engine.helper.NavigationHelper.EventMenu;
 import dev.frostguard.engine.helper.NavigationHelper.EventMenuOpenResult;
+import dev.frostguard.engine.helper.SettledFrameScope;
 import dev.frostguard.engine.helper.TemplateSearchHelper.SearchConfig;
+import dev.frostguard.tasks.events.EventMenuRetryState;
 import dev.frostguard.tasks.events.EventPeriodVisit;
 import dev.frostguard.engine.schedule.DelayedTask;
 import dev.frostguard.engine.schedule.LaunchPoint;
+import dev.frostguard.tasks.diagnostics.TaskControlSignals;
 import dev.frostguard.tasks.diagnostics.TaskDiagnosticSnapshots;
-import dev.frostguard.engine.service.BotOcrEngine;
 import dev.frostguard.vision.convert.GameTimeUtils;
-import dev.frostguard.vision.ocr.ResilientOcrExecutor;
-import java.awt.Color;
-import java.time.Duration;
 import java.time.LocalDateTime;
+import java.util.Collections;
+import java.util.EnumMap;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
@@ -57,21 +60,10 @@ private static final class ScreenSpots {
 
         static final PointData FREE_MISSION_EXPECTED = new PointData(256, 527);
 
-
-        static final PointData LEFT_TIMER_TOP_LEFT = new PointData(162, 705);
-        static final PointData LEFT_TIMER_BOTTOM_RIGHT = new PointData(280, 743);
-        static final PointData RIGHT_TIMER_TOP_LEFT = new PointData(486, 705);
-        static final PointData RIGHT_TIMER_BOTTOM_RIGHT = new PointData(595, 743);
+        static final AreaData EVENT_TAB_STRIP = AreaData.of(0, 90, 720, 190);
     }
 
 private static final class SearchOffsets {
-
-
-        static final int POINTS_X = 112;
-        static final int POINTS_Y = 158;
-        static final int POINTS_WIDTH = 75;
-        static final int POINTS_HEIGHT = 34;
-
 
         static final int TASK_TYPE_MAX_DELTA_X = 150;
         static final int TASK_TYPE_MAX_DELTA_Y = 100;
@@ -80,9 +72,10 @@ private static final class SearchOffsets {
 
 
         static final int RUNNING_TASK_X = -50;
-        static final int RUNNING_TASK_Y = 100;
+        // The timer bar sits about 168px below the badge; the card's lower edge near 204px also matches.
+        static final int RUNNING_TASK_Y = 155;
         static final int RUNNING_TASK_WIDTH = 300;
-        static final int RUNNING_TASK_HEIGHT = 150;
+        static final int RUNNING_TASK_HEIGHT = 30;
 
 
         static final int FREE_MISSION_TOLERANCE = 50;
@@ -90,13 +83,14 @@ private static final class SearchOffsets {
 
 private static final class RoutineLimits {
         static final int MAX_NAVIGATION_ATTEMPTS = 3;
-        static final int MAX_TEMPLATE_SEARCH_RESULTS_TASK_TYPE = 5;
         static final int MAX_TEMPLATE_SEARCH_RESULTS_120 = 2;
         static final int MONUMENT_BACK_CLICKS_COUNT = 2;
     }
 
 private static final class TimingPlan {
         static final int DEFAULT_COOLDOWN_SECONDS = 300;
+        static final int MAX_REFRESH_COOLDOWN_SECONDS = 330;
+        static final int COOLDOWN_READ_ATTEMPTS = 3;
 
         static final int LONG_COOLDOWN_SECONDS = 1800;
 
@@ -128,39 +122,13 @@ private int minimumPoints200;
 
 private int minimumPoints120;
 
-private boolean buildSpeedupsEnabled;
-
-private boolean buyPackageEnabled;
-
-private boolean chiefGearCharmEnabled;
-
-private boolean chiefGearScoreEnabled;
-
-private boolean defeatBeastsEnabled;
-
-private boolean fireCrystalEnabled;
-
-private boolean gatherResourcesEnabled;
-
-private boolean heroGearStoneEnabled;
-
-private boolean mythicShardEnabled;
-
-private boolean rallyEnabled;
-
-private boolean trainTroopsEnabled;
-
-private boolean trainingSpeedupsEnabled;
-
-private boolean useGemsEnabled;
-
-private boolean useSpeedupsEnabled;
-
-private ResilientOcrExecutor<Duration> durationHelper;
+private final Map<TemplatesEnum, Boolean> enabledTaskTypes = new EnumMap<>(TemplatesEnum.class);
 
 private int consecutiveNoMissionsCount = 0;
 
 private int consecutiveOnlyRunningMissionCount = 0;
+
+private final EventMenuRetryState menuRetry = new EventMenuRetryState();
 
 public AllianceMobilizationRoutine(AccountDescriptor profile, TpDailyTaskEnum tpTask) {
         super(profile, tpTask);
@@ -168,7 +136,6 @@ public AllianceMobilizationRoutine(AccountDescriptor profile, TpDailyTaskEnum tp
 
 @Override
     protected void execute() {
-        initializeOCRHelpersFlow();
         hydrateConfiguration();
 
         EventMenuOpenResult opened = navigateWithRetryFlow();
@@ -178,13 +145,22 @@ public AllianceMobilizationRoutine(AccountDescriptor profile, TpDailyTaskEnum tp
         }
 
         AttemptStatusShape attemptStatus = scanAttemptsCounter();
+        if (!isKnown(attemptStatus) && selectMobilizationTabIfUnselected()) {
+            attemptStatus = scanAttemptsCounter();
+        }
+        if (!isKnown(attemptStatus)) {
+            MobilizationScreen.RankingsDisplay rankings = MobilizationScreen.rankingsDisplay(boardFrame());
+            if (rankings != null) {
+                waitOutRankingsDisplay(rankings, LocalDateTime.now());
+                return;
+            }
+            sleepTask(1000);
+            attemptStatus = scanAttemptsCounter();
+        }
 
-        if (attemptStatus == null || attemptStatus.remaining() < 0
-                || attemptStatus.total() != null && (attemptStatus.total() <= 0
-                || attemptStatus.remaining() > attemptStatus.total())) {
+        if (!isKnown(attemptStatus)) {
             LocalDateTime retryAt = LocalDateTime.now().plusMinutes(5);
-            String snapshot = TaskDiagnosticSnapshots.capture(
-                    emuManager, EMULATOR_NUMBER, "alliancemobilization", "attempt-counter", profile);
+            String snapshot = diagnosticSnapshot("attempt-counter");
             logWarning(routineLogAllianceMobilizationLine("Attempt counter is unknown; skipping mission actions and retrying at "
                     + retryAt.format(DATETIME_FORMATTER) + "; " + snapshot + "."));
             reschedule(retryAt);
@@ -221,7 +197,42 @@ public AllianceMobilizationRoutine(AccountDescriptor profile, TpDailyTaskEnum tp
 private record AttemptStatusShape(int remaining, Integer total) {
     }
 
-private record TaskPassResult(boolean shouldStopProcessing, int shortestCooldown, boolean missionFound,
+    private static boolean isKnown(AttemptStatusShape status) {
+        return status != null && status.remaining() >= 0
+                && (status.total() == null || status.total() > 0 && status.remaining() <= status.total());
+    }
+
+    /** The strip tap can land on a neighbouring event while the strip is still moving. */
+    private boolean selectMobilizationTabIfUnselected() {
+        ImageSearchResultData tab = templateSearchHelper.locatePattern(
+                TemplatesEnum.ALLIANCE_MOBILIZATION_UNSELECTED_TAB,
+                SearchConfig.builder()
+                        .withThreshold(90)
+                        .withMaxAttempts(1)
+                        .withArea(ScreenSpots.EVENT_TAB_STRIP)
+                        .build());
+        if (tab == null || !tab.isFound()) {
+            return false;
+        }
+        logInfo(routineLogAllianceMobilizationLine("Another event tab is open; selecting Alliance Mobilization at "
+                + tab.getPoint()));
+        tapInside(tab);
+        sleepTask(2000);
+        return true;
+    }
+
+    void waitOutRankingsDisplay(MobilizationScreen.RankingsDisplay rankings, LocalDateTime now) {
+        boolean timed = rankings.secondsLeft() > 0;
+        LocalDateTime nextCheck = timed
+                ? now.plusSeconds(rankings.secondsLeft() + TimingPlan.RESCHEDULE_BUFFER_SECONDS)
+                : GameTimeUtils.dailyResetTime();
+        logInfo(routineLogAllianceMobilizationLine("Alliance Mobilization has ended and shows its rankings display; "
+                + (timed ? "display ends in " + rankings.secondsLeft() + "s" : "display timer unread, using the daily reset fallback")
+                + ". Next check at " + nextCheck.format(DATETIME_FORMATTER) + "."));
+        reschedule(nextCheck);
+    }
+
+record TaskPassResult(boolean shouldStopProcessing, int shortestCooldown, boolean missionFound,
             boolean onlyRunningMission, boolean accepted) {
         TaskPassResult(boolean shouldStopProcessing, int shortestCooldown, boolean missionFound,
                 boolean onlyRunningMission) {
@@ -229,21 +240,63 @@ private record TaskPassResult(boolean shouldStopProcessing, int shortestCooldown
         }
     }
 
-    static final List<TemplatesEnum> TASK_TYPE_TEMPLATES = List.of(
-            TemplatesEnum.AM_BUILD_SPEEDUPS,
-            TemplatesEnum.AM_BUY_PACKAGE,
-            TemplatesEnum.AM_CHIEF_GEAR_CHARM,
-            TemplatesEnum.AM_CHIEF_GEAR_SCORE,
-            TemplatesEnum.AM_DEFEAT_BEASTS,
-            TemplatesEnum.AM_FIRE_CRYSTAL,
-            TemplatesEnum.AM_GATHER_RESOURCES,
-            TemplatesEnum.AM_HERO_GEAR_STONE,
-            TemplatesEnum.AM_MYTHIC_SHARD,
-            TemplatesEnum.AM_RALLY,
-            TemplatesEnum.AM_TRAIN_TROOPS,
-            TemplatesEnum.AM_TRAINING_SPEEDUPS,
-            TemplatesEnum.AM_USE_GEMS,
-            TemplatesEnum.AM_USE_SPEEDUPS);
+    /** Icon templates in search order, each mapped to the task type it identifies. */
+    static final Map<TemplatesEnum, TemplatesEnum> TASK_TYPE_ICONS = taskTypeIcons();
+
+    static final Map<TemplatesEnum, ConfigurationKeyEnum> TASK_TYPE_KEYS = Map.ofEntries(
+            Map.entry(TemplatesEnum.AM_BUILD_SPEEDUPS, ConfigurationKeyEnum.ALLIANCE_MOBILIZATION_BUILD_SPEEDUPS_BOOL),
+            Map.entry(TemplatesEnum.AM_BUY_PACKAGE, ConfigurationKeyEnum.ALLIANCE_MOBILIZATION_BUY_PACKAGE_BOOL),
+            Map.entry(TemplatesEnum.AM_CHIEF_GEAR_CHARM, ConfigurationKeyEnum.ALLIANCE_MOBILIZATION_CHIEF_GEAR_CHARM_BOOL),
+            Map.entry(TemplatesEnum.AM_CHIEF_GEAR_SCORE, ConfigurationKeyEnum.ALLIANCE_MOBILIZATION_CHIEF_GEAR_SCORE_BOOL),
+            Map.entry(TemplatesEnum.AM_DEFEAT_BEASTS, ConfigurationKeyEnum.ALLIANCE_MOBILIZATION_DEFEAT_BEASTS_BOOL),
+            Map.entry(TemplatesEnum.AM_FIRE_CRYSTAL, ConfigurationKeyEnum.ALLIANCE_MOBILIZATION_FIRE_CRYSTAL_BOOL),
+            Map.entry(TemplatesEnum.AM_GATHER_RESOURCES, ConfigurationKeyEnum.ALLIANCE_MOBILIZATION_GATHER_RESOURCES_BOOL),
+            Map.entry(TemplatesEnum.AM_HERO_GEAR_STONE, ConfigurationKeyEnum.ALLIANCE_MOBILIZATION_HERO_GEAR_STONE_BOOL),
+            Map.entry(TemplatesEnum.AM_MYTHIC_SHARD, ConfigurationKeyEnum.ALLIANCE_MOBILIZATION_MYTHIC_SHARD_BOOL),
+            Map.entry(TemplatesEnum.AM_RALLY, ConfigurationKeyEnum.ALLIANCE_MOBILIZATION_RALLY_BOOL),
+            Map.entry(TemplatesEnum.AM_TRAIN_TROOPS, ConfigurationKeyEnum.ALLIANCE_MOBILIZATION_TRAIN_TROOPS_BOOL),
+            Map.entry(TemplatesEnum.AM_TRAINING_SPEEDUPS, ConfigurationKeyEnum.ALLIANCE_MOBILIZATION_TRAINING_SPEEDUPS_BOOL),
+            Map.entry(TemplatesEnum.AM_USE_GEMS, ConfigurationKeyEnum.ALLIANCE_MOBILIZATION_USE_GEMS_BOOL),
+            Map.entry(TemplatesEnum.AM_USE_SPEEDUPS, ConfigurationKeyEnum.ALLIANCE_MOBILIZATION_USE_SPEEDUPS_BOOL),
+            Map.entry(TemplatesEnum.AM_EXPERT_SKILL_SPEEDUPS,
+                    ConfigurationKeyEnum.ALLIANCE_MOBILIZATION_EXPERT_SKILL_SPEEDUPS_BOOL),
+            Map.entry(TemplatesEnum.AM_EXPERT_SIGILS, ConfigurationKeyEnum.ALLIANCE_MOBILIZATION_EXPERT_SIGILS_BOOL),
+            Map.entry(TemplatesEnum.AM_BOOKS_OF_KNOWLEDGE,
+                    ConfigurationKeyEnum.ALLIANCE_MOBILIZATION_BOOKS_OF_KNOWLEDGE_BOOL),
+            Map.entry(TemplatesEnum.AM_PET_ADVANCEMENT, ConfigurationKeyEnum.ALLIANCE_MOBILIZATION_PET_ADVANCEMENT_BOOL),
+            Map.entry(TemplatesEnum.AM_ADVANCED_WILD_MARKS,
+                    ConfigurationKeyEnum.ALLIANCE_MOBILIZATION_ADVANCED_WILD_MARKS_BOOL));
+
+    private static Map<TemplatesEnum, TemplatesEnum> taskTypeIcons() {
+        Map<TemplatesEnum, TemplatesEnum> icons = new LinkedHashMap<>();
+        for (TemplatesEnum type : List.of(
+                TemplatesEnum.AM_TRAIN_TROOPS,
+                TemplatesEnum.AM_RALLY,
+                TemplatesEnum.AM_USE_GEMS,
+                TemplatesEnum.AM_MYTHIC_SHARD,
+                TemplatesEnum.AM_USE_SPEEDUPS,
+                TemplatesEnum.AM_GATHER_RESOURCES,
+                TemplatesEnum.AM_BUY_PACKAGE,
+                TemplatesEnum.AM_BUILD_SPEEDUPS,
+                TemplatesEnum.AM_DEFEAT_BEASTS,
+                TemplatesEnum.AM_HERO_GEAR_STONE,
+                TemplatesEnum.AM_EXPERT_SKILL_SPEEDUPS,
+                TemplatesEnum.AM_EXPERT_SIGILS,
+                TemplatesEnum.AM_BOOKS_OF_KNOWLEDGE,
+                TemplatesEnum.AM_PET_ADVANCEMENT,
+                TemplatesEnum.AM_ADVANCED_WILD_MARKS,
+                TemplatesEnum.AM_TRAINING_SPEEDUPS,
+                TemplatesEnum.AM_CHIEF_GEAR_CHARM,
+                TemplatesEnum.AM_CHIEF_GEAR_SCORE,
+                TemplatesEnum.AM_FIRE_CRYSTAL)) {
+            icons.put(type, type);
+        }
+        // Current game versions draw these missions with different art.
+        icons.put(TemplatesEnum.AM_CHIEF_GEAR_MATERIAL, TemplatesEnum.AM_CHIEF_GEAR_SCORE);
+        icons.put(TemplatesEnum.AM_CHIEF_CHARM_MATERIAL, TemplatesEnum.AM_CHIEF_GEAR_CHARM);
+        icons.put(TemplatesEnum.AM_FIRE_CRYSTAL_POINTS, TemplatesEnum.AM_FIRE_CRYSTAL);
+        return Collections.unmodifiableMap(icons);
+    }
 
     enum TaskDecision {
         REFRESH_BONUS_NOT_SELECTED,
@@ -352,62 +405,29 @@ private void inspectAndCollectCompletedTasks() {
     }
 
 private int scanRefreshCooldownFromMission(PointData bonusLocation) {
-
-
-        PointData topLeft;
-        PointData bottomRight;
-        String missionSide;
-
-        if (bonusLocation.getX() < 360) {
-
-
-            topLeft = new PointData(75, 712);
-            bottomRight = new PointData(299, 798);
-            missionSide = "Left";
-        } else {
-
-
-            topLeft = new PointData(410, 712);
-            bottomRight = new PointData(627, 798);
-            missionSide = "Right";
-        }
-
-        logDebug(routineLogAllianceMobilizationLine("Reading refresh cooldown from " + missionSide + " mission area: " + topLeft + " to " + bottomRight));
+        MobilizationScreen.Side side = MobilizationScreen.Side.of(bonusLocation);
         sleepTask(500);
-
-
-        OcrSettingsData timeSettings = OcrSettingsData.assembler()
-                .textLayout(OcrSettingsData.TextLayout.SINGLE_LINE)
-
-                .stripBackground(true)
-                .setTextColor(new Color(158, 14, 14))
-                .charWhitelist("0123456789d:")
-                .build();
-
-        Duration cooldownTime = durationHelper.attemptRecognition(
-                topLeft,
-                bottomRight,
-                3,
-
-                200L,
-
-                timeSettings,
-                GameTimeUtils::isAcceptedFormat,
-                GameTimeUtils::parseDuration);
-
-        if (cooldownTime == null) {
-            logWarning(routineLogAllianceMobilizationLine("Could not read cooldown time from " + missionSide + " mission area"));
-            return TimingPlan.DEFAULT_COOLDOWN_SECONDS;
+        for (int attempt = 1; attempt <= TimingPlan.COOLDOWN_READ_ATTEMPTS; attempt++) {
+            int seconds = MobilizationScreen.cooldown(boardFrame(), side);
+            if (isRefreshCooldown(seconds)) {
+                logInfo(routineLogAllianceMobilizationLine("Cooldown from " + side + " mission: " + seconds + " seconds"));
+                return seconds;
+            }
+            if (attempt < TimingPlan.COOLDOWN_READ_ATTEMPTS) {
+                sleepTask(500);
+            }
         }
-
-        int totalSeconds = (int) cooldownTime.getSeconds();
-        if (totalSeconds > 0) {
-            logInfo(routineLogAllianceMobilizationLine("Cooldown from " + missionSide + " mission: " + totalSeconds + " seconds"));
-            return totalSeconds;
-        }
-
-        logWarning(routineLogAllianceMobilizationLine("Could not read cooldown from " + missionSide + " mission area, using default 5 minutes"));
+        logWarning(routineLogAllianceMobilizationLine("Could not read cooldown time from " + side
+                + " mission area; using the default 5 minute fallback; " + diagnosticSnapshot("refresh-cooldown") + "."));
         return TimingPlan.DEFAULT_COOLDOWN_SECONDS;
+    }
+
+    static boolean isRefreshCooldown(int seconds) {
+        return seconds > 0 && seconds <= TimingPlan.MAX_REFRESH_COOLDOWN_SECONDS;
+    }
+
+    RawImageData boardFrame() {
+        return SettledFrameScope.currentOrCapture(emuManager, EMULATOR_NUMBER);
     }
 
 private void inspectAndUseAllianceMonuments() {
@@ -553,41 +573,28 @@ private boolean validateAttemptsRemainingFlow(AttemptStatusShape attemptStatus) 
 
 private TemplatesEnum detectTaskTypeNearBonusFlow(PointData bonusLocation) {
         logDebug(routineLogAllianceMobilizationLine("Detecting task type near bonus location: " + bonusLocation));
+        SearchConfig slot = SearchConfig.builder()
+                .withThreshold(MatchGates.TASK_TYPE)
+                .withMaxAttempts(1)
+                .withArea(taskIconArea(bonusLocation))
+                .build();
 
-
-        for (TemplatesEnum template : TASK_TYPE_TEMPLATES) {
-            List<ImageSearchResultData> results = templateSearchHelper.locateAllPatterns(
-                    template,
-                    SearchConfig.builder()
-                            .withThreshold(MatchGates.TASK_TYPE)
-                            .withMaxAttempts(3)
-                            .withMaxResults(RoutineLimits.MAX_TEMPLATE_SEARCH_RESULTS_TASK_TYPE)
-                            .build());
-
-            if (results != null && !results.isEmpty()) {
-                for (ImageSearchResultData result : results) {
-                    int deltaX = Math.abs(result.getPoint().getX() - bonusLocation.getX());
-                    int deltaY = Math.abs(result.getPoint().getY() - bonusLocation.getY());
-
-                    logDebug(routineLogAllianceMobilizationLine(template.name() + " detected at (" + result.getPoint().getX() + "," +
-                            result.getPoint().getY() + ") - Distance from bonus: deltaX=" + deltaX + "px, deltaY="
-                            + deltaY + "px"));
-
-
-                    if (isNearBonus(bonusLocation, result.getPoint())) {
-                        logInfo(routineLogAllianceMobilizationLine("Detected task type: " + template.name() + " at " + result.getPoint() +
-                                " (deltaX=" + deltaX + "px, deltaY=" + deltaY + "px)"));
-                        return template;
-                    } else {
-                        logDebug(routineLogAllianceMobilizationLine("Too far from bonus (max: deltaX=" + SearchOffsets.TASK_TYPE_MAX_DELTA_X +
-                                "px, deltaY=" + SearchOffsets.TASK_TYPE_MAX_DELTA_Y + "px)"));
-                    }
-                }
+        for (Map.Entry<TemplatesEnum, TemplatesEnum> icon : TASK_TYPE_ICONS.entrySet()) {
+            ImageSearchResultData result = templateSearchHelper.locatePattern(icon.getKey(), slot);
+            if (result != null && result.isFound() && isNearBonus(bonusLocation, result.getPoint())) {
+                int deltaX = Math.abs(result.getPoint().getX() - bonusLocation.getX());
+                int deltaY = Math.abs(result.getPoint().getY() - bonusLocation.getY());
+                logInfo(routineLogAllianceMobilizationLine("Detected task type: " + icon.getValue().name() + " at "
+                        + result.getPoint() + " (deltaX=" + deltaX + "px, deltaY=" + deltaY + "px)"));
+                return icon.getValue();
             }
         }
-
-        logWarning(routineLogAllianceMobilizationLine("Zero task type detected near bonus location"));
         return null;
+    }
+
+    static AreaData taskIconArea(PointData bonusLocation) {
+        return AreaData.of(Math.max(0, bonusLocation.getX() - 20), Math.max(0, bonusLocation.getY() - 20),
+                Math.min(720, bonusLocation.getX() + 250), Math.min(1280, bonusLocation.getY() + 140));
     }
 
 private void applyFallbackRescheduleFlow() {
@@ -598,15 +605,9 @@ private void applyFallbackRescheduleFlow() {
 private int scanTaskAvailabilityTimers() {
         logDebug(routineLogAllianceMobilizationLine("Reading task availability timers from empty task slots..."));
 
-        int leftTimerSeconds = scanTimerFromRegion(
-                ScreenSpots.LEFT_TIMER_TOP_LEFT,
-                ScreenSpots.LEFT_TIMER_BOTTOM_RIGHT,
-                "Left");
-
-        int rightTimerSeconds = scanTimerFromRegion(
-                ScreenSpots.RIGHT_TIMER_TOP_LEFT,
-                ScreenSpots.RIGHT_TIMER_BOTTOM_RIGHT,
-                "Right");
+        RawImageData frame = boardFrame();
+        int leftTimerSeconds = MobilizationScreen.cooldown(frame, MobilizationScreen.Side.LEFT);
+        int rightTimerSeconds = MobilizationScreen.cooldown(frame, MobilizationScreen.Side.RIGHT);
 
         if (leftTimerSeconds > 0 && rightTimerSeconds > 0) {
             int shortestTimer = Math.min(leftTimerSeconds, rightTimerSeconds);
@@ -636,7 +637,7 @@ private EventMenuOpenResult reachAllianceMobilization() {
         if (opened != EventMenuOpenResult.REACHED) {
             // A missing monthly tab is an inactive event. The caller skips until
             // the next UTC day, so that result must not pause the queue.
-            if (opened != EventMenuOpenResult.TAB_ABSENT) {
+            if (opened == EventMenuOpenResult.PANEL_CLOSED) {
                 logWarning(routineLogAllianceMobilizationLine("Could not navigate to Alliance Mobilization event"));
             }
             return opened;
@@ -683,11 +684,6 @@ private void inspectAndUseFreeMission() {
         }
     }
 
-private void initializeOCRHelpersFlow() {
-        BotOcrEngine provider = new BotOcrEngine(emuManager, EMULATOR_NUMBER);
-        this.durationHelper = new ResilientOcrExecutor<>(provider);
-    }
-
 private void deferForShortestCooldown(int shortestCooldownSeconds) {
         LocalDateTime nextRun = LocalDateTime.now()
                 .plusSeconds(shortestCooldownSeconds + TimingPlan.RESCHEDULE_BUFFER_SECONDS);
@@ -712,6 +708,17 @@ private AttemptStatusShape decodeZeroAttemptsFormat(String normalized) {
 
 protected void respondToMenu(EventMenuOpenResult opened) {
         if (opened == EventMenuOpenResult.REACHED) {
+            menuRetry.found();
+            return;
+        }
+        if (opened == EventMenuOpenResult.SEARCH_INCOMPLETE) {
+            EventMenuRetryState.Choice choice = menuRetry.choose(LocalDateTime.now(), GameTimeUtils.dailyResetTime());
+            logWarning(routineLogAllianceMobilizationLine(
+                    "Events strip search for Alliance Mobilization was incomplete. "
+                            + (choice.resting() ? "Next visit at " : "Retrying at ")
+                            + choice.at().format(DATETIME_FORMATTER) + "; "
+                            + diagnosticSnapshot("event-navigation") + "."));
+            reschedule(choice.at());
             return;
         }
         if (opened == EventMenuOpenResult.PANEL_CLOSED) {
@@ -725,6 +732,7 @@ protected void respondToMenu(EventMenuOpenResult opened) {
         // Monthly event: a missing tab is not a soft retry loop. Skip until next 00:00 UTC
         // so this profile yields the global emulator slot to the rest of the fleet.
         // An absent tab is an expected inactive state, so it is logged without a snapshot.
+        menuRetry.found();
         LocalDateTime nextCheck = GameTimeUtils.dailyResetTime();
         logInfo(routineLogAllianceMobilizationLine(
                 "Alliance Mobilization is not active; its tab was not on the Events strip after scrolling. "
@@ -800,6 +808,11 @@ private boolean seekAndProcessAllTasks() {
         boolean onlyRunningMissions = anyMissionFound && !anyAvailableMissionFound;
 
         if (!anyMissionFound) {
+            if (inspectTaskAvailabilityTimersAndReschedule()) {
+                consecutiveNoMissionsCount = 0;
+                inspectAndUseAllianceMonuments();
+                return true;
+            }
             consecutiveNoMissionsCount++;
             logInfo(routineLogAllianceMobilizationLine("Zero missions detected. Consecutive count: " + consecutiveNoMissionsCount + "/3"));
 
@@ -841,7 +854,7 @@ private boolean seekAndProcessAllTasks() {
             rescheduleWasSet = true;
         }
 
-        if (!rescheduleWasSet) {
+        if (!rescheduleWasSet && anyMissionFound) {
             rescheduleWasSet = inspectTaskAvailabilityTimersAndReschedule();
         }
 
@@ -894,10 +907,11 @@ private EventMenuOpenResult navigateWithRetryFlow() {
 
             EventMenuOpenResult opened = reachAllianceMobilization();
             if (opened == EventMenuOpenResult.REACHED) {
+                menuRetry.found();
                 return opened;
             }
             // Missing monthly tab will not appear after more strip walks this session.
-            if (opened == EventMenuOpenResult.TAB_ABSENT) {
+            if (opened != EventMenuOpenResult.PANEL_CLOSED) {
                 return opened;
             }
             last = opened;
@@ -915,21 +929,13 @@ private EventMenuOpenResult navigateWithRetryFlow() {
 private boolean hasTaskAlreadyRunning(PointData bonusLocation) {
         logDebug(routineLogAllianceMobilizationLine("Inspecting if task is already running near: " + bonusLocation));
 
-        PointData searchTopLeft = new PointData(
-                bonusLocation.getX() + SearchOffsets.RUNNING_TASK_X,
-                bonusLocation.getY() + SearchOffsets.RUNNING_TASK_Y);
-
-        PointData searchBottomRight = new PointData(
-                searchTopLeft.getX() + SearchOffsets.RUNNING_TASK_WIDTH,
-                searchTopLeft.getY() + SearchOffsets.RUNNING_TASK_HEIGHT);
-
         ImageSearchResultData barResult = templateSearchHelper.locatePattern(
                 TemplatesEnum.AM_BAR_X,
                 SearchConfig.builder()
                         .withThreshold(MatchGates.RUNNING)
                         .withMaxAttempts(1)
                         .withDelay(100L)
-                        .withArea(new AreaData(searchTopLeft, searchBottomRight))
+                        .withArea(runningBarArea(bonusLocation))
                         .build());
 
         if (barResult.isFound()) {
@@ -939,6 +945,12 @@ private boolean hasTaskAlreadyRunning(PointData bonusLocation) {
 
         logDebug(routineLogAllianceMobilizationLine("Zero timer bar detected - task is available"));
         return false;
+    }
+
+    static AreaData runningBarArea(PointData bonusLocation) {
+        int left = bonusLocation.getX() + SearchOffsets.RUNNING_TASK_X;
+        int top = bonusLocation.getY() + SearchOffsets.RUNNING_TASK_Y;
+        return AreaData.of(left, top, left + SearchOffsets.RUNNING_TASK_WIDTH, top + SearchOffsets.RUNNING_TASK_HEIGHT);
     }
 
 private TaskPassResult handle120PercentTasks(
@@ -983,9 +995,6 @@ private TaskPassResult handle120PercentTasks(
 
             }
 
-            anyAvailableMissionFound = true;
-
-
             TaskPassResult result = handleIndividualTask(
                     result120.getPoint(),
                     shouldAccept,
@@ -996,6 +1005,7 @@ private TaskPassResult handle120PercentTasks(
 
             shortestCooldown = result.shortestCooldown;
             anyMissionFound = anyMissionFound || result.missionFound;
+            anyAvailableMissionFound = anyAvailableMissionFound || !result.onlyRunningMission;
 
             if (result.shouldStopProcessing) {
                 return new TaskPassResult(result.shouldStopProcessing, result.shortestCooldown, true, false);
@@ -1098,61 +1108,9 @@ private TaskPassResult makeTaskDecisionFlow(
     }
 
 private void hydrateTaskTypeFlags() {
-        this.buildSpeedupsEnabled = resolveConfigBoolean(
-                ConfigurationKeyEnum.ALLIANCE_MOBILIZATION_BUILD_SPEEDUPS_BOOL,
-                DefaultsShape.TASK_TYPE_ENABLED);
-
-        this.buyPackageEnabled = resolveConfigBoolean(
-                ConfigurationKeyEnum.ALLIANCE_MOBILIZATION_BUY_PACKAGE_BOOL,
-                DefaultsShape.TASK_TYPE_ENABLED);
-
-        this.chiefGearCharmEnabled = resolveConfigBoolean(
-                ConfigurationKeyEnum.ALLIANCE_MOBILIZATION_CHIEF_GEAR_CHARM_BOOL,
-                DefaultsShape.TASK_TYPE_ENABLED);
-
-        this.chiefGearScoreEnabled = resolveConfigBoolean(
-                ConfigurationKeyEnum.ALLIANCE_MOBILIZATION_CHIEF_GEAR_SCORE_BOOL,
-                DefaultsShape.TASK_TYPE_ENABLED);
-
-        this.defeatBeastsEnabled = resolveConfigBoolean(
-                ConfigurationKeyEnum.ALLIANCE_MOBILIZATION_DEFEAT_BEASTS_BOOL,
-                DefaultsShape.TASK_TYPE_ENABLED);
-
-        this.fireCrystalEnabled = resolveConfigBoolean(
-                ConfigurationKeyEnum.ALLIANCE_MOBILIZATION_FIRE_CRYSTAL_BOOL,
-                DefaultsShape.TASK_TYPE_ENABLED);
-
-        this.gatherResourcesEnabled = resolveConfigBoolean(
-                ConfigurationKeyEnum.ALLIANCE_MOBILIZATION_GATHER_RESOURCES_BOOL,
-                DefaultsShape.TASK_TYPE_ENABLED);
-
-        this.heroGearStoneEnabled = resolveConfigBoolean(
-                ConfigurationKeyEnum.ALLIANCE_MOBILIZATION_HERO_GEAR_STONE_BOOL,
-                DefaultsShape.TASK_TYPE_ENABLED);
-
-        this.mythicShardEnabled = resolveConfigBoolean(
-                ConfigurationKeyEnum.ALLIANCE_MOBILIZATION_MYTHIC_SHARD_BOOL,
-                DefaultsShape.TASK_TYPE_ENABLED);
-
-        this.rallyEnabled = resolveConfigBoolean(
-                ConfigurationKeyEnum.ALLIANCE_MOBILIZATION_RALLY_BOOL,
-                DefaultsShape.TASK_TYPE_ENABLED);
-
-        this.trainTroopsEnabled = resolveConfigBoolean(
-                ConfigurationKeyEnum.ALLIANCE_MOBILIZATION_TRAIN_TROOPS_BOOL,
-                DefaultsShape.TASK_TYPE_ENABLED);
-
-        this.trainingSpeedupsEnabled = resolveConfigBoolean(
-                ConfigurationKeyEnum.ALLIANCE_MOBILIZATION_TRAINING_SPEEDUPS_BOOL,
-                DefaultsShape.TASK_TYPE_ENABLED);
-
-        this.useGemsEnabled = resolveConfigBoolean(
-                ConfigurationKeyEnum.ALLIANCE_MOBILIZATION_USE_GEMS_BOOL,
-                DefaultsShape.TASK_TYPE_ENABLED);
-
-        this.useSpeedupsEnabled = resolveConfigBoolean(
-                ConfigurationKeyEnum.ALLIANCE_MOBILIZATION_USE_SPEEDUPS_BOOL,
-                DefaultsShape.TASK_TYPE_ENABLED);
+        for (Map.Entry<TemplatesEnum, ConfigurationKeyEnum> entry : TASK_TYPE_KEYS.entrySet()) {
+            enabledTaskTypes.put(entry.getKey(), resolveConfigBoolean(entry.getValue(), DefaultsShape.TASK_TYPE_ENABLED));
+        }
     }
 
 private void hydrateConfiguration() {
@@ -1181,7 +1139,7 @@ private void hydrateConfiguration() {
                 autoAcceptEnabled, rewardsPercentage, minimumPoints200, minimumPoints120)));
     }
 
-private TaskPassResult handleIndividualTask(
+TaskPassResult handleIndividualTask(
             PointData bonusLocation,
             boolean shouldAcceptBonusLevel,
             boolean anyTaskRunning,
@@ -1189,27 +1147,35 @@ private TaskPassResult handleIndividualTask(
             int currentShortestCooldown,
             String bonusPercentage) {
 
-        int detectedPoints = scanPointsNearBonus(bonusLocation);
+        RawImageData frame = boardFrame();
+        int detectedPoints = MobilizationScreen.points(frame, bonusLocation);
+
+        if (detectedPoints < 0) {
+            if (MobilizationScreen.isOverdue(frame, bonusLocation)) {
+                logInfo(routineLogAllianceMobilizationLine(bonusPercentage + " mission at " + bonusLocation
+                        + " is overdue; leaving it and continuing with the other slot."));
+                return new TaskPassResult(false, currentShortestCooldown, true, true);
+            }
+            sleepTask(500);
+            detectedPoints = MobilizationScreen.points(boardFrame(), bonusLocation);
+        }
 
         if (detectedPoints < 0) {
             LocalDateTime retryAt = LocalDateTime.now().plusMinutes(5);
-            String snapshot = TaskDiagnosticSnapshots.capture(
-                    emuManager, EMULATOR_NUMBER, "alliancemobilization", "points-ocr", profile);
+            String snapshot = diagnosticSnapshot("points-ocr");
             logWarning(routineLogAllianceMobilizationLine("Points for " + bonusPercentage
                     + " task are unknown; stopping mission actions and retrying at "
                     + retryAt.format(DATETIME_FORMATTER) + "; " + snapshot + "."));
             reschedule(retryAt);
             return new TaskPassResult(true, currentShortestCooldown, true, false);
-
-
         }
+        logInfo(routineLogAllianceMobilizationLine("Detected points on overview: " + detectedPoints));
 
         TemplatesEnum taskType = detectTaskTypeNearBonusFlow(bonusLocation);
 
         boolean isEnabled = false;
         if (taskType == null) {
-            String snapshot = TaskDiagnosticSnapshots.capture(
-                    emuManager, EMULATOR_NUMBER, "alliancemobilization", "unrecognized-task-type", profile);
+            String snapshot = diagnosticSnapshot("unrecognized-task-type");
             logInfo(routineLogAllianceMobilizationLine("Task type not recognized at " + bonusLocation + "; " + snapshot + "."));
         } else {
             logInfo(routineLogAllianceMobilizationLine("Task type detected: " + taskType.name()));
@@ -1263,81 +1229,6 @@ private TaskPassResult handle200PercentTask(
                 minimumPoints200,
                 currentShortestCooldown,
                 "200%");
-    }
-
-private int scanTimerFromRegion(PointData topLeft, PointData bottomRight, String timerName) {
-        OcrSettingsData timeSettings = OcrSettingsData.assembler()
-                .textLayout(OcrSettingsData.TextLayout.SINGLE_LINE)
-
-                .charWhitelist("0123456789d:")
-                .build();
-
-        Duration cooldownTime = durationHelper.attemptRecognition(
-                topLeft,
-                bottomRight,
-                3,
-
-                200L,
-
-                timeSettings,
-                GameTimeUtils::isAcceptedFormat,
-                GameTimeUtils::parseDuration);
-
-        if (cooldownTime == null) {
-            logDebug(routineLogAllianceMobilizationLine("Could not read " + timerName + " timer from screen"));
-            return 0;
-        }
-
-        int totalSeconds = (int) cooldownTime.getSeconds();
-        if (totalSeconds > 0) {
-            logInfo(routineLogAllianceMobilizationLine("Cooldown from " + timerName + " timer: " + totalSeconds + " seconds"));
-            return totalSeconds;
-        }
-
-        return 0;
-    }
-
-private int scanPointsNearBonus(PointData bonusLocation) {
-        logDebug(routineLogAllianceMobilizationLine("Reading points near bonus location: " + bonusLocation));
-
-        PointData topLeft = new PointData(
-                bonusLocation.getX() + SearchOffsets.POINTS_X,
-                bonusLocation.getY() + SearchOffsets.POINTS_Y);
-
-        PointData bottomRight = new PointData(
-                topLeft.getX() + SearchOffsets.POINTS_WIDTH,
-                topLeft.getY() + SearchOffsets.POINTS_HEIGHT);
-
-        logDebug(routineLogAllianceMobilizationLine("OcrSpec area for points: " + topLeft + " to " + bottomRight));
-
-        String ocrResult = stringHelper.attemptRecognition(
-                topLeft,
-                bottomRight,
-                1,
-                300L,
-                null,
-                s -> !s.isEmpty(),
-                s -> s);
-
-        if (ocrResult != null && !ocrResult.trim().isEmpty()) {
-            String numericValue = ocrResult.replaceAll("[^0-9]", "");
-
-            if (!numericValue.isEmpty()) {
-                try {
-                    int points = Integer.parseInt(numericValue);
-                    logInfo(routineLogAllianceMobilizationLine("Detected points on overview: " + points));
-                    return points;
-                } catch (NumberFormatException malformed) {
-                    String snapshot = TaskDiagnosticSnapshots.capture(
-                            emuManager, EMULATOR_NUMBER, "alliancemobilization", "points-ocr", profile);
-                    logWarning(routineLogAllianceMobilizationLine("Points OCR was outside the supported numeric range; "
-                            + snapshot + "."));
-                }
-            }
-        }
-
-        logDebug(routineLogAllianceMobilizationLine("Points OCR produced no valid numeric value."));
-        return -1;
     }
 
 private AttemptStatusShape scanAttemptsCounter() {
@@ -1403,46 +1294,14 @@ private void pressAndAcceptTask(PointData bonusLocation) {
 
 private boolean hasTaskTypeEnabled(TemplatesEnum taskType) {
         logDebug(routineLogAllianceMobilizationLine("Inspecting if task type is enabled: " + taskType.name()));
-
-        switch (taskType) {
-            case AM_BUILD_SPEEDUPS:
-                return buildSpeedupsEnabled;
-            case AM_BUY_PACKAGE:
-                return buyPackageEnabled;
-            case AM_CHIEF_GEAR_CHARM:
-                return chiefGearCharmEnabled;
-            case AM_CHIEF_GEAR_SCORE:
-                return chiefGearScoreEnabled;
-            case AM_DEFEAT_BEASTS:
-                return defeatBeastsEnabled;
-            case AM_FIRE_CRYSTAL:
-                return fireCrystalEnabled;
-            case AM_GATHER_RESOURCES:
-                return gatherResourcesEnabled;
-            case AM_HERO_GEAR_STONE:
-                return heroGearStoneEnabled;
-            case AM_MYTHIC_SHARD:
-                return mythicShardEnabled;
-            case AM_RALLY:
-                return rallyEnabled;
-            case AM_TRAIN_TROOPS:
-                return trainTroopsEnabled;
-            case AM_TRAINING_SPEEDUPS:
-                return trainingSpeedupsEnabled;
-            case AM_USE_GEMS:
-                return useGemsEnabled;
-            case AM_USE_SPEEDUPS:
-                return useSpeedupsEnabled;
-            default:
-                logWarning(routineLogAllianceMobilizationLine("Unknown task type: " + taskType.name()));
-                return false;
-        }
+        return enabledTaskTypes.getOrDefault(taskType, false);
     }
 
 private void restoreHomeScreen() {
         try {
             navigationHelper.ensureCorrectScreenLocation(LaunchPoint.HOME);
         } catch (Exception e) {
+            TaskControlSignals.rethrowControlSignal(e);
             logWarning(routineLogAllianceMobilizationLine("Could not return to home screen: " + e.getMessage()));
         }
     }

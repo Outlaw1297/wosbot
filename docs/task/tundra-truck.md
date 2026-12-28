@@ -12,7 +12,9 @@ the configured activation time or daily reset.
 Saved-frame coverage uses
 `exploration/tundra-truck-escort-open-20261207.png` for Escort-open detection.
 
-When the Events strip seek misses the Tundra Truck tab, the event is not
+When a complete Events strip seek misses the Tundra Truck tab, the event is not
 available right now. The visit rests until activation/daily reset immediately —
 no ERROR retry and no five-minute false navigation retry. Another visible body
 such as King of Icefield (City Construction) is optional log evidence only.
+An incomplete strip search gets one retry five minutes later; see
+`docs/task/event-navigation.md`.

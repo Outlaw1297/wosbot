@@ -1,6 +1,7 @@
 package dev.frostguard.engine.helper;
 
 import java.awt.image.BufferedImage;
+import java.util.Arrays;
 import java.util.Optional;
 import java.util.function.Predicate;
 
@@ -49,6 +50,9 @@ public final class SidebarNavigator {
     private static final int DESTINATION_SETTLE_MS = 2_000;
     private static final int ROW_ICON_THRESHOLD = 88;
     private static final int ROW_ACTION_THRESHOLD = 88;
+    private static final int SAME_ROW_TOLERANCE = 8;
+    private static final int ROW_ICON_X = 46;
+    private static final int ARENA_TITLE_TO_ICON_Y = 15;
     private static final int GO_LEFT_OFFSET = 315;
     private static final int GO_RIGHT_OFFSET = 394;
     private static final int GO_HALF_HEIGHT = 30;
@@ -72,7 +76,7 @@ public final class SidebarNavigator {
     }
 
     public boolean openSection(SidebarSection target) {
-        return openSectionInternal(target);
+        return openSectionInternal(target, true);
     }
 
     public boolean navigateTo(SidebarDestination destination) {
@@ -108,10 +112,53 @@ public final class SidebarNavigator {
         if (closed.section().isEmpty()) {
             return true;
         }
+        if (!closed.interrupted() && closed.section().orElse(null) == destination.section()
+                && Arrays.asList(destination.actions()).contains(SidebarRowAction.GO)) {
+            RawImageData frame = emu.captureScreen(device);
+            if (frame != null && selectedSection(frame).isEmpty()) {
+                return true;
+            }
+            ImageSearchResultData go = unchangedGoAction(destination, rowIcon, frame);
+            if (go.isFound()) {
+                log.info("Sidebar stayed open after tapping " + destination
+                        + "; retrying its unchanged Go action once. action=" + go);
+                taps.tapInside(go, 1, DESTINATION_SETTLE_MS);
+                closed = awaitSection(Optional::isEmpty);
+                if (closed.section().isEmpty()) {
+                    return true;
+                }
+            }
+        }
         log.warn("Sidebar stayed open after tapping destination " + destination
                 + " observed=" + closed.section().map(Enum::name).orElse("unknown")
                 + " checks=" + closed.checks());
         return false;
+    }
+
+    /** The Go action of the same row on a fresh frame, or a miss when the row or panel changed. */
+    private ImageSearchResultData unchangedGoAction(SidebarDestination destination, ImageSearchResultData tapped,
+                                                    RawImageData frame) {
+        if (frame == null || selectedSection(frame).orElse(null) != destination.section()) {
+            return ImageSearchResultData.miss();
+        }
+        ImageSearchResultData rowIcon = locateRowIcon(destination, frame);
+        if (!sameRow(tapped, rowIcon)) {
+            return ImageSearchResultData.miss();
+        }
+        AreaData area = rowActionAreaFor(rowIcon);
+        for (TemplatesEnum template : SidebarRowAction.GO.templates()) {
+            ImageSearchResultData go = emu.locatePattern(device, frame, template,
+                    area.topLeft(), area.bottomRight(), ROW_ACTION_THRESHOLD);
+            if (go.isFound()) {
+                return go;
+            }
+        }
+        return ImageSearchResultData.miss();
+    }
+
+    private static boolean sameRow(ImageSearchResultData before, ImageSearchResultData after) {
+        return before.isFound() && after.isFound() && before.getPoint() != null && after.getPoint() != null
+                && Math.abs(before.getPoint().getY() - after.getPoint().getY()) <= SAME_ROW_TOLERANCE;
     }
 
     /**
@@ -359,7 +406,7 @@ public final class SidebarNavigator {
         return closed;
     }
 
-    private boolean openSectionInternal(SidebarSection target) {
+    private boolean openSectionInternal(SidebarSection target, boolean mayReopen) {
         ScreenState initialState = screenStates.read();
         Optional<SidebarSection> current = initialState.section();
 
@@ -367,6 +414,7 @@ public final class SidebarNavigator {
             if (!initialState.rootScreen()) {
                 // Mid-animation frames after Back/furnace leave can hide Home/World
                 // briefly even though ensureCorrectScreenLocation already passed.
+                OverviewPanel.closeIfOpen(emu, device);
                 ScreenState settled = awaitRootAnchor();
                 current = settled.section();
                 if (current.isEmpty() && !settled.rootScreen()) {
@@ -381,8 +429,17 @@ public final class SidebarNavigator {
                     return false;
                 }
                 int triggerTaps = 0;
+                boolean overviewRetryUsed = false;
                 while (current.isEmpty() && triggerTaps < MAX_TRIGGER_TAPS) {
-                    if (locateCollapseCaret(emu.captureScreen(device)).isFound()) {
+                    RawImageData before = emu.captureScreen(device);
+                    if (OverviewPanel.closeIfOpen(emu, device, before)) {
+                        before = emu.captureScreen(device);
+                        if (before == null || OverviewPanel.isOpen(emu, device, before)) {
+                            log.warn("Overview panel stayed open; refusing a covered sidebar trigger");
+                            return false;
+                        }
+                    }
+                    if (locateCollapseCaret(before).isFound()) {
                         log.warn("World march panel reappeared; refusing an obstructed sidebar trigger");
                         return false;
                     }
@@ -402,6 +459,12 @@ public final class SidebarNavigator {
                         break;
                     }
 
+                    if (!observation.interrupted() && OverviewPanel.closeIfOpen(emu, device)
+                            && !overviewRetryUsed) {
+                        // The covered tap never reached the handle.
+                        overviewRetryUsed = true;
+                        triggerTaps--;
+                    }
                     ScreenState retryState = screenStates.read();
                     current = retryState.section();
                     if (current.isPresent()) {
@@ -439,6 +502,14 @@ public final class SidebarNavigator {
                     log.debug("Sidebar remained on " + current.get() + " after first tap for "
                             + target + "; retrying tab tap once");
                     continue;
+                }
+                if (mayReopen && !observation.interrupted() && current.isEmpty()) {
+                    OverviewPanel.closeIfOpen(emu, device);
+                    ScreenState lost = screenStates.read();
+                    if (shouldReopen(lost)) {
+                        log.info("Sidebar closed while selecting " + target + "; reopening it once.");
+                        return openSectionInternal(target, false);
+                    }
                 }
                 log.warn("Sidebar section selection failed: requested=" + target
                         + " observed=" + current.map(Enum::name).orElse("closed/unknown")
@@ -504,13 +575,26 @@ public final class SidebarNavigator {
         return emu.captureScreen(device);
     }
 
+    /** Clears the Overview panel and an expanded Marching list, sharing one capture. */
+    public void clearMapOverlays() {
+        RawImageData frame = emu.captureScreen(device);
+        if (frame != null && OverviewPanel.closeIfOpen(emu, device, frame)) {
+            frame = emu.captureScreen(device);
+        }
+        collapseExpandedMarchPanel(frame);
+    }
+
     /**
      * An expanded World Marching list covers the left-side buttons. Collapse it
      * through the header caret before any of those buttons is used.
      */
     public void collapseExpandedMarchPanelIfPresent() {
+        collapseExpandedMarchPanel(emu.captureScreen(device));
+    }
+
+    private void collapseExpandedMarchPanel(RawImageData first) {
         for (int attempt = 1; attempt <= 2; attempt++) {
-            RawImageData frame = emu.captureScreen(device);
+            RawImageData frame = attempt == 1 ? first : emu.captureScreen(device);
             if (frame == null) {
                 return;
             }
@@ -584,9 +668,30 @@ public final class SidebarNavigator {
     }
 
     private ImageSearchResultData locateRowIcon(SidebarDestination destination, RawImageData frame) {
-        return emu.locatePattern(device, frame, destination.rowIcon(),
-                CommonGameAreas.SIDEBAR_ROW_ICON_COLUMN.topLeft(),
-                CommonGameAreas.SIDEBAR_ROW_ICON_COLUMN.bottomRight(), ROW_ICON_THRESHOLD);
+        return locateRowIcon(destination, (template, area, threshold) -> emu.locatePattern(
+                device, frame, template, area.topLeft(), area.bottomRight(), threshold));
+    }
+
+    static ImageSearchResultData locateRowIcon(SidebarDestination destination, FurnacePanelDetector.Matcher matcher) {
+        ImageSearchResultData icon = ImageSearchResultData.miss();
+        for (TemplatesEnum template : destination.rowIcons()) {
+            icon = matcher.locate(template, CommonGameAreas.SIDEBAR_ROW_ICON_COLUMN, ROW_ICON_THRESHOLD);
+            if (icon.isFound()) {
+                return icon;
+            }
+        }
+        if (destination == SidebarDestination.ARENA) {
+            // The row title stayed fixed through every icon redesign.
+            ImageSearchResultData title = matcher.locate(TemplatesEnum.SIDEBAR_DAILY_ARENA_TITLE,
+                    CommonGameAreas.SIDEBAR_ARENA_TITLE_COLUMN, ROW_ICON_THRESHOLD);
+            if (title.isFound()) {
+                int y = title.getPoint().getY() + ARENA_TITLE_TO_ICON_Y;
+                if (y <= CommonGameAreas.SIDEBAR_CONTENT.bottomRight().getY()) {
+                    return ImageSearchResultData.hit(ROW_ICON_X, y, title.getMatchScore());
+                }
+            }
+        }
+        return icon;
     }
 
     private ImageSearchResultData locateRowAction(SidebarDestination destination, AreaData area,
@@ -684,6 +789,10 @@ public final class SidebarNavigator {
                                       Optional<SidebarSection> observed, boolean rootScreen) {
         return !observation.interrupted() && triggerTaps < MAX_TRIGGER_TAPS
                 && observed.isEmpty() && rootScreen;
+    }
+
+    private static boolean shouldReopen(ScreenState state) {
+        return state.section().isEmpty() && state.rootScreen();
     }
 
     private boolean interruptibleWait(long milliseconds) {

@@ -60,6 +60,21 @@ class MercenaryEventVisitTest {
     }
 
     @Test
+    void incompleteStripSearchRetriesOnceThenWaitsForTheReset() {
+        TestRoutine routine = new TestRoutine();
+
+        routine.respondToMenu(EventMenuOpenResult.SEARCH_INCOMPLETE);
+        assertTrue(routine.scheduledAt.isAfter(LocalDateTime.now().plusMinutes(4)));
+        assertTrue(routine.scheduledAt.isBefore(LocalDateTime.now().plusMinutes(6)));
+        assertTrue(routine.warnings.get(0).contains("incomplete"));
+        assertEquals(1, routine.snapshots);
+
+        routine.respondToMenu(EventMenuOpenResult.SEARCH_INCOMPLETE);
+        assertEquals(GameTimeUtils.dailyResetTime(), routine.scheduledAt);
+        assertTrue(routine.warnings.get(1).contains("Next visit at "));
+    }
+
+    @Test
     void absentHuntControlsStayUnconfirmedAndDoNotWaitForTheReset() {
         TestRoutine routine = new TestRoutine();
 

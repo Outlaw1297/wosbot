@@ -54,6 +54,11 @@ class AllianceShopPurchaseQuantityTest {
         assertBadge(AllianceShopItemEnum.TRANSFER_PASS, 100_000, 80);
         assertBadge(AllianceShopItemEnum.VIP_XP_100, 1_660, 75);
         assertBadge(AllianceShopItemEnum.VIP_XP_10, 130, 80);
+        assertBadge(AllianceShopItemEnum.ADVANCED_TELEPORT, 65_000, 50);
+        assertBadge(AllianceShopItemEnum.ADVANCED_TELEPORT, 71_500, 45);
+        assertBadge(AllianceShopItemEnum.TERRITORY_TELEPORT, 63_650, 5);
+        assertBadge(AllianceShopItemEnum.TERRITORY_TELEPORT, 16_660, 75);
+        assertBadge(AllianceShopItemEnum.TERRITORY_TELEPORT, 36_660, 45);
     }
 
     private static void assertBadge(AllianceShopItemEnum item, int price, int badgePercent) {

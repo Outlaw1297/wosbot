@@ -122,6 +122,42 @@ class TrainingTierBarReaderTest {
         assertEquals(0, reading.unidentifiedHigherSlots(), reading.describe());
     }
 
+    @ParameterizedTest
+    @CsvSource({
+            "INFANTRY, /training/infantry-t12-locked-unselected-20261227.png",
+            "LANCER, /training/lancer-t12-locked-unselected-20261227.png",
+            "MARKSMAN, /training/marksman-t12-locked-unselected-20261225.png"
+    })
+    void identifiesLockedT12InGreyscaleWhenItsColourScoreIsTooLow(String troop, String framePath) throws IOException {
+        byte[] frame = resource(framePath);
+        TemplatesEnum t12 = TemplatesEnum.valueOf("TRAINING_" + troop + "_T12");
+
+        // Live captures score locked T12 just under the identity limit.
+        TrainingTierBarReader.Reading reading = TrainingTierBarReader.read(
+                tierTemplates(troop),
+                template -> template == t12 ? match(locate(frame, t12).getPoint().getX(), 87.9) : locate(frame, template),
+                (template, topLeft, bottomRight) ->
+                        OpenCvPatternLocator.locatePatternMono(frame, template, topLeft, bottomRight, 0));
+
+        assertEquals(List.of(12, 11, 10, 9, 8), tiers(reading), reading.describe());
+        assertEquals(0, reading.unidentifiedHigherSlots(), reading.describe());
+    }
+
+    @Test
+    void keepsAnUnknownHigherCardUnidentifiedWhenGreyscaleDoesNotMatch() throws IOException {
+        byte[] frame = resource(INFANTRY_T12_FRAME);
+        TemplatesEnum t12 = TemplatesEnum.TRAINING_INFANTRY_T12;
+
+        TrainingTierBarReader.Reading reading = TrainingTierBarReader.read(
+                tierTemplates("INFANTRY"),
+                template -> template == t12 ? match(609, 40) : locate(frame, template),
+                (template, topLeft, bottomRight) -> OpenCvPatternLocator.locatePatternMono(
+                        frame, TemplatesEnum.TRAINING_MARKSMAN_T12, topLeft, bottomRight, 0));
+
+        assertEquals(11, reading.highestTier(), reading.describe());
+        assertEquals(1, reading.unidentifiedHigherSlots(), reading.describe());
+    }
+
     @Test
     void reportsT12SlotAsUnidentifiedWithoutItsTemplate() throws IOException {
         byte[] frame = resource(INFANTRY_T12_FRAME);

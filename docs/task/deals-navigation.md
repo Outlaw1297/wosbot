@@ -5,7 +5,8 @@ from the Deals carousel with the same timed edge-seek used for Events: rewind
 left until the header strip stops changing, then walk right by a fixed pull
 until the Bank tab appears or the strip stops changing again. Instant default
 swipes do not move this carousel. A 250 ms pull of several hundred pixels
-skips tabs, so each step is a 120 px drag over 700 ms. Navigation taps the detected Bank tab only
+skips tabs, so each step is a 120 px drag over 700 ms that starts on a tab
+(`docs/task/event-navigation.md`). Navigation taps the detected Bank tab only
 inside the tab strip and succeeds only when a bank deposit control is visible.
 Journey of Light uses that same carousel seek. Each settled viewport checks
 the selected and unselected tab templates. A tab that is present is tapped,

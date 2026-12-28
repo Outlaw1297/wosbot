@@ -9,19 +9,27 @@ import org.junit.jupiter.api.Test;
 class HeroRecruitmentNextRunTest {
 
     @Test
-    void aValidatedAdvancedTimerBeatsAMissingEpicRead() {
+    void aMissingEpicReadRetriesAtTheFallback() {
         LocalDateTime advanced = LocalDateTime.of(2026, 12, 3, 17, 0);
         LocalDateTime fallback = LocalDateTime.of(2026, 12, 3, 1, 35);
 
-        assertSame(advanced, HeroRecruitmentNextRun.choose(advanced, null, fallback));
+        assertSame(fallback, HeroRecruitmentNextRun.choose(advanced, null, fallback));
     }
 
     @Test
-    void aMissingAdvancedReadDoesNotReplaceAValidatedEpicTimer() {
+    void aMissingAdvancedReadRetriesAtTheFallback() {
         LocalDateTime epic = LocalDateTime.of(2026, 12, 4, 8, 0);
         LocalDateTime fallback = LocalDateTime.of(2026, 12, 3, 1, 35);
 
-        assertSame(epic, HeroRecruitmentNextRun.choose(null, epic, fallback));
+        assertSame(fallback, HeroRecruitmentNextRun.choose(null, epic, fallback));
+    }
+
+    @Test
+    void aSoonerKnownTimerBeatsTheFallback() {
+        LocalDateTime advanced = LocalDateTime.of(2026, 12, 3, 1, 32);
+        LocalDateTime fallback = LocalDateTime.of(2026, 12, 3, 1, 35);
+
+        assertSame(advanced, HeroRecruitmentNextRun.choose(advanced, null, fallback));
     }
 
     @Test

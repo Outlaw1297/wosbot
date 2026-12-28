@@ -25,7 +25,6 @@ import dev.frostguard.engine.helper.NavigationHelper.EventMenu;
 import dev.frostguard.engine.helper.NavigationHelper.EventMenuOpenResult;
 import dev.frostguard.engine.helper.TemplateSearchHelper.SearchConfig;
 import dev.frostguard.engine.helper.DeploymentHelper;
-import dev.frostguard.api.domain.MarchSlotState;
 import dev.frostguard.tasks.diagnostics.TaskDiagnosticSnapshots;
 import dev.frostguard.tasks.diagnostics.TaskControlSignals;
 
@@ -82,7 +81,7 @@ public class HeroMissionEventRoutine extends DelayedTask {
         EventMenuOpenResult opened = openHeroMenu();
         if (opened != EventMenuOpenResult.REACHED) {
             respondToMenu(opened);
-            if (opened == EventMenuOpenResult.TAB_ABSENT) {
+            if (opened != EventMenuOpenResult.PANEL_CLOSED) {
                 sleepTask(300);
                 pressBack();
             }
@@ -102,7 +101,6 @@ public class HeroMissionEventRoutine extends DelayedTask {
         EventMenuOpenResult opened = navigationHelper.openEventMenu(EventMenu.HERO_MISSION);
 
         if (opened != EventMenuOpenResult.REACHED) {
-            logWarning("Failed to navigate to Hero's Mission event");
             return opened;
         }
 
@@ -113,7 +111,7 @@ public class HeroMissionEventRoutine extends DelayedTask {
     boolean respondToMenu(EventMenuOpenResult opened) {
         if (opened == EventMenuOpenResult.TAB_ABSENT) {
             LocalDateTime reset = GameTimeUtils.dailyResetTime();
-            logWarning("Hero's Mission tab was not in view. The event is not available. Next visit at "
+            logInfo("Hero's Mission tab was not on the Events strip. The event is not available. Next visit at "
                     + reset.format(DATETIME_FORMATTER) + ".");
             reschedule(reset);
             return false;
@@ -133,8 +131,8 @@ public class HeroMissionEventRoutine extends DelayedTask {
             return deferForBudgetFailure(failure);
         }
         String reason = opened == EventMenuOpenResult.PANEL_CLOSED
-                ? "Events panel did not open" : "Hero's Mission tab was not in view";
-        String snapshot = decision.exhausted()
+                ? "Events panel did not open" : "Events strip search for Hero's Mission was incomplete";
+        String snapshot = decision.exhausted() || opened == EventMenuOpenResult.SEARCH_INCOMPLETE
                 ? "; " + diagnosticSnapshot(opened == EventMenuOpenResult.PANEL_CLOSED
                         ? "event-panel" : "event-navigation")
                 : "";
@@ -167,20 +165,9 @@ public class HeroMissionEventRoutine extends DelayedTask {
             return;
         }
 
-        if (!hasIdleMarchQueue()) {
-            LocalDateTime retryAt = LocalDateTime.now().plusMinutes(5);
-            logInfo("No idle march queue available for Hero's Mission rally. Retrying at "
-                    + retryAt.format(DATETIME_FORMATTER) + ".");
-            reschedule(retryAt);
-            return;
-        }
-
+        // A free march slot was confirmed before the event opened. Reading the march
+        // queue here would back out of the event screen.
         rallyReaper();
-    }
-
-    boolean hasIdleMarchQueue() {
-        List<MarchSlotState> marchQueue = marchHelper.readMarchQueue();
-        return marchQueue.isEmpty() || marchQueue.stream().anyMatch(MarchSlotState::isIdle);
     }
 
     ImageSearchResultData findTraceButton() {

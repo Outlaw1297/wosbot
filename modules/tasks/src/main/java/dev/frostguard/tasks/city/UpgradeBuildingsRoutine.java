@@ -16,6 +16,7 @@ import dev.frostguard.engine.schedule.DelayedTask;
 import dev.frostguard.engine.schedule.LaunchPoint;
 import dev.frostguard.vision.convert.GameTimeUtils;
 import dev.frostguard.vision.convert.ImageConverter;
+import java.awt.image.BufferedImage;
 import java.time.Duration;
 import java.time.LocalDateTime;
 import java.util.ArrayList;
@@ -46,26 +47,16 @@ private static final AreaData QUEUE_AREA_1_VALUE = new AreaData(new PointData(95
 
 private static final AreaData QUEUE_AREA_2_VALUE = new AreaData(new PointData(95, 443), new PointData(358, 480));
 
+/** The sidebar Go arrow beside the queue rows scores 100 while the menu is open and below 60 otherwise. */
+static final AreaData QUEUE_GO_SEARCH = AreaData.of(350, 340, 460, 500);
+static final int QUEUE_GO_THRESHOLD = 90;
+
 private static final AreaData BUILDING_ACTION_BUTTON_AREA_VALUE = new AreaData(new PointData(190, 1160), new PointData(530, 1250));
 
 private static final AreaData BUILDING_CONFIRM_UPGRADE_SEARCH_AREA_VALUE =
-        new AreaData(new PointData(350, 900), new PointData(700, 1255));
+        UpgradeConfirmationEvidence.CONFIRM_SEARCH;
 
 static final AreaData BUILDING_NAME_AREA_VALUE = new AreaData(new PointData(260, 510), new PointData(510, 575));
-
-/** Countdown bubble above a selected building, wider than the training-clock slot. */
-private static final AreaData BUSY_BUILDING_CLOCK_AREA_VALUE =
-        new AreaData(new PointData(160, 500), new PointData(560, 760));
-
-/**
- * Selected-building radial strip (Details / Upgrade / …). Wider than the old
- * three-hex detector band so War Academy's fourth hex still contributes OCR.
- */
-static final AreaData UPGRADE_RADIAL_OCR_AREA =
-        new AreaData(new PointData(150, 780), new PointData(620, 960));
-
-/** Mid-row Upgrade tap when OCR proves Upgrade but blue-fill geometry is merged by the guide hand. */
-private static final PointData UPGRADE_RADIAL_OCR_TAP = new PointData(360, 860);
 
 private static final int BLOCKER_RELEASE_GRACE_MINUTES = 5;
 
@@ -85,6 +76,11 @@ private final CityUpgradeDiagnostics diagnostics = new CityUpgradeDiagnostics();
 
 /** Set when Obtain more shows grey Replenish All; parks instead of unresolved failure. */
 private boolean resourceShortfallParked;
+
+/** Whether the current building action opened from the furnace panel. */
+private boolean furnaceEntry;
+
+private boolean prerequisiteUnmet;
 
 private static final int TEMPLATE_TAP_RADIUS = 8;
 
@@ -218,7 +214,7 @@ private void executeQueues() {
                         .orElse(trainingHandoff);
                 logInfo(routineLogUpgradeBuildingsLine(
                         "Next visit at " + retryAt
-                                + "; training handoff=" + trainingHandoff
+                                + "; building blocker=" + trainingHandoff
                                 + "; construction slot=" + constructionSlot.map(LocalDateTime::toString).orElse("none")));
                 this.reschedule(retryAt);
                 marchHelper.closeLeftMenu();
@@ -397,100 +393,6 @@ private String readObtainMoreTitle() {
         }
     }
 
-private String readUpgradeLabelBelow(PointData center) {
-        if (center == null) {
-            return "";
-        }
-        int x1 = Math.max(0, center.getX() - 65);
-        int y1 = Math.max(0, center.getY() + 20);
-        int x2 = Math.min(719, center.getX() + 65);
-        int y2 = Math.min(1279, center.getY() + 90);
-        try {
-            String text = emuManager.readText(EMULATOR_NUMBER,
-                    new PointData(x1, y1), new PointData(x2, y2),
-                    CommonOCRSettings.BUTTON_LABEL_SETTINGS, true);
-            return text == null ? "" : text.trim();
-        } catch (Exception ignored) {
-            return "";
-        }
-    }
-
-static boolean confirmsUpgradeLabelBelow(String ocrText) {
-        if (ocrText == null || ocrText.isBlank()) {
-            return false;
-        }
-        String normalized = ocrText.toLowerCase(Locale.ROOT).replaceAll("[^a-z]", "");
-        return normalized.contains("upgrade");
-    }
-
-    /** Bottom-nav icons sit near y≈1227; building Upgrade controls are higher on the frame. */
-    static final int BOTTOM_NAV_MIN_Y = 1150;
-
-    static boolean acceptsRelaxedUpgradeHit(PointData point, String labelOcr) {
-        if (point == null) {
-            return false;
-        }
-        if (point.getY() >= BOTTOM_NAV_MIN_Y) {
-            return false;
-        }
-        String normalized = labelOcr == null ? ""
-                : labelOcr.toLowerCase(Locale.ROOT).replaceAll("[^a-z]", "");
-        if (normalized.contains("backpack")
-                || normalized.contains("heroes")
-                || normalized.contains("alliance")
-                || normalized.contains("shop")
-                || normalized.contains("intel")) {
-            return false;
-        }
-        if (confirmsUpgradeLabelBelow(labelOcr)) {
-            return true;
-        }
-        // Tutorial hand can blank the Upgrade label while the mid-screen glyph still matches.
-        return labelOcr == null || labelOcr.isBlank();
-    }
-
-    static boolean confirmsRadialUpgradeText(String radialText) {
-        return confirmsUpgradeLabelBelow(radialText)
-                && !confirmsBusyRadialText(radialText);
-    }
-
-    static boolean confirmsBusyRadialText(String radialText) {
-        if (radialText == null || radialText.isBlank()) {
-            return false;
-        }
-        String normalized = radialText.toLowerCase(Locale.ROOT);
-        return normalized.contains("finish")
-                || normalized.contains("speedup")
-                || normalized.contains("speed up");
-    }
-
-    private ImageSearchResultData locateRadialUpgradeByLabel(RawImageData frame) {
-        String radial = "";
-        try {
-            radial = emuManager.readText(
-                    EMULATOR_NUMBER,
-                    UPGRADE_RADIAL_OCR_AREA.topLeft(),
-                    UPGRADE_RADIAL_OCR_AREA.bottomRight(),
-                    CommonOCRSettings.BUTTON_LABEL_SETTINGS,
-                    true);
-        } catch (Exception ignored) {
-            return ImageSearchResultData.miss();
-        }
-        diagnostics.decision(frame, "radial-ocr='" + (radial == null ? "" : radial.trim()) + "'");
-        if (!confirmsRadialUpgradeText(radial)) {
-            return ImageSearchResultData.miss();
-        }
-        // Prefer a mid-band template hit; fall back to the measured middle-hex tap.
-        ImageSearchResultData inBand = locateOnFrame(
-                frame, BUILDING_BUTTON_UPGRADE, UPGRADE_RADIAL_OCR_AREA, 55);
-        if (inBand != null && inBand.isFound()
-                && acceptsRelaxedUpgradeHit(inBand.getPoint(), radial)) {
-            return inBand;
-        }
-        return ImageSearchResultData.hit(
-                UPGRADE_RADIAL_OCR_TAP.getX(), UPGRADE_RADIAL_OCR_TAP.getY(), 100);
-    }
-
 private FailureReason handleSurvivorBuilding() {
         logInfo(routineLogUpgradeBuildingsLine("Handling Survivor Building"));
 
@@ -606,19 +508,11 @@ private ProductionBlocker readBusyTrainingCamp(int constructionQueue) {
     }
 
 private String readTrainingClock() {
-        try {
-            String text = emuManager.readText(
-                    EMULATOR_NUMBER,
-                    TrainingCampBusyRead.CLOCK_AREA.topLeft(),
-                    TrainingCampBusyRead.CLOCK_AREA.bottomRight(),
-                    CommonOCRSettings.MARCH_QUEUE_TIMER_SETTINGS,
-                    true);
-            return text == null ? "" : text.trim();
-        } catch (Exception e) {
-            CityUpgradeFlow.rethrowControlSignal(e);
-            logWarning(routineLogUpgradeBuildingsLine("Could not read the training clock: " + e.getMessage()));
-            return "";
+        String clock = readClockQuietly(CommonOCRSettings.MARCH_QUEUE_TIMER_SETTINGS);
+        if (TrainingCampBusyRead.missesDayCount(clock)) {
+            return TrainingCampBusyRead.withRecoveredDay(clock, readClockQuietly(WHITE_DAY_DURATION));
         }
+        return clock;
     }
 
 private ProductionBlocker handleProductionBlocker(int constructionQueue) {
@@ -800,6 +694,11 @@ private void tapAround(PointData center, int radius, int delayMs) {
     }
 
 private FailureReason startBuildingAction(String actionName, ImageSearchResultData upgrade) {
+        return startBuildingAction(actionName, upgrade, false);
+    }
+
+private FailureReason startBuildingAction(String actionName, ImageSearchResultData upgrade, boolean fromFurnace) {
+        furnaceEntry = fromFurnace;
         diagnostics.stage("open-" + actionName + "-dialog");
         logInfo(routineLogUpgradeBuildingsLine("Starting building " + actionName + "; target=" + upgrade));
         if (upgrade != null) {
@@ -830,6 +729,7 @@ private FailureReason startBuildingAction(String actionName, ImageSearchResultDa
     }
 
 private FailureReason confirmDetectedBuildingUpgrade() {
+        prerequisiteUnmet = false;
         BuildingUpgradeConfirmationFlow.Outcome outcome = BuildingUpgradeConfirmationFlow.run(
                 new BuildingUpgradeConfirmationFlow.Ui() {
                     @Override
@@ -864,6 +764,9 @@ private FailureReason confirmDetectedBuildingUpgrade() {
             logInfo(routineLogUpgradeBuildingsLine("Building upgrade confirmed; Home anchor returned"));
             return null;
         }
+        if (prerequisiteUnmet) {
+            return FailureReason.PREREQUISITE_UNMET;
+        }
         return outcome == BuildingUpgradeConfirmationFlow.Outcome.BUTTON_NOT_FOUND
                 ? FailureReason.CONFIRMATION_NOT_FOUND
                 : FailureReason.HOME_TRANSITION_NOT_CONFIRMED;
@@ -878,6 +781,28 @@ private ImageSearchResultData locateConfirmationWithEvidence() {
                     BUILDING_CONFIRM_UPGRADE_SEARCH_AREA_VALUE, UPGRADE_CONFIRMATION_THRESHOLD);
             diagnostics.decision(frame, "confirmation threshold=" + UPGRADE_CONFIRMATION_THRESHOLD + " " + result);
             if (result.isFound()) return result;
+            BufferedImage image = ImageConverter.toBufferedImage(frame);
+            if (furnaceEntry) {
+                ImageSearchResultData covered = UpgradeConfirmationEvidence.coveredFurnaceConfirm(matcherOn(frame), image);
+                if (covered != null) {
+                    logInfo(routineLogUpgradeBuildingsLine(
+                            "Guide hand covers the enabled furnace Upgrade confirmation: " + covered));
+                    return covered;
+                }
+            }
+            ImageSearchResultData go = UpgradeConfirmationEvidence.unmetPrerequisite(matcherOn(frame),
+                    (template, area, threshold) -> emuManager.locatePatternMono(EMULATOR_NUMBER, frame, template,
+                            area.topLeft(), area.bottomRight(), threshold),
+                    image);
+            if (go != null) {
+                diagnostics.decision(frame, "grey Upgrade with unmet prerequisite Go=" + go);
+                retainDiagnostic("prerequisite-unmet", true);
+                logInfo(routineLogUpgradeBuildingsLine(
+                        "Upgrade is greyed out behind an unmet prerequisite; Go=" + go
+                                + ". Construction was not started."));
+                prerequisiteUnmet = true;
+                return result;
+            }
             if (attempt < BUILDING_CONTROL_CHECKS - 1) sleepTask(BUILDING_CONTROL_POLL_MS);
         }
         return result;
@@ -1189,6 +1114,18 @@ private Attempt<QueueHandlingResult> handleQueueAttempt(QueueReadout queueResult
             return opened;
         }
 
+        if (isQueueMenuStillOpen()) {
+            logInfo(routineLogUpgradeBuildingsLine(
+                    "Building queue menu is still open after selecting queue " + queueResult.queueNumber()
+                            + "; tapping the row once more."));
+            tapInside(queueResult.queueArea);
+            sleepTask(800);
+            opened = recognizeOpenedBuilding(queueResult.queueNumber());
+            if (opened != null) {
+                return opened;
+            }
+        }
+
         PointData upgradeMarker = CityUpgradeMarker.locate(
                 ImageConverter.toBufferedImage(emuManager.captureScreen(EMULATOR_NUMBER)));
         if (upgradeMarker != null) {
@@ -1211,10 +1148,10 @@ private Attempt<QueueHandlingResult> handleQueueAttempt(QueueReadout queueResult
                             + "parking instead of retrying CONTROL_NOT_RECOGNIZED."));
             pressBack();
             sleepTask(500);
-            return buildingAttempt(FailureReason.RESOURCES_NOT_OBTAINED);
+            return buildingAttempt(FailureReason.RESOURCES_NOT_OBTAINED, queueResult.queueNumber());
         }
         if (isBuildButtonVisible()) {
-            return buildingAttempt(startBuildingAction("build", null));
+            return buildingAttempt(startBuildingAction("build", null), queueResult.queueNumber());
         }
         ProductionBlocker training = readBusyTrainingCamp(queueResult.queueNumber());
         if (training != null) {
@@ -1225,6 +1162,18 @@ private Attempt<QueueHandlingResult> handleQueueAttempt(QueueReadout queueResult
         return blocker == null
                 ? Attempt.unresolved(FailureReason.CONTROL_NOT_RECOGNIZED)
                 : Attempt.completed(QueueHandlingResult.productionBlocked(blocker));
+    }
+
+private boolean isQueueMenuStillOpen() {
+        checkPreemption();
+        RawImageData frame = emuManager.captureScreen(EMULATOR_NUMBER);
+        return showsQueueMenu(matcherOn(frame));
+    }
+
+static boolean showsQueueMenu(FurnacePanelDetector.Matcher matcher) {
+        return matcher.locate(TemplatesEnum.SIDEBAR_GO_ACTION, QUEUE_GO_SEARCH, QUEUE_GO_THRESHOLD).isFound()
+                || matcher.locate(TemplatesEnum.SIDEBAR_GO_ACTION_NOTIFICATION, QUEUE_GO_SEARCH, QUEUE_GO_THRESHOLD)
+                        .isFound();
     }
 
 // Poll without tapping: claiming completed production may leave no building selected.
@@ -1254,133 +1203,84 @@ private Attempt<QueueHandlingResult> recognizeBuildingControl(int queueNumber) {
 
 private Attempt<QueueHandlingResult> inspectBuildingControl(int queueNumber) {
         RawImageData frame = emuManager.captureScreen(EMULATOR_NUMBER);
-        CityUpgradeAction.Decision radial = CityUpgradeAction.inspect(ImageConverter.toBufferedImage(frame));
-        if (radial.busy()) {
-            diagnostics.decision(frame, "radial-busy");
+        FurnacePanelDetector.Matcher matcher = matcherOn(frame);
+        CityUpgradeAction.Decision menu = CityUpgradeAction.inspect(matcher, ImageConverter.toBufferedImage(frame));
+        if (menu.busy()) {
+            diagnostics.decision(frame, "busy menu; " + menu.evidence());
             logInfo(routineLogUpgradeBuildingsLine(
-                    "Building is busy; Finish and Speedup were not tapped"));
+                    "Building is busy; Finish and Speedup were not tapped. " + menu.evidence()));
             return busySelectedBuilding(queueNumber);
         }
-            FurnacePanelDetector.Evidence furnace = FurnacePanelDetector.inspect(
-                    (template, area, threshold) -> locateOnFrame(frame, template, area, threshold));
-            diagnostics.decision(frame, furnace.toString());
-            if (furnace.actionable()) {
-                logInfo(routineLogUpgradeBuildingsLine("Furnace entry recognized; " + furnace));
-                return buildingAttempt(startBuildingAction("upgrade", furnace.upgrade()));
-            }
+        if (menu.upgrade() != null) {
+            diagnostics.decision(frame, "upgrade menu; " + menu.evidence());
+            logInfo(routineLogUpgradeBuildingsLine("Building Upgrade recognized; " + menu.evidence()));
+            return buildingAttempt(startBuildingAction("upgrade",
+                    ImageSearchResultData.hit(menu.upgrade().getX(), menu.upgrade().getY(), 100)), queueNumber);
+        }
+        if (menu.menuVisible()) {
+            diagnostics.decision(frame, "menu without Upgrade; " + menu.evidence());
+            return null;
+        }
 
-            ImageSearchResultData info = emuManager.locatePattern(EMULATOR_NUMBER, frame,
-                    BUILDING_BUTTON_INFO, SearchConfigConstants.RESILIENT.getThreshold());
-            ImageSearchResultData upgrade = info.isFound() ? null : emuManager.locatePattern(EMULATOR_NUMBER, frame,
-                    BUILDING_BUTTON_UPGRADE, SearchConfigConstants.RESILIENT.getThreshold());
-            diagnostics.decision(frame, furnace + "; buildingControlThreshold="
-                    + SearchConfigConstants.RESILIENT.getThreshold() + "; info=" + info + "; upgrade="
-                    + (upgrade == null ? "not-searched" : upgrade));
-            if (info.isFound()) {
-                diagnostics.stage("survivor-building");
-                tapNear(new PointData(info.getPoint().getX() + 100, info.getPoint().getY()));
-                return buildingAttempt(handleSurvivorBuilding());
-            }
-            if (upgrade != null && upgrade.isFound()) {
-                return buildingAttempt(startBuildingAction("upgrade", upgrade));
-            }
-            PointData radialUpgrade = radial.upgrade();
-            if (radialUpgrade != null) {
-                diagnostics.decision(frame, "radial-upgrade=" + radialUpgrade);
-                logInfo(routineLogUpgradeBuildingsLine(
-                        "Tapping the building upgrade action at " + radialUpgrade));
-                diagnostics.stage("tap-radial-upgrade");
-                return buildingAttempt(startBuildingAction("upgrade",
-                        ImageSearchResultData.hit(radialUpgrade.getX(), radialUpgrade.getY(), 100)));
-            }
-            // Overnight evidence: Upgrade scored ~70 under the tutorial hand (below resilient 90)
-            // while label OCR also failed because the same hand covers the "Upgrade" text.
-            // Search the radial band first — full-frame @65 prefers Backpack @(305,1227).
-            ImageSearchResultData radialRelaxed = locateOnFrame(
-                    frame, BUILDING_BUTTON_UPGRADE, UPGRADE_RADIAL_OCR_AREA, 65);
-            if (radialRelaxed != null && radialRelaxed.isFound()) {
-                String labelBelow = readUpgradeLabelBelow(radialRelaxed.getPoint());
-                diagnostics.decision(frame, "radial-relaxed-upgrade=" + radialRelaxed
-                        + "; label='" + labelBelow + "'");
-                if (acceptsRelaxedUpgradeHit(radialRelaxed.getPoint(), labelBelow)) {
-                    logInfo(routineLogUpgradeBuildingsLine(
-                            "Building upgrade button accepted via radial relaxed match (score>="
-                                    + String.format("%.1f", radialRelaxed.getMatchScore())
-                                    + "); labelOcr='" + labelBelow + "'"));
-                    return buildingAttempt(startBuildingAction("upgrade", radialRelaxed));
-                }
-            }
-            ImageSearchResultData relaxedUpgrade = emuManager.locatePattern(
-                    EMULATOR_NUMBER, frame, BUILDING_BUTTON_UPGRADE, 65);
-            if (relaxedUpgrade != null && relaxedUpgrade.isFound()) {
-                String labelBelow = readUpgradeLabelBelow(relaxedUpgrade.getPoint());
-                diagnostics.decision(frame, "relaxed-upgrade=" + relaxedUpgrade + "; label='" + labelBelow + "'");
-                if (acceptsRelaxedUpgradeHit(relaxedUpgrade.getPoint(), labelBelow)) {
-                    logInfo(routineLogUpgradeBuildingsLine(
-                            "Building upgrade button accepted via relaxed match (score>="
-                                    + String.format("%.1f", relaxedUpgrade.getMatchScore())
-                                    + "); labelOcr='" + labelBelow + "'"));
-                    return buildingAttempt(startBuildingAction("upgrade", relaxedUpgrade));
-                }
-                logInfo(routineLogUpgradeBuildingsLine(
-                        "Relaxed upgrade match rejected as a false positive (score="
-                                + String.format("%.1f", relaxedUpgrade.getMatchScore())
-                                + "); labelOcr='" + labelBelow + "' point=" + relaxedUpgrade.getPoint()));
-            }
-            // Storehouse evening frame: guide hand merges blue hex fills so CityUpgradeAction
-            // finds zero plausible components; OCR still reads Upgrade in the radial band.
-            ImageSearchResultData radialOcrUpgrade = locateRadialUpgradeByLabel(frame);
-            if (radialOcrUpgrade != null && radialOcrUpgrade.isFound()) {
-                diagnostics.decision(frame, "radial-ocr-upgrade=" + radialOcrUpgrade);
-                logInfo(routineLogUpgradeBuildingsLine(
-                        "Building upgrade accepted via radial Upgrade OCR at " + radialOcrUpgrade.getPoint()));
-                return buildingAttempt(startBuildingAction("upgrade", radialOcrUpgrade));
-            }
-            String bubble = readClockQuietly(BUSY_BUILDING_CLOCK_AREA_VALUE);
-            if (TrainingCampBusyRead.clockIn(bubble) != null) {
-                diagnostics.decision(frame, "building-countdown=" + bubble);
-                logInfo(routineLogUpgradeBuildingsLine(
-                        "Building countdown is showing. Upgrade was not tapped"));
-                return busySelectedBuilding(queueNumber, bubble);
-            }
+        FurnacePanelDetector.Evidence furnace = FurnacePanelDetector.inspect(matcher);
+        diagnostics.decision(frame, furnace.toString());
+        if (furnace.actionable()) {
+            logInfo(routineLogUpgradeBuildingsLine("Furnace entry recognized; " + furnace));
+            return buildingAttempt(startBuildingAction("upgrade", furnace.upgrade(), true), queueNumber);
+        }
+
+        ImageSearchResultData info = emuManager.locatePattern(EMULATOR_NUMBER, frame,
+                BUILDING_BUTTON_INFO, SearchConfigConstants.RESILIENT.getThreshold());
+        ImageSearchResultData upgrade = info.isFound() ? null : emuManager.locatePattern(EMULATOR_NUMBER, frame,
+                BUILDING_BUTTON_UPGRADE, SearchConfigConstants.RESILIENT.getThreshold());
+        diagnostics.decision(frame, furnace + "; " + menu.evidence() + "; buildingControlThreshold="
+                + SearchConfigConstants.RESILIENT.getThreshold() + "; info=" + info + "; upgrade="
+                + (upgrade == null ? "not-searched" : upgrade));
+        if (info.isFound()) {
+            diagnostics.stage("survivor-building");
+            tapNear(new PointData(info.getPoint().getX() + 100, info.getPoint().getY()));
+            return buildingAttempt(handleSurvivorBuilding(), queueNumber);
+        }
+        if (upgrade != null && upgrade.isFound()) {
+            return buildingAttempt(startBuildingAction("upgrade", upgrade), queueNumber);
+        }
         return null;
     }
 
 private Attempt<QueueHandlingResult> busySelectedBuilding(int queueNumber) {
-        return busySelectedBuilding(queueNumber, null);
-    }
-
-private Attempt<QueueHandlingResult> busySelectedBuilding(int queueNumber, String alreadyRead) {
-        String clock = TrainingCampBusyRead.clockIn(alreadyRead) != null
-                ? alreadyRead
-                : readClockQuietly(TrainingCampBusyRead.CLOCK_AREA);
-        if (TrainingCampBusyRead.clockIn(clock) == null) {
-            String bubble = readClockQuietly(BUSY_BUILDING_CLOCK_AREA_VALUE);
-            if (TrainingCampBusyRead.clockIn(bubble) != null) {
-                clock = bubble;
-            }
+        diagnostics.stage("busy-building-clock");
+        String buildingName = readSelectedBuildingName();
+        String clock = readTrainingClock();
+        diagnostics.observation("busy name='" + buildingName + "' clock='" + clock + "'");
+        LocalDateTime now = LocalDateTime.now();
+        LocalDateTime retryAt = TrainingCampBusyRead.retryAt(now, clock);
+        TrainingCampBusyRead.Decision camp = TrainingCampBusyRead.positive(buildingName, clock, false);
+        Set<ConstructionBlockerRegistry.Consumer> consumers = Set.of();
+        if (camp != null) {
+            consumers = camp.camps();
+            reserveConsumers(consumers, queueNumber, retryAt);
         }
-        LocalDateTime retryAt = TrainingCampBusyRead.retryAt(LocalDateTime.now(), clock);
-        if (TrainingCampBusyRead.clockIn(clock) == null) {
+        if (TrainingCampBusyRead.countdown(clock) == null) {
             logInfo(routineLogUpgradeBuildingsLine(
-                    "Busy building countdown was not read. Next visit at " + retryAt
+                    "Busy building countdown '" + clock + "' was not readable. Fallback next visit at " + retryAt
                             + ". Construction was not started."));
         } else {
             logInfo(routineLogUpgradeBuildingsLine(
                     "Busy building countdown '" + clock + "'. Next visit at " + retryAt
+                            + (consumers.isEmpty() ? "" : "; reserved " + consumers)
                             + ". Construction was not started."));
         }
         return Attempt.completed(QueueHandlingResult.productionBlocked(
-                new ProductionBlocker(Set.of(), queueNumber, retryAt)));
+                new ProductionBlocker(consumers, queueNumber, retryAt)));
     }
 
-private String readClockQuietly(AreaData area) {
+private String readClockQuietly(OcrSettingsData settings) {
         try {
             String text = emuManager.readText(
                     EMULATOR_NUMBER,
-                    area.topLeft(),
-                    area.bottomRight(),
-                    CommonOCRSettings.MARCH_QUEUE_TIMER_SETTINGS,
+                    TrainingCampBusyRead.CLOCK_AREA.topLeft(),
+                    TrainingCampBusyRead.CLOCK_AREA.bottomRight(),
+                    settings,
                     true);
             return text == null ? "" : text.trim();
         } catch (Exception e) {
@@ -1390,15 +1290,23 @@ private String readClockQuietly(AreaData area) {
         }
     }
 
-private Attempt<QueueHandlingResult> buildingAttempt(FailureReason failure) {
+private Attempt<QueueHandlingResult> buildingAttempt(FailureReason failure, int queueNumber) {
         if (failure == null) {
             return Attempt.completed(QueueHandlingResult.constructionStarted());
+        }
+        if (failure == FailureReason.PREREQUISITE_UNMET) {
+            return Attempt.completed(QueueHandlingResult.productionBlocked(new ProductionBlocker(
+                    Set.of(), queueNumber, CityUpgradeSchedule.prerequisiteRetry(LocalDateTime.now()))));
         }
         if (failure == FailureReason.RESOURCES_NOT_OBTAINED && resourceShortfallParked) {
             return Attempt.completed(QueueHandlingResult.resourceShortfall(
                     CityUpgradeSchedule.resourceShortfallPark(LocalDateTime.now())));
         }
         return Attempt.unresolved(failure);
+    }
+
+private FurnacePanelDetector.Matcher matcherOn(RawImageData frame) {
+        return (template, area, threshold) -> locateOnFrame(frame, template, area, threshold);
     }
 
 private ImageSearchResultData locateOnFrame(RawImageData frame, TemplatesEnum template, AreaData area, int threshold) {

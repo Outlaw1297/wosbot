@@ -15,7 +15,9 @@ import dev.frostguard.engine.nav.SearchConfigConstants;
 import dev.frostguard.engine.helper.TemplateSearchHelper.SearchConfig;
 
 import java.time.LocalDateTime;
+import java.util.EnumSet;
 import java.util.List;
+import java.util.Set;
 
 /**
  * Task that manages Pet Adventure chests.
@@ -278,6 +280,8 @@ public class PetAdventureChestRoutine extends DelayedTask {
 
 		int iterationCount = 0;
 		boolean foundAnyChest;
+		boolean startedAny = false;
+		Set<TemplatesEnum> blocked = EnumSet.noneOf(TemplatesEnum.class);
 
 		do {
 			foundAnyChest = false;
@@ -289,9 +293,19 @@ public class PetAdventureChestRoutine extends DelayedTask {
 				return;
 			}
 
-			ChestStartResult result = startNextIdleChest();
+			logDebug("Searching for an idle Pet Adventure chest");
+			PetAdventureLaunch.Result launch = PetAdventureLaunch.startFirstIdle(launchHost(), blocked);
+			if (launch.outcome() == PetAdventureLaunch.Outcome.INSUFFICIENT_POWER && startedAny) {
+				if (!launch.onMap()) {
+					pressBack();
+					sleepTask(500);
+				}
+				break;
+			}
+			ChestStartResult result = applyLaunchResult(launch);
 			if (result == ChestStartResult.STARTED) {
 				foundAnyChest = true;
+				startedAny = true;
 			} else if (result == ChestStartResult.NO_ATTEMPTS || result == ChestStartResult.UNKNOWN) {
 				return;
 			}
@@ -323,11 +337,6 @@ public class PetAdventureChestRoutine extends DelayedTask {
 	 * @param chestTemplate The chest template to search for
 	 * @return STARTED, NOT_FOUND, NO_ATTEMPTS, or UNKNOWN
 	 */
-	private ChestStartResult startNextIdleChest() {
-		logDebug("Searching for an idle Pet Adventure chest");
-		return applyLaunchResult(PetAdventureLaunch.startFirstIdle(launchHost()));
-	}
-
 	private ChestStartResult applyLaunchResult(PetAdventureLaunch.Result result) {
 		switch (result.outcome()) {
 			case STARTED -> {
@@ -348,8 +357,10 @@ public class PetAdventureChestRoutine extends DelayedTask {
 						+ retryAt.format(DATETIME_FORMATTER)
 						+ (snapshot.isBlank() ? "" : "; " + snapshot));
 				reschedule(retryAt);
-				pressBack();
-				sleepTask(500);
+				if (!result.onMap()) {
+					pressBack();
+					sleepTask(500);
+				}
 				return ChestStartResult.NO_ATTEMPTS;
 			}
 			case UNKNOWN -> {
@@ -424,22 +435,20 @@ public class PetAdventureChestRoutine extends DelayedTask {
 							dev.frostguard.engine.nav.CommonOCRSettings.PET_POWER_HINT_SETTINGS,
 							true);
 				} catch (Exception exception) {
+					dev.frostguard.tasks.diagnostics.TaskControlSignals.rethrowControlSignal(exception);
 					return "";
 				}
 			}
 
 			@Override
-			public String readInAdventureSubtitle() {
-				try {
-					return emuManager.readText(
-							EMULATOR_NUMBER,
-							new PointData(220, 290),
-							new PointData(500, 355),
-							dev.frostguard.engine.nav.CommonOCRSettings.BUTTON_LABEL_SETTINGS,
-							true);
-				} catch (Exception exception) {
-					return "";
-				}
+			public void back() {
+				pressBack();
+			}
+
+			@Override
+			public boolean runningOverlayVisible() {
+				return PetAdventureRunningOverlay.isRunning(
+						dev.frostguard.engine.helper.SettledFrameScope.currentOrCapture(emuManager, EMULATOR_NUMBER));
 			}
 		};
 	}

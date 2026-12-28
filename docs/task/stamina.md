@@ -10,6 +10,18 @@ visit checks label-white pixels in the fraction box `(324,255)` to `(477,289)`.
 When that row is missing, one Android Back dismisses the wrong overlay and the
 HUD is tapped again. OCR still uses five attempts on the dialog when it is open.
 
+The Welcome back dialog often appears just after a character switch, and its
+title fills the fraction box with label-white pixels. Frostguard confirms that
+dialog, using the same title and Confirm evidence as startup, before the HUD
+tap, after opening the dialog, and once more if OCR fails. After a late
+dismissal the HUD is tapped again unless Obtain more is already showing.
+
+Over-cap values such as `2,765/200` can read a 7 as a slash. When the whole
+fraction does not parse, Frostguard finds the slash where it reaches below the
+digits and reads each side as digits. That fallback is accepted only when the
+right side is exactly `200` and two independent reads of the left side agree. A one-digit value can come back empty there, so
+the whole-fraction read stays primary.
+
 After five rejected OCR attempts, Frostguard captures the current dialog frame
 as `logs/snapshot/stamina/<utc>-ocr-failed.png` before one Android Back returns
 to City or World. The global diagnostic-snapshot setting still controls this:

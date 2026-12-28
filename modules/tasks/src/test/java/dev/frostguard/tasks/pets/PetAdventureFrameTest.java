@@ -4,11 +4,15 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import java.awt.image.BufferedImage;
+import java.io.ByteArrayInputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Objects;
+
+import javax.imageio.ImageIO;
 
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
@@ -16,6 +20,7 @@ import org.junit.jupiter.api.Test;
 import dev.frostguard.api.configs.TemplatesEnum;
 import dev.frostguard.api.domain.ImageSearchResultData;
 import dev.frostguard.api.domain.PointData;
+import dev.frostguard.api.domain.RawImageData;
 import dev.frostguard.vision.match.OpenCvPatternLocator;
 
 /**
@@ -54,6 +59,40 @@ class PetAdventureFrameTest {
                 TemplatesEnum.PETS_CHEST_IN_ADVENTURE);
         assertFalse(PetAdventureDecisions.inAdventureOverlay(overlay),
                 () -> "score=" + overlay.getMatchPercentage());
+    }
+
+    @Test
+    void confirmsRunningOverlaysWhenAPetStandsBehindTheSubtitle() throws IOException {
+        for (String frame : List.of(
+                "in-adventure-pet-behind-subtitle-20261228.png",
+                "in-adventure-mammoth-20261224.png")) {
+            ImageSearchResultData overlay = locate(frame, TemplatesEnum.PETS_CHEST_IN_ADVENTURE);
+            assertFalse(PetAdventureDecisions.inAdventureOverlay(overlay), frame);
+            BufferedImage image = image(frame);
+            assertTrue(PetAdventureRunningOverlay.isRunning(raw(image)), frame);
+            assertTrue(PetAdventureRunningOverlay.hasCountdownBar(image), frame);
+        }
+    }
+
+    @Test
+    void doesNotConfirmIdleOrUnrelatedScreens() throws IOException {
+        for (String frame : List.of(
+                "adventure-idle-overlay-20261214.png",
+                "stamina-obtain-more.png",
+                "map-occupied-and-idle.png")) {
+            BufferedImage image = image(frame);
+            assertFalse(PetAdventureRunningOverlay.isRunning(raw(image)), frame);
+            assertFalse(PetAdventureRunningOverlay.hasCountdownBar(image), frame);
+        }
+    }
+
+    @Test
+    void acceptsOnlyACompleteOverlayCountdown() {
+        assertTrue(PetAdventureRunningOverlay.isCountdown("04:59:58"));
+        assertFalse(PetAdventureRunningOverlay.isCountdown("04:59:5"));
+        assertFalse(PetAdventureRunningOverlay.isCountdown(""));
+        assertTrue(PetAdventureRunningOverlay.isSubtitle("InAdventure"));
+        assertFalse(PetAdventureRunningOverlay.isSubtitle("Pet Adventure"));
     }
 
     @Test
@@ -127,6 +166,25 @@ class PetAdventureFrameTest {
                     .append(' ');
         }
         return text.toString();
+    }
+
+    private BufferedImage image(String frame) throws IOException {
+        return ImageIO.read(new ByteArrayInputStream(encoded(frame)));
+    }
+
+    private static RawImageData raw(BufferedImage image) {
+        byte[] rgba = new byte[image.getWidth() * image.getHeight() * 4];
+        int offset = 0;
+        for (int y = 0; y < image.getHeight(); y++) {
+            for (int x = 0; x < image.getWidth(); x++) {
+                int rgb = image.getRGB(x, y);
+                rgba[offset++] = (byte) ((rgb >> 16) & 0xFF);
+                rgba[offset++] = (byte) ((rgb >> 8) & 0xFF);
+                rgba[offset++] = (byte) (rgb & 0xFF);
+                rgba[offset++] = (byte) 0xFF;
+            }
+        }
+        return RawImageData.capture(rgba, image.getWidth(), image.getHeight(), 32);
     }
 
     private byte[] encoded(String frame) throws IOException {

@@ -19,6 +19,7 @@ import org.junit.jupiter.api.Test;
 import dev.frostguard.api.domain.AreaData;
 import dev.frostguard.api.domain.OcrSettingsData;
 import dev.frostguard.api.domain.RawImageData;
+import dev.frostguard.engine.nav.LeftMenuTextSettings;
 import dev.frostguard.vision.ocr.OcrEngine;
 import dev.frostguard.vision.ocr.OcrException;
 
@@ -34,6 +35,9 @@ class HealInfirmaryBusyFrameTest {
     private static final String BUSY_LONG_COUNTDOWN = "/city/heal-infirmary-busy-long-countdown-20261217.png";
     private static final String RESEARCH_CENTER_RADIAL = "/city/heal-research-center-busy-radial-20261217.png";
     private static final String IDLE_HEAL_PANEL = "/city/heal-infirmary-panel-20261209.png";
+    private static final String UPGRADING = "/city/heal-infirmary-upgrading-20261227.png";
+    private static final String HEAL_INJURED_PANEL = "/city/heal-injured-panel-20261228.png";
+    private static final String AFTER_CONFIRM = "/city/heal-after-confirm-20261228.png";
     private static final int HEAL_INTERVAL_MINUTES = 60;
 
     @Test
@@ -79,6 +83,36 @@ class HealInfirmaryBusyFrameTest {
 
         assertFalse(HealTroopsRoutine.isBusyInfirmaryEvidence(
                 HealTroopsRoutine.infirmaryRadialText(ocr), HealTroopsRoutine.busyCountdown(ocr)));
+    }
+
+    @Test
+    void upgradingInfirmaryIsToldApartFromHealingAndStillOffersHeal() throws IOException {
+        BiFunction<AreaData, OcrSettingsData, String> ocr = reader(UPGRADING);
+
+        assertTrue(HealTroopsRoutine.isBusyInfirmaryEvidence(
+                HealTroopsRoutine.infirmaryRadialText(ocr), HealTroopsRoutine.busyCountdown(ocr)));
+        assertEquals(InfirmaryScreen.Progress.UPGRADING, InfirmaryScreen.progress(image(UPGRADING)));
+        assertTrue(InfirmaryScreen.isHealLabel(
+                ocr.apply(InfirmaryScreen.BUSY_HEAL_CAPTION, LeftMenuTextSettings.WHITE_SETTINGS)));
+        assertEquals(InfirmaryScreen.Progress.HEALING, InfirmaryScreen.progress(image(BUSY_RADIAL)));
+        assertEquals(InfirmaryScreen.Progress.HEALING, InfirmaryScreen.progress(image(BUSY_LONG_COUNTDOWN)));
+        assertEquals(InfirmaryScreen.Progress.NONE, InfirmaryScreen.progress(image(IDLE_HEAL_PANEL)));
+    }
+
+    @Test
+    void confirmsTheHealInjuredPanelAndItsHealButton() throws IOException {
+        BiFunction<AreaData, OcrSettingsData, String> open = reader(HEAL_INJURED_PANEL);
+        BiFunction<AreaData, OcrSettingsData, String> closed = reader(AFTER_CONFIRM);
+
+        assertTrue(InfirmaryScreen.isPanelTitle(
+                open.apply(InfirmaryScreen.PANEL_TITLE, LeftMenuTextSettings.WHITE_SETTINGS)));
+        assertTrue(InfirmaryScreen.isHealLabel(
+                open.apply(InfirmaryScreen.CONFIRM_LABEL, LeftMenuTextSettings.WHITE_SETTINGS)));
+        assertFalse(InfirmaryScreen.isPanelTitle(
+                closed.apply(InfirmaryScreen.PANEL_TITLE, LeftMenuTextSettings.WHITE_SETTINGS)));
+        assertFalse(InfirmaryScreen.isHealLabel(
+                closed.apply(InfirmaryScreen.CONFIRM_LABEL, LeftMenuTextSettings.WHITE_SETTINGS)));
+        assertEquals(InfirmaryScreen.Progress.HEALING, InfirmaryScreen.progress(image(AFTER_CONFIRM)));
     }
 
     private static BiFunction<AreaData, OcrSettingsData, String> reader(String resource) throws IOException {

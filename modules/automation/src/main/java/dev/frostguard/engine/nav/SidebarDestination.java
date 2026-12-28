@@ -18,7 +18,8 @@ public enum SidebarDestination {
     // The arrow on that row opens the building. The icon itself does not.
     EXPERT_TRAINING(SidebarSection.CITY, TemplatesEnum.LEFT_MENU_EXPERT_TRAINING_BUTTON,
             SidebarRowAction.GO),
-    ARENA(SidebarSection.DAILY, TemplatesEnum.SIDEBAR_DAILY_ARENA, SidebarRowAction.GO),
+    // The Arena icon changed twice by December 2026; rowIcons() lists every known design.
+    ARENA(SidebarSection.DAILY, TemplatesEnum.SIDEBAR_DAILY_ARENA_CANNON, SidebarRowAction.GO),
     PET_ADVENTURE(SidebarSection.DAILY, TemplatesEnum.SIDEBAR_DAILY_PET_ADVENTURE,
             SidebarRowAction.GO),
     LAND_OF_HEROES(SidebarSection.DAILY, TemplatesEnum.SIDEBAR_DAILY_LAND_OF_HEROES,
@@ -58,6 +59,17 @@ public enum SidebarDestination {
 
     public TemplatesEnum rowIcon() {
         return rowIcon;
+    }
+
+    /** Every known design of this row's icon, newest first. */
+    public TemplatesEnum[] rowIcons() {
+        if (this == ARENA) {
+            return new TemplatesEnum[] {
+                    TemplatesEnum.SIDEBAR_DAILY_ARENA_CANNON,
+                    TemplatesEnum.SIDEBAR_DAILY_ARENA_SWORD,
+                    TemplatesEnum.SIDEBAR_DAILY_ARENA };
+        }
+        return new TemplatesEnum[] { rowIcon };
     }
 
     /** Describes how the destination is opened after its sidebar row is validated. */

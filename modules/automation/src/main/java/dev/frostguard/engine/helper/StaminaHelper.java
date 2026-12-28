@@ -33,6 +33,7 @@ public class StaminaHelper {
     private static final int STAMINA_OCR_ATTEMPTS = 5;
     private static final long STAMINA_OCR_RETRY_MS = 200L;
     private static final int STAMINA_DIALOG_OPEN_ATTEMPTS = 2;
+    private static final int WELCOME_BACK_DISMISS_MS = 1000;
     private static final Pattern HUD_STAMINA_FRACTION =
             Pattern.compile("([0-9]+|[1-9][0-9]{0,2}(?:,[0-9]{3})+)\\s*/\\s*[1-9][0-9]*");
     // OCR can read an over-cap thousands separator as a slash, e.g. 3/723/200.
@@ -60,6 +61,14 @@ public class StaminaHelper {
 
         Integer readStamina(int attempts, long retryMs) throws Exception;
 
+        /**
+         * Confirms a Welcome back dialog covering the HUD; true when one was dismissed.
+         * {@code reuseFrame} inspects the frame just captured by {@link #isStaminaDialogOpen()}.
+         */
+        default boolean dismissWelcomeBack(boolean reuseFrame) {
+            return false;
+        }
+
         void cleanup() throws Exception;
     }
 
@@ -85,6 +94,15 @@ public class StaminaHelper {
         } catch (NumberFormatException ignored) {
             return null;
         }
+    }
+
+    /** Keeps a parseable fraction; otherwise tries reading each side of the slash separately. */
+    static String withSplitFallback(String text, RawImageData frame) {
+        if (parseHudStamina(text) != null) {
+            return text;
+        }
+        Integer split = StaminaFractionSplit.read(frame);
+        return split == null ? text : split + "/200";
     }
 
     public StaminaHelper(EmulatorController emuManager, String emulatorNumber,
@@ -129,7 +147,12 @@ public class StaminaHelper {
                         device.captureScreen(deviceSlot);
                     }
                     refreshBeforeRead[0] = retryMs > 0L;
-                    return device.readText(deviceSlot, topLeft, bottomRight, config, true);
+                    String text = device.readText(deviceSlot, topLeft, bottomRight, config, true);
+                    String recovered = withSplitFallback(text, device.peekLastFrame(deviceSlot));
+                    if (recovered != null && !recovered.equals(text)) {
+                        emitDebug("Stamina fraction '" + text + "' recovered by split read as " + recovered);
+                    }
+                    return recovered;
                 };
                 return new ResilientOcrExecutor<Integer>(extractor).attemptRecognition(
                         CommonGameAreas.STAMINA_OCR_AREA.topLeft(),
@@ -138,6 +161,24 @@ public class StaminaHelper {
                         CommonOCRSettings.HUD_STAMINA_FRACTION_SETTINGS,
                         text -> parseHudStamina(text) != null,
                         StaminaHelper::parseHudStamina);
+            }
+
+            @Override
+            public boolean dismissWelcomeBack(boolean reuseFrame) {
+                RawImageData frame = reuseFrame ? device.peekLastFrame(deviceSlot) : null;
+                if (frame == null) {
+                    frame = device.captureScreen(deviceSlot);
+                }
+                WelcomeBackDialog.Evidence evidence = WelcomeBackDialog.inspect(frame);
+                if (!evidence.detected() || !taps.tapInside(evidence.confirm())) {
+                    return false;
+                }
+                pause(WELCOME_BACK_DISMISS_MS);
+                WelcomeBackDialog.Evidence after = WelcomeBackDialog.inspect(device.captureScreen(deviceSlot));
+                if (after.detected() && taps.tapInside(after.confirm())) {
+                    pause(WELCOME_BACK_DISMISS_MS);
+                }
+                return true;
             }
 
             @Override
@@ -171,10 +212,20 @@ public class StaminaHelper {
             // Overnight stamina misses were Myriad Bazaar / other full-screen shops where the
             // HUD can is not visible. Dismiss those before tapping stamina.
             dismissBlockingOverlayBeforeHudRead();
+            if (hudStaminaUi.dismissWelcomeBack(false)) {
+                emitInfo("Dismissed Welcome back before the stamina HUD read");
+            }
 
             ensureStaminaDialogOpen();
 
             Integer reading = hudStaminaUi.readStamina(STAMINA_OCR_ATTEMPTS, STAMINA_OCR_RETRY_MS);
+            if (reading == null && hudStaminaUi.dismissWelcomeBack(true)) {
+                emitInfo("Dismissed Welcome back that appeared during the stamina read; reopening the stamina dialog");
+                if (!hudStaminaUi.isStaminaDialogOpen()) {
+                    ensureStaminaDialogOpen();
+                }
+                reading = hudStaminaUi.readStamina(STAMINA_OCR_ATTEMPTS, STAMINA_OCR_RETRY_MS);
+            }
 
             if (reading == null) {
                 String header = readHudHeaderText();
@@ -251,9 +302,21 @@ public class StaminaHelper {
      * is open; otherwise Back once and retap before OCR.
      */
     void ensureStaminaDialogOpen() throws Exception {
+        boolean welcomeBackHandled = false;
         for (int attempt = 1; attempt <= STAMINA_DIALOG_OPEN_ATTEMPTS; attempt++) {
             hudStaminaUi.openStaminaDialog(STAMINA_DIALOG_SETTLE_MS);
-            if (hudStaminaUi.isStaminaDialogOpen()) {
+            boolean open = hudStaminaUi.isStaminaDialogOpen();
+            // Welcome back can pop in after the HUD tap, and its title looks like the fraction row.
+            if (!welcomeBackHandled && hudStaminaUi.dismissWelcomeBack(true)) {
+                welcomeBackHandled = true;
+                emitInfo("Dismissed a late Welcome back dialog; reopening the stamina dialog");
+                open = hudStaminaUi.isStaminaDialogOpen();
+                if (!open) {
+                    hudStaminaUi.openStaminaDialog(STAMINA_DIALOG_SETTLE_MS);
+                    open = hudStaminaUi.isStaminaDialogOpen();
+                }
+            }
+            if (open) {
                 if (attempt > 1) {
                     emitDebug("Stamina Obtain more opened after Back + retap");
                 }

@@ -66,6 +66,16 @@
                                       text="Fire Crystal" />
                             <CheckBox fx:id="rallyCheck" mnemonicParsing="false"
                                       text="Rally" />
+                            <CheckBox fx:id="expertSkillSpeedupsCheck" mnemonicParsing="false"
+                                      text="Expert Skill Speedups" />
+                            <CheckBox fx:id="expertSigilsCheck" mnemonicParsing="false"
+                                      text="Expert Sigils" />
+                            <CheckBox fx:id="booksOfKnowledgeCheck" mnemonicParsing="false"
+                                      text="Books of Knowledge" />
+                            <CheckBox fx:id="petAdvancementCheck" mnemonicParsing="false"
+                                      text="Pet Advancement" />
+                            <CheckBox fx:id="advancedWildMarksCheck" mnemonicParsing="false"
+                                      text="Advanced Wild Marks" />
                             <CheckBox fx:id="autoAcceptCheck" mnemonicParsing="false"
                                       text="Auto Accept" />
                             <CheckBox fx:id="useGemsBottomCheck" mnemonicParsing="false"

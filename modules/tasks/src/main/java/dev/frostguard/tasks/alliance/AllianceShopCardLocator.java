@@ -61,6 +61,11 @@ final class AllianceShopCardLocator {
                 DENOMINATION_OFFSET_X, DENOMINATION_OFFSET_Y, DENOMINATION_WIDTH, DENOMINATION_HEIGHT);
     }
 
+    static AreaData shifted(AreaData area, int offsetY) {
+        return AreaData.of(area.topLeft().getX(), area.topLeft().getY() + offsetY,
+                area.bottomRight().getX(), area.bottomRight().getY() + offsetY);
+    }
+
     static AreaData cardArea(int cardNumber, boolean expertUnlocked,
                              int offsetX, int offsetY, int width, int height) {
         if (cardNumber < 1 || cardNumber > VISIBLE_CARDS) {

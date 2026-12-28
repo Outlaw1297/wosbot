@@ -36,7 +36,7 @@ public abstract class EmulatorInstance {
     static final long RUNNING_STATUS_CACHE_MS = 5_000L;
 
     protected String consolePath;
-    protected AndroidDebugBridge bridge;
+    protected volatile AndroidDebugBridge bridge;
 
     private final ConcurrentHashMap<String, IDevice>      devCache  = new ConcurrentHashMap<>();
     private final ConcurrentHashMap<String, Long>         devExpiry = new ConcurrentHashMap<>();
@@ -44,6 +44,7 @@ public abstract class EmulatorInstance {
     private final ConcurrentHashMap<String, Long>         runExpiry = new ConcurrentHashMap<>();
     private final ConcurrentHashMap<String, RawImageData> lastFrame = new ConcurrentHashMap<>();
     private final ConcurrentHashMap<String, Long> lastFrameCapturedAtMs = new ConcurrentHashMap<>();
+    private final Set<String> startupDevices = ConcurrentHashMap.newKeySet();
     private final ReentrantLock bridgeMtx = new ReentrantLock();
     private final EmulatorRecoveryBackoff recoveryBackoff = new EmulatorRecoveryBackoff(Clock.systemUTC());
 
@@ -196,7 +197,13 @@ public abstract class EmulatorInstance {
     // --- 3-phase retry ---
 
     protected <T> T withRetries(String idx, Function<IDevice, T> action, String tag) {
-        if (!isRunningCached(idx)) LOG.warn("Device {} appears offline before {} — will attempt retries", idx, tag);
+        if (!isRunningCached(idx)) {
+            if (isStoppedAndUnreachable(idx, tag)) {
+                throw new ADBConnectionException("Emulator " + idx + " is stopped; " + tag
+                        + " not attempted until Initialize starts it");
+            }
+            LOG.warn("Device {} appears offline before {} — will attempt retries", idx, tag);
+        }
 
         // Phase 1: standard retries
         T result = retryLoop(idx, action, tag, "");
@@ -233,6 +240,37 @@ public abstract class EmulatorInstance {
     }
 
     /**
+     * LDPlayer's status probe sometimes reports a usable instance as stopped, so only a
+     * stopped status together with an unreachable ADB device counts as stopped.
+     */
+    private boolean isStoppedAndUnreachable(String idx, String tag) {
+        if (idx == null || startupDevices.contains(idx)) {
+            return false;
+        }
+        try {
+            if (findDevice(idx) != null) {
+                return false;
+            }
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            throw new ADBConnectionException("Interrupted during " + tag, e);
+        } catch (RuntimeException e) {
+            return false;
+        }
+        invalidateRunningStatusCache(idx);
+        return !isRunningCached(idx);
+    }
+
+    /** Startup keeps the full ADB retry window while a freshly booted emulator settles. */
+    void setStartupInProgress(String idx, boolean inProgress) {
+        if (inProgress) {
+            startupDevices.add(idx);
+        } else {
+            startupDevices.remove(idx);
+        }
+    }
+
+    /**
      * Closes the instance and confirms it stopped, force-closing a hung instance that
      * ignores the normal shutdown. Blocks for at most two bounded stop waits.
      */
@@ -264,7 +302,7 @@ public abstract class EmulatorInstance {
                 throw new ADBConnectionException("Interrupted during " + prefix + tag);
             try {
                 IDevice d = findDevice(idx);
-                if (d == null) { if (i == RETRY_CEILING / 2) restartAdb(); sleep(INTER_RETRY_MS / 2); continue; }
+                if (d == null) { if (i == RETRY_CEILING / 2) restartAdbIfShared(idx, tag); sleep(INTER_RETRY_MS / 2); continue; }
                 if (!d.isOnline()) { sleep(2000); continue; }
                 return action.apply(d);
             } catch (InterruptedException e) {
@@ -272,11 +310,61 @@ public abstract class EmulatorInstance {
                 throw new ADBConnectionException("Interrupted during " + prefix + tag, e);
             } catch (Exception e) {
                 LOG.warn("{}Attempt {}/{} for {}: {}", prefix, i, RETRY_CEILING, tag, e.getMessage());
-                if (i >= RETRY_CEILING - 2) { try { restartAdb(); } catch (Exception ignored) {} sleep(INTER_RETRY_MS); }
+                if (i >= RETRY_CEILING - 2) { try { restartAdbIfShared(idx, tag); } catch (Exception ignored) {} sleep(INTER_RETRY_MS); }
                 else sleep(INTER_RETRY_MS / 2);
             }
         }
         return null;
+    }
+
+    /**
+     * Restarting the shared bridge drops every other emulator's connection. In 20-27 Dec
+     * 2026 one unreachable emulator caused 257 of 274 screencap failures this way, so a
+     * failure limited to one device only reconnects that device.
+     */
+    void restartAdbIfShared(String idx, String tag) {
+        invalidateDeviceCache(idx);
+        if (otherDeviceOnline(idx)) {
+            LOG.info("Keeping the shared ADB bridge after {} failed on dev {}; other emulators are online",
+                    tag, idx);
+            return;
+        }
+        restartAdb();
+    }
+
+    protected boolean otherDeviceOnline(String idx) {
+        AndroidDebugBridge current = bridge;
+        if (current == null || !current.isConnected()) {
+            return false;
+        }
+        String serial = getDeviceSerial(idx);
+        for (IDevice device : current.getDevices()) {
+            if (!sameDevice(serial, device.getSerialNumber()) && device.isOnline()) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /** ADB also lists a local emulator on port N as emulator-(N-1). */
+    static boolean sameDevice(String serial, String other) {
+        if (serial == null || other == null) {
+            return Objects.equals(serial, other);
+        }
+        if (serial.equals(other)) {
+            return true;
+        }
+        String local = "127.0.0.1:";
+        String alias = "emulator-";
+        if (serial.startsWith(local) && other.startsWith(alias)) {
+            try {
+                return Integer.parseInt(serial.substring(local.length())) - 1
+                        == Integer.parseInt(other.substring(alias.length()));
+            } catch (NumberFormatException e) {
+                return false;
+            }
+        }
+        return other.startsWith(local) && serial.startsWith(alias) && sameDevice(other, serial);
     }
 
     // --- ADB health check ---
@@ -284,6 +372,12 @@ public abstract class EmulatorInstance {
     public boolean performAdbHealthCheck(String idx) {
         LOG.info("ADB health check for dev {}", idx);
         if (probe(idx)) return true;
+
+        if (otherDeviceOnline(idx)) {
+            LOG.warn("ADB health check failed for dev {}; other emulators are online, so only this device reconnects", idx);
+            try { Thread.sleep(3000); } catch (InterruptedException e) { Thread.currentThread().interrupt(); return false; }
+            return probe(idx);
+        }
 
         LOG.warn("Failed — restarting bridge");
         try { restartAdb(); Thread.sleep(3000); } catch (InterruptedException e) { Thread.currentThread().interrupt(); return false; }
@@ -319,6 +413,7 @@ public abstract class EmulatorInstance {
 
     private static final int SCREENCAP_RETRY_ATTEMPTS = 3;
     private static final long SCREENCAP_RETRY_DELAY_MS = 300L;
+    private static final long BRIDGE_RESTART_WAIT_MS = 15_000L;
 
     public RawImageData captureScreenshot(String idx) {
         String serial = getDeviceSerial(idx);
@@ -365,6 +460,10 @@ public abstract class EmulatorInstance {
                 // Retry briefly before escalating to a hard task failure.
                 if (attempt < SCREENCAP_RETRY_ATTEMPTS) {
                     try {
+                        if (lastBytes == 0) {
+                            invalidateDeviceCache(idx);
+                            awaitBridgeRestart();
+                        }
                         Thread.sleep(SCREENCAP_RETRY_DELAY_MS * attempt);
                     } catch (InterruptedException interrupted) {
                         Thread.currentThread().interrupt();
@@ -377,6 +476,12 @@ public abstract class EmulatorInstance {
                 captureFailureMessage(idx, serial, lastBytes, lastFailure) + "; attempts="
                         + SCREENCAP_RETRY_ATTEMPTS,
                 lastFailure);
+    }
+
+    private void awaitBridgeRestart() throws InterruptedException {
+        if (bridgeMtx.isLocked() && bridgeMtx.tryLock(BRIDGE_RESTART_WAIT_MS, TimeUnit.MILLISECONDS)) {
+            bridgeMtx.unlock();
+        }
     }
 
     static String captureFailureMessage(String idx, String serial, int receivedBytes, Exception failure) {

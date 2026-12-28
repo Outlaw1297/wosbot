@@ -9,6 +9,7 @@ import java.util.List;
 import java.util.regex.Pattern;
 
 import dev.frostguard.api.configs.ConfigurationKeyEnum;
+import dev.frostguard.tasks.diagnostics.TaskControlSignals;
 import dev.frostguard.api.configs.TemplatesEnum;
 import dev.frostguard.api.configs.TpDailyTaskEnum;
 import dev.frostguard.api.domain.AccountDescriptor;
@@ -18,6 +19,8 @@ import dev.frostguard.api.domain.MarchSlotState;
 import dev.frostguard.api.domain.PointData;
 import dev.frostguard.api.domain.OcrSettingsData;
 import dev.frostguard.engine.helper.MarchSlotAvailabilityEstimator;
+import dev.frostguard.engine.helper.TemplateSearchHelper.SearchConfig;
+import dev.frostguard.engine.nav.CommonGameAreas;
 import dev.frostguard.engine.nav.CommonOCRSettings;
 import dev.frostguard.engine.nav.SearchConfigConstants;
 import dev.frostguard.engine.schedule.DelayedTask;
@@ -153,7 +156,6 @@ public class PetSkillsRoutine extends DelayedTask {
     private boolean gatheringEnabled;
 
     // ========== Execution State (reset each execution) ==========
-    private int navigationAttempts;
     private LocalDateTime earliestCooldown;
     private List<MarchSlotState> lastMarchSlots = List.of();
 
@@ -211,12 +213,10 @@ public class PetSkillsRoutine extends DelayedTask {
      * <p>
      * Resets:
      * <ul>
-     * <li>Navigation attempt counter</li>
      * <li>Earliest cooldown tracker</li>
      * </ul>
      */
     private void resetExecutionState() {
-        this.navigationAttempts = 0;
         this.earliestCooldown = null;
         logDebug("Execution state reset");
     }
@@ -260,8 +260,9 @@ public class PetSkillsRoutine extends DelayedTask {
 
         logInfo(String.format("Pet Skills for %d skill(s).", enabledSkills.size()));
 
-        if (!openPetsMenu()) {
-            handleMenuOpenFailure();
+        PetsMenuAccess access = openPetsMenu();
+        if (access != PetsMenuAccess.OPENED) {
+            handleMenuOpenFailure(access);
             return;
         }
 
@@ -279,16 +280,19 @@ public class PetSkillsRoutine extends DelayedTask {
         reschedule(GameTimeUtils.dailyResetTime());
     }
 
-    /**
-     * Handles failure to open the Pets menu.
-     * Reschedules the task to retry in a few minutes.
-     */
-    private void handleMenuOpenFailure() {
-        String snapshot = TaskDiagnosticSnapshots.capture(
-                emuManager, EMULATOR_NUMBER, "petskills", "pets-button-missing", profile);
-        logWarning("Pets feature is unavailable on the confirmed Home screen. Retrying after game reset"
-                + (snapshot.isBlank() ? "" : "; " + snapshot) + ".");
-        reschedule(GameTimeUtils.dailyResetTime());
+    private void handleMenuOpenFailure(PetsMenuAccess access) {
+        LocalDateTime next = access.nextCheck(LocalDateTime.now(), GameTimeUtils.dailyResetTime());
+        if (access == PetsMenuAccess.UNAVAILABLE) {
+            logInfo("Pets are not available on this account's Home screen. Next check at "
+                    + next.format(DATETIME_FORMATTER) + ".");
+        } else {
+            String snapshot = TaskDiagnosticSnapshots.capture(
+                    emuManager, EMULATOR_NUMBER, "petskills", "pets-button-missing", profile);
+            logWarning("Pets button and Home controls were not visible. Retrying at "
+                    + next.format(DATETIME_FORMATTER)
+                    + (snapshot.isBlank() ? "" : "; " + snapshot) + ".");
+        }
+        reschedule(next);
     }
 
     /**
@@ -316,39 +320,26 @@ public class PetSkillsRoutine extends DelayedTask {
         return skills;
     }
 
-    /**
-     * Opens the Pets menu by searching for and tapping the Pets button.
-     * 
-     * <p>
-     * Includes retry logic up to MAX_NAVIGATION_ATTEMPTS.
-     * 
-     * @return true if menu opened successfully, false after max retries
-     */
-    private boolean openPetsMenu() {
+    private PetsMenuAccess openPetsMenu() {
         logDebug("Opening Pets menu");
         navigationHelper.ensureCorrectScreenLocation(LaunchPoint.HOME);
 
         ImageSearchResultData petsButton = templateSearchHelper.locatePattern(
                 TemplatesEnum.GAME_HOME_PETS,
-                SearchConfigConstants.DEFAULT_SINGLE);
+                SearchConfigConstants.SINGLE_WITH_2_RETRIES);
 
         if (!petsButton.isFound()) {
-            navigationAttempts++;
-
-            if (navigationAttempts >= 3) { // Max navigation attempts
-                logError("Could not find Pets menu after 3 attempts.");
-                return false;
-            }
-
-            logWarning("Pets button not found (attempt " + navigationAttempts + "/3).");
-            return false;
+            boolean homeHudVisible = templateSearchHelper.locatePattern(
+                    TemplatesEnum.MAIL_MENU,
+                    SearchConfig.builder().withArea(CommonGameAreas.HOME_MAIL_ICON).build()).isFound();
+            return PetsMenuAccess.classify(false, homeHudVisible);
         }
 
         logInfo("Pets button found. Opening menu.");
         tapInside(petsButton);
         sleepTask(1000); // Wait for Pets menu to load
 
-        return true;
+        return PetsMenuAccess.OPENED;
     }
 
     /**
@@ -950,10 +941,11 @@ public class PetSkillsRoutine extends DelayedTask {
         try {
             navigationHelper.ensureCorrectScreenLocation(LaunchPoint.WORLD);
             logDebug("Reopening pets menu after gathering deployment attempt");
-            if (!openPetsMenu()) {
+            if (openPetsMenu() != PetsMenuAccess.OPENED) {
                 logWarning("Could not reopen Pets menu after gathering deployment attempt.");
             }
         } catch (RuntimeException ex) {
+            TaskControlSignals.rethrowControlSignal(ex);
             logWarning("Could not restore Pets menu after gathering deployment attempt: " + ex.getMessage());
         }
     }

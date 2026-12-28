@@ -66,6 +66,12 @@ public final class CommonGameAreas {
     public static final AreaData CITY_SHIELD_OBTAIN_TITLE_OCR  = region(180, 250, 540, 330);
     public static final AreaData CITY_SHIELD_PURCHASE_TITLE_OCR = region(180, 360, 540, 460);
     public static final AreaData STAMINA_OCR_AREA      = region(324, 255, 477, 289);
+    // The fraction's slash reaches this row below the digits.
+    public static final int STAMINA_FRACTION_SLASH_Y   = 281;
+    public static final AreaData WELCOME_BACK_TITLE    = region(170, 170, 550, 340);
+    public static final AreaData WELCOME_BACK_CONFIRM  = region(150, 880, 570, 1140);
+    public static final AreaData OVERVIEW_PANEL_TITLE  = region(0, 320, 200, 395);
+    public static final AreaData OVERVIEW_PANEL_CLOSE  = region(680, 350, 698, 368);
     public static final AreaData SPENT_STAMINA_OCR_AREA = region(540, 1215, 590, 1245);
     // English "Tap anywhere to exit" hints are rendered in this lower strip on result overlays.
     public static final AreaData STARTUP_EXIT_HINT_OCR_AREA = region(0, 1160, 719, 1279);
@@ -92,6 +98,11 @@ public final class CommonGameAreas {
     // Cancel on the "Quit game?" confirmation raised by Back on a bare screen.
     // Measured from the live heal miss frame (720x1280); button spans roughly x=80..335, y=753..823.
     public static final PointData QUIT_GAME_DIALOG_CANCEL = point(207, 789);
+    // Standard two-button Confirmation dialog, shared by Quit game and formation prompts.
+    public static final AreaData CONFIRMATION_DIALOG_TITLE = region(180, 400, 540, 520);
+    public static final AreaData CONFIRMATION_DIALOG_BODY = region(90, 510, 630, 700);
+    public static final AreaData CONFIRMATION_DIALOG_LEFT_LABEL = region(90, 765, 330, 815);
+    public static final AreaData CONFIRMATION_DIALOG_RIGHT_LABEL = region(390, 765, 630, 815);
     public static final AreaData SURVIVOR_STATUS_FARM_NAME = region(140, 1023, 229, 1061);
     public static final AreaData SURVIVOR_STATUS_FARM_ENTRY = region(37, 1032, 124, 1118);
     public static final AreaData SURVIVOR_STATUS_FARM_GO = region(160, 936, 326, 985);
@@ -145,6 +156,8 @@ public final class CommonGameAreas {
 
     public static final AreaData SIDEBAR_CONTENT = region(10, 300, 440, 880);
     public static final AreaData SIDEBAR_ROW_ICON_COLUMN = region(15, 300, 80, 880);
+    /** The Arena row title is centered at x=223, 15px above its icon. */
+    public static final AreaData SIDEBAR_ARENA_TITLE_COLUMN = region(170, 300, 276, 880);
     // Building Queue rows at the top of an unscrolled City sidebar: the title
     // ("Infantry Camp Upgrading") sits above the countdown bar.
     public static final AreaData BUILDING_QUEUE_1_TITLE = region(95, 343, 358, 372);
@@ -296,6 +309,8 @@ public final class CommonGameAreas {
     public static final AreaData POLAR_EXPERT_BONUS_HEADER = region(35, 510, 685, 565);
     public static final AreaData POLAR_SPECIAL_REWARDS_WITH_EXPERT_HEADER = region(35, 800, 685, 860);
     public static final PointData POLAR_REWARD_DETAILS_CLOSE = point(665, 195);
+
+    public static final AreaData HOME_MAIL_ICON = region(600, 1000, 715, 1100);
 
     // ── stamina "Obtain more" dialog ─────────────────────────────────
     //

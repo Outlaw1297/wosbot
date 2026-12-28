@@ -11,8 +11,11 @@ import dev.frostguard.api.domain.AccountDescriptor;
 import dev.frostguard.api.domain.RawImageData;
 import dev.frostguard.engine.schedule.DelayedTask;
 import dev.frostguard.engine.schedule.LaunchPoint;
+import dev.frostguard.engine.helper.SettledFrameScope;
 import dev.frostguard.engine.helper.TemplateSearchHelper.SearchConfig;
+import dev.frostguard.engine.nav.CommonGameAreas;
 import dev.frostguard.engine.nav.SearchConfigConstants;
+import dev.frostguard.tasks.diagnostics.TaskControlSignals;
 import dev.frostguard.tasks.diagnostics.TaskDiagnosticSnapshots;
 import dev.frostguard.tasks.lifecycle.FormationConfirmationDialog;
 
@@ -43,6 +46,19 @@ public class DailyLabyrinthRoutine extends DelayedTask {
     private static final int STAGE_POLL_MS = 1000;
     private static final int STAGE_OPEN_BUDGET_MS = 8000;
     private static final int BATTLE_COMPLETION_DELAY = 3000;
+    private static final int DEPLOY_PAGE_POLLS = 6;
+    private static final int DEPLOY_PAGE_POLL_MS = 500;
+
+    // The Deploy label is also the tail of Quick Deploy, so each is searched on its own side.
+    static final AreaData DEPLOY_BUTTON_AREA = new AreaData(
+            new PointData(360, 1130), new PointData(720, 1280));
+    static final AreaData QUICK_DEPLOY_BUTTON_AREA = new AreaData(
+            new PointData(0, 1130), new PointData(360, 1280));
+    private static final AreaData QUICK_DEPLOY_PROMPT_AREA = new AreaData(
+            new PointData(300, 620), new PointData(680, 900));
+
+    boolean challengeAttempted;
+    private String failureSnapshot = "";
 
     // =========================== CONSTRUCTOR ===========================
 
@@ -64,7 +80,7 @@ public class DailyLabyrinthRoutine extends DelayedTask {
 
     @Override
     protected void execute() {
-
+        failureSnapshot = "";
         try {
             // Step 1: Navigate to labyrinth menu
             if (!navigateToLabyrinthMenu()) {
@@ -80,6 +96,7 @@ public class DailyLabyrinthRoutine extends DelayedTask {
             reschedule(GameTimeUtils.dailyResetTime());
 
         } catch (Exception e) {
+            TaskControlSignals.rethrowControlSignal(e);
             logError("An error occurred during the Labyrinth task: " + e.getMessage());
             rescheduleOneHourLater("Unexpected error during execution: " + e.getMessage());
         }
@@ -123,10 +140,17 @@ public class DailyLabyrinthRoutine extends DelayedTask {
             logInfo("Opening an open labyrinth area at (" + next.getX() + ", " + next.getY() + ").");
             tapAround(next);
             sleepTask(DUNGEON_OPEN_DELAY);
+            challengeAttempted = false;
             if (waitForOpenedStage()) {
                 completed++;
             } else {
-                logInfo("That labyrinth area has no challenge ready.");
+                if (!challengeAttempted) {
+                    rememberFailure(TaskDiagnosticSnapshots.capture(
+                            emuManager, EMULATOR_NUMBER, "labyrinth", "stage-controls-missing", profile));
+                    logInfo("That labyrinth area has no challenge ready; " + failureSnapshot + ".");
+                } else {
+                    logInfo("That labyrinth area's challenge did not finish.");
+                }
                 dismissFormationConfirmationIfPresent();
                 pressBack();
                 sleepTask(MENU_NAVIGATION_DELAY);
@@ -139,25 +163,28 @@ public class DailyLabyrinthRoutine extends DelayedTask {
     }
 
     private PointData nextOpenDungeon(List<PointData> visited) {
-        PointData found = findUnvisitedDungeon(visited);
-        if (found != null || visited.isEmpty()) {
-            return found;
+        List<PointData> open = openDungeons();
+        if (!open.isEmpty() || visited.isEmpty()) {
+            return unvisited(open, visited);
         }
         for (int look = 0; look < 2; look++) {
             pressBack();
             sleepTask(700);
-            found = findUnvisitedDungeon(visited);
-            if (found != null) {
-                return found;
+            open = openDungeons();
+            if (!open.isEmpty()) {
+                return unvisited(open, visited);
             }
         }
         return null;
     }
 
-    private PointData findUnvisitedDungeon(List<PointData> visited) {
+    private List<PointData> openDungeons() {
         RawImageData frame = emuManager.captureScreen(EMULATOR_NUMBER);
-        BufferedImage image = ImageConverter.toBufferedImage(frame);
-        for (PointData dungeon : LabyrinthOverview.openDungeons(image)) {
+        return LabyrinthOverview.openDungeons(ImageConverter.toBufferedImage(frame));
+    }
+
+    static PointData unvisited(List<PointData> open, List<PointData> visited) {
+        for (PointData dungeon : open) {
             boolean seen = false;
             for (PointData previous : visited) {
                 int dx = previous.getX() - dungeon.getX();
@@ -186,7 +213,8 @@ public class DailyLabyrinthRoutine extends DelayedTask {
             if (stageControlsVisible()) {
                 return true;
             }
-            if (waited >= STAGE_OPEN_BUDGET_MS) {
+            // A challenge that started and failed is not retried within the same visit.
+            if (challengeAttempted || waited >= STAGE_OPEN_BUDGET_MS) {
                 return false;
             }
             if (!announced) {
@@ -240,13 +268,14 @@ public class DailyLabyrinthRoutine extends DelayedTask {
      * Attempts to execute a quick challenge
      */
     private boolean attemptQuickChallenge() {
+        // One frame for every stage control: the Normal Challenge label also matches inside Quick Challenge.
         ImageSearchResultData quickChallengeResult = templateSearchHelper.locatePattern(
                 TemplatesEnum.LABYRINTH_QUICK_CHALLENGE_CURRENT,
-                SearchConfigConstants.SINGLE_WITH_RETRIES);
+                SearchConfigConstants.DEFAULT_SINGLE);
         if (!quickChallengeResult.isFound()) {
             quickChallengeResult = templateSearchHelper.locatePattern(
                     TemplatesEnum.LABYRINTH_QUICK_CHALLENGE,
-                    SearchConfigConstants.SINGLE_WITH_RETRIES);
+                    SearchConfigConstants.DEFAULT_SINGLE);
         }
         if (quickChallengeResult.isFound()) {
             logInfo("'Quick Challenge' is available in the open labyrinth area.");
@@ -291,97 +320,156 @@ public class DailyLabyrinthRoutine extends DelayedTask {
             return false;
         }
 
+        challengeAttempted = true;
         tapInside(normalChallengeResult);
         sleepTask(800);
 
-        // Squad Config: Equalize is under Edit Formation. Quick Deploy fills squads
-        // without opening that editor.
-        if (tapLabyrinthQuickDeploy()) {
-            sleepTask(BATTLE_COMPLETION_DELAY);
-            if (confirmDeployLeft() && finishDeployLeave()) {
-                return true;
-            }
+        ImageSearchResultData deployResult = waitForDeployPage();
+        if (deployResult == null) {
+            warnWithSnapshot("deploy-missing", "Could not find 'Deploy' button for the open labyrinth area");
+            return false;
         }
 
-        // Deploy troops
-        ImageSearchResultData deployResult = templateSearchHelper.locatePattern(
-                TemplatesEnum.LABYRINTH_DEPLOY,
-                SearchConfigConstants.DEFAULT_SINGLE);
-        if (deployResult.isFound()) {
-            // Land of Heroes with an empty hero + slot rejects Deploy; Dec 7 Lana/Mallory
-            // frames stayed on this page after a false completion.
+        prepareFormation();
+        deployResult = locateDeploy();
+        if (!deployResult.isFound()) {
+            warnWithSnapshot("deploy-missing", "Labyrinth Deploy button disappeared after preparing the formation");
+            return false;
+        }
+
+        // Land of Heroes with an empty hero + slot rejects Deploy; Dec 7 Lana/Mallory
+        // frames stayed on this page after a false completion.
+        if (hasEmptyHeroSlot()) {
+            warnWithSnapshot("deploy-incomplete-heroes",
+                    "Labyrinth Deploy page is missing a hero slot; area is not counted as completed");
+            return false;
+        }
+
+        logInfo("'Deploy' button found. Deploying troops for the open labyrinth area.");
+        tapInside(deployResult);
+        sleepTask(BATTLE_COMPLETION_DELAY);
+
+        // A missed Deploy tap leaves Land of Heroes open; Android Back does not leave it.
+        // Deploy-absent alone is not success: the formation editor also hides Deploy.
+        if (!confirmDeployLeft()) {
             if (hasEmptyHeroSlot()) {
-                String snapshot = TaskDiagnosticSnapshots.capture(
-                        emuManager, EMULATOR_NUMBER, "labyrinth", "deploy-incomplete-heroes", profile);
-                logWarning("Labyrinth Deploy page is missing a hero slot; area is not counted as completed"
-                        + (snapshot.isBlank() ? "" : "; " + snapshot) + ".");
+                warnWithSnapshot("deploy-incomplete-heroes",
+                        "Labyrinth Deploy stayed open with an empty hero slot; area is not counted as completed");
                 return false;
             }
-
-            // One more Quick Deploy attempt before plain Deploy (Squad Config bottom-left).
-            if (tapLabyrinthQuickDeploy()) {
+            ImageSearchResultData retry = locateDeploy();
+            if (retry.isFound()) {
+                logInfo("Deploy page still open after the first tap. Retrying Deploy once.");
+                tapInside(retry);
                 sleepTask(BATTLE_COMPLETION_DELAY);
-            } else {
-                logInfo("'Deploy' button found. Deploying troops for the open labyrinth area.");
-                tapInside(deployResult);
             }
-            sleepTask(BATTLE_COMPLETION_DELAY);
+        }
+        if (dismissFormationConfirmationIfPresent()) {
+            logWarning("Labyrinth formation Confirmation after Deploy leave; Exit tapped; "
+                    + "area is not counted as completed.");
+            return false;
+        }
+        if (!confirmDeployLeft()) {
+            warnWithSnapshot("deploy-unchanged",
+                    "Labyrinth Deploy page remained open after retry; area is not counted as completed");
+            return false;
+        }
+        if (!answerDeployConfirmation()) {
+            return false;
+        }
+        if (!finishDeployLeave()) {
+            dismissFormationConfirmationIfPresent();
+            return false;
+        }
+        return true;
+    }
 
-            // A missed Deploy tap leaves Land of Heroes open; Android Back does not leave it.
-            // Deploy-absent alone is not success: the formation editor also hides Deploy.
-            if (!confirmDeployLeft()) {
-                if (dismissFormationConfirmationIfPresent()) {
-                    logWarning("Labyrinth opened formation Confirmation after Deploy; Exit tapped; "
-                            + "area is not counted as completed.");
-                    return false;
-                }
-                if (hasEmptyHeroSlot()) {
-                    String snapshot = TaskDiagnosticSnapshots.capture(
-                            emuManager, EMULATOR_NUMBER, "labyrinth", "deploy-incomplete-heroes", profile);
-                    logWarning("Labyrinth Deploy stayed open with an empty hero slot; area is not counted as completed"
-                            + (snapshot.isBlank() ? "" : "; " + snapshot) + ".");
-                    return false;
-                }
-                ImageSearchResultData retry = templateSearchHelper.locatePattern(
-                        TemplatesEnum.LABYRINTH_DEPLOY,
-                        SearchConfigConstants.DEFAULT_SINGLE);
-                if (retry.isFound()) {
-                    logInfo("Deploy page still open after the first tap. Retrying Deploy once.");
-                    tapInside(retry);
-                    sleepTask(BATTLE_COMPLETION_DELAY);
-                }
+    /** Waits for Squad Config or the single formation page, answering a weekly Quick Deploy prompt on the way. */
+    private ImageSearchResultData waitForDeployPage() {
+        for (int poll = 0; poll < DEPLOY_PAGE_POLLS; poll++) {
+            if (confirmWeeklyQuickDeploy()) {
+                sleepTask(MENU_NAVIGATION_DELAY);
             }
-            if (dismissFormationConfirmationIfPresent()) {
-                logWarning("Labyrinth formation Confirmation after Deploy leave; Exit tapped; "
-                        + "area is not counted as completed.");
-                return false;
+            SettledFrameScope.invalidateCurrent();
+            ImageSearchResultData deploy = locateDeploy();
+            if (deploy.isFound()) {
+                return deploy;
             }
-            if (!confirmDeployLeft()) {
-                String snapshot = TaskDiagnosticSnapshots.capture(
-                        emuManager, EMULATOR_NUMBER, "labyrinth", "deploy-unchanged", profile);
-                logWarning("Labyrinth Deploy page remained open after retry; area is not counted as completed"
-                        + (snapshot.isBlank() ? "" : "; " + snapshot) + ".");
-                return false;
-            }
-            if (!finishDeployLeave()) {
-                String snapshot = TaskDiagnosticSnapshots.capture(
-                        emuManager, EMULATOR_NUMBER, "labyrinth", "deploy-formation-stuck", profile);
-                logWarning("Labyrinth left Deploy without battle/stage evidence; area is not counted as completed"
-                        + (snapshot.isBlank() ? "" : "; " + snapshot) + ".");
-                dismissFormationConfirmationIfPresent();
-                return false;
-            }
+            sleepTask(DEPLOY_PAGE_POLL_MS);
+        }
+        return null;
+    }
+
+    private ImageSearchResultData locateDeploy() {
+        return templateSearchHelper.locatePattern(TemplatesEnum.LABYRINTH_DEPLOY, within(DEPLOY_BUTTON_AREA));
+    }
+
+    private static SearchConfig within(AreaData area) {
+        return SearchConfig.builder()
+                .withArea(area)
+                .withThreshold(90)
+                .withMaxAttempts(1)
+                .withDelay(0)
+                .build();
+    }
+
+    /**
+     * Multi-squad Land of Heroes and Gaia Heart show Quick Deploy on Squad Config.
+     * The single formation page has Equalize instead, and a squad below capacity
+     * raises a Confirmation after Deploy.
+     */
+    private void prepareFormation() {
+        ImageSearchResultData quickDeploy = templateSearchHelper.locatePattern(
+                TemplatesEnum.LABYRINTH_QUICK_DEPLOY, within(QUICK_DEPLOY_BUTTON_AREA));
+        if (quickDeploy.isFound()) {
+            logInfo("'Quick Deploy' button found. Filling the Labyrinth squads.");
+            tapInside(quickDeploy);
+            sleepTask(800);
+            confirmWeeklyQuickDeploy();
+            sleepTask(MENU_NAVIGATION_DELAY);
+            return;
+        }
+        ImageSearchResultData equalize = templateSearchHelper.locatePattern(
+                TemplatesEnum.RALLY_EQUALIZE_BUTTON, within(CommonGameAreas.RALLY_BOTTOM_BUTTON_BAR));
+        if (equalize.isFound()) {
+            logInfo("Equalizing the Labyrinth formation before Deploy.");
+            tapInside(equalize);
+            sleepTask(MENU_NAVIGATION_DELAY);
+            return;
+        }
+        logInfo("Neither Quick Deploy nor Equalize is shown; deploying the current Labyrinth formation.");
+    }
+
+    /** Returns false when an unrecognized Confirmation blocks the deployment. */
+    private boolean answerDeployConfirmation() {
+        RawImageData frame = emuManager.captureScreen(EMULATOR_NUMBER);
+        LabyrinthDeployConfirmation.Evidence evidence = LabyrinthDeployConfirmation.inspect(frame);
+        if (!evidence.present()) {
             return true;
         }
-
-        logWarning("Could not find 'Deploy' button for the open labyrinth area.");
-        return false;
+        String seen = "body='" + evidence.body() + "' left='" + evidence.left() + "' right='" + evidence.right() + "'";
+        if (!evidence.accepted()) {
+            String snapshot = TaskDiagnosticSnapshots.capture(frame, "labyrinth", "deploy-confirmation-unknown", profile);
+            rememberFailure(snapshot);
+            logWarning("Labyrinth Deploy opened an unrecognized Confirmation (" + seen
+                    + "); area is not counted as completed; " + snapshot + ".");
+            pressBack();
+            sleepTask(MENU_NAVIGATION_DELAY);
+            return false;
+        }
+        logInfo("Confirming the Labyrinth deployment prompt (" + seen + ").");
+        tapInside(CommonGameAreas.CONFIRMATION_DIALOG_RIGHT_LABEL);
+        sleepTask(BATTLE_COMPLETION_DELAY);
+        if (!confirmDeployLeft()) {
+            warnWithSnapshot("deploy-unchanged",
+                    "Labyrinth Deploy page returned after its Confirmation; area is not counted as completed");
+            return false;
+        }
+        return true;
     }
 
     private boolean confirmDeployLeft() {
-        ImageSearchResultData stillOpen = templateSearchHelper.locatePattern(
-                TemplatesEnum.LABYRINTH_DEPLOY,
-                SearchConfigConstants.DEFAULT_SINGLE);
+        ImageSearchResultData stillOpen = locateDeploy();
         return stillOpen == null || !stillOpen.isFound();
     }
 
@@ -392,12 +480,15 @@ public class DailyLabyrinthRoutine extends DelayedTask {
      */
     private boolean finishDeployLeave() {
         if (dismissFormationConfirmationIfPresent()) {
+            logWarning("Labyrinth formation Confirmation after Deploy; Exit tapped; area is not counted as completed.");
             return false;
         }
         if (stageChallengeControlsVisible()) {
             return true;
         }
 
+        // Kept so a return to Deploy shows what covered it before the skip taps.
+        RawImageData beforeSkip = emuManager.captureScreen(EMULATOR_NUMBER);
         tapInside(RESULT_SKIP_BUTTON, RESULT_SKIP_BUTTON, 10, 50);
         sleepTask(700);
         if (dismissFormationConfirmationIfPresent()) {
@@ -407,8 +498,10 @@ public class DailyLabyrinthRoutine extends DelayedTask {
             return true;
         }
         if (!confirmDeployLeft()) {
-            // Battle ended (e.g. defeat) and returned to Deploy; back out so the caller is not stranded on Deploy.
-            logInfo("Deploy screen reopened after battle skip; backing out to stage view.");
+            String snapshot = TaskDiagnosticSnapshots.capture(beforeSkip, "labyrinth", "deploy-reopened", profile);
+            rememberFailure(snapshot);
+            logWarning("Labyrinth Deploy page reopened after the battle skip; area is not counted as completed; "
+                    + snapshot + ".");
             pressBack();
             sleepTask(700);
             dismissFormationConfirmationIfPresent();
@@ -417,13 +510,34 @@ public class DailyLabyrinthRoutine extends DelayedTask {
         // Battle result path: Deploy gone, no Confirmation, no stage yet — one careful Back.
         pressBack();
         sleepTask(700);
-        if (dismissFormationConfirmationIfPresent()) {
-            return stageChallengeControlsVisible() || confirmDeployLeft();
+        dismissFormationConfirmationIfPresent();
+        if (stageChallengeControlsVisible() || confirmDeployLeft()) {
+            return true;
         }
-        return stageChallengeControlsVisible() || confirmDeployLeft();
+        warnWithSnapshot("deploy-formation-stuck",
+                "Labyrinth left Deploy without battle/stage evidence; area is not counted as completed");
+        return false;
+    }
+
+    private void warnWithSnapshot(String type, String message) {
+        String snapshot = TaskDiagnosticSnapshots.capture(emuManager, EMULATOR_NUMBER, "labyrinth", type, profile);
+        rememberFailure(snapshot);
+        logWarning(message + (snapshot.isBlank() ? "" : "; " + snapshot) + ".");
+    }
+
+    private void rememberFailure(String snapshot) {
+        if (failureSnapshot.isBlank()) {
+            failureSnapshot = snapshot;
+        }
     }
 
     private boolean stageChallengeControlsVisible() {
+        ImageSearchResultData current = templateSearchHelper.locatePattern(
+                TemplatesEnum.LABYRINTH_QUICK_CHALLENGE_CURRENT,
+                SearchConfigConstants.DEFAULT_SINGLE);
+        if (current != null && current.isFound()) {
+            return true;
+        }
         ImageSearchResultData quick = templateSearchHelper.locatePattern(
                 TemplatesEnum.LABYRINTH_QUICK_CHALLENGE,
                 SearchConfigConstants.DEFAULT_SINGLE);
@@ -476,57 +590,35 @@ public class DailyLabyrinthRoutine extends DelayedTask {
     }
 
     /**
-     * Squad Config bottom-left Quick Deploy fills underfilled squads. Template
-     * first; fixed ROI fallback measured on the 14 Dec 2026 Squad Config frame.
-     */
-    private boolean tapLabyrinthQuickDeploy() {
-        ImageSearchResultData quickDeploy = templateSearchHelper.locatePattern(
-                TemplatesEnum.LABYRINTH_QUICK_DEPLOY,
-                SearchConfigConstants.DEFAULT_SINGLE);
-        if (quickDeploy.isFound()) {
-            logInfo("'Quick Deploy' button found. Deploying for the open labyrinth area.");
-            tapInside(quickDeploy);
-            sleepTask(400);
-            confirmWeeklyQuickDeploy();
-            return true;
-        }
-        // Squad Config label can miss the cropped template; the control is still fixed.
-        logInfo("Quick Deploy template missed; tapping Squad Config Quick Deploy ROI.");
-        tapInside(new PointData(40, 1180), new PointData(340, 1260));
-        sleepTask(400);
-        confirmWeeklyQuickDeploy();
-        return true;
-    }
-
-    /**
      * The update shows a weekly Quick Deploy explanation. Check its empty box,
      * then confirm the blue Quick Deploy button before looking for Deploy.
      */
-    private void confirmWeeklyQuickDeploy() {
+    private boolean confirmWeeklyQuickDeploy() {
         RawImageData frame = emuManager.captureScreen(EMULATOR_NUMBER);
         ImageSearchResultData prompt = emuManager.locatePattern(
                 EMULATOR_NUMBER,
                 frame,
                 TemplatesEnum.LABYRINTH_QUICK_DEPLOY,
-                new PointData(300, 620),
-                new PointData(680, 900),
+                QUICK_DEPLOY_PROMPT_AREA.topLeft(),
+                QUICK_DEPLOY_PROMPT_AREA.bottomRight(),
                 90);
         if (!prompt.isFound()) {
-            return;
+            return false;
         }
 
         PointData checkbox = LabyrinthQuickDeployPrompt.locateCheckbox(
                 ImageConverter.toBufferedImage(frame));
         if (checkbox == null) {
-            logWarning("Weekly Quick Deploy prompt is open, but its checkbox was not found.");
-            return;
+            logInfo("Weekly Quick Deploy prompt is open without an empty checkbox; confirming it as is.");
+        } else {
+            logInfo("Checking the weekly Quick Deploy box at " + checkbox);
+            tapNear(checkbox);
+            sleepTask(300);
         }
-        logInfo("Checking the weekly Quick Deploy box at " + checkbox);
-        tapNear(checkbox);
-        sleepTask(300);
         logInfo("Confirming Quick Deploy at " + prompt.getPoint());
         tapInside(prompt);
         sleepTask(400);
+        return true;
     }
 
     /**
@@ -536,7 +628,8 @@ public class DailyLabyrinthRoutine extends DelayedTask {
      */
     private void rescheduleOneHourLater(String reason) {
         LocalDateTime nextExecution = LocalDateTime.now().plusHours(1);
-        logWarning(reason + ". Rescheduling task for one hour later.");
+        logWarning(reason + ". Rescheduling task for one hour later."
+                + (failureSnapshot.isBlank() ? "" : " " + failureSnapshot));
         this.reschedule(nextExecution);
     }
 

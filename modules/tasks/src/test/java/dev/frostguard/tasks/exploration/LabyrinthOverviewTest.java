@@ -26,6 +26,16 @@ class LabyrinthOverviewTest {
     }
 
     @Test
+    void findsTheGaiaHeartNameplateAboveTheRewardRow() throws IOException {
+        java.util.List<PointData> open = LabyrinthOverview.openDungeons(
+                fixture("/labyrinth/labyrinth-overview-gaia-heart-20261227.png"));
+
+        assertTrue(open.size() == 1, "open=" + open);
+        assertTrue(open.get(0).getX() >= 285 && open.get(0).getX() <= 320, "x=" + open.get(0).getX());
+        assertTrue(open.get(0).getY() >= 1050 && open.get(0).getY() <= 1080, "y=" + open.get(0).getY());
+    }
+
+    @Test
     void everyOpenNameplateIsAChallengeTarget() {
         BufferedImage frame = new BufferedImage(720, 1280, BufferedImage.TYPE_INT_RGB);
         fill(frame, 80, 280, 250, 340, 120, 73, 233);
@@ -49,8 +59,11 @@ class LabyrinthOverviewTest {
     }
 
     private static BufferedImage overview() throws IOException {
-        try (InputStream stream = LabyrinthOverviewTest.class.getResourceAsStream(
-                "/labyrinth/labyrinth-overview-20261109.png")) {
+        return fixture("/labyrinth/labyrinth-overview-20261109.png");
+    }
+
+    private static BufferedImage fixture(String path) throws IOException {
+        try (InputStream stream = LabyrinthOverviewTest.class.getResourceAsStream(path)) {
             return ImageIO.read(Objects.requireNonNull(stream, "Missing labyrinth overview fixture"));
         }
     }

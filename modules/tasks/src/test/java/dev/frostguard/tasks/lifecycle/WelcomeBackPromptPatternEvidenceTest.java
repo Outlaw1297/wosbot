@@ -1,12 +1,14 @@
 package dev.frostguard.tasks.lifecycle;
 
-import dev.frostguard.api.configs.TemplatesEnum;
-import dev.frostguard.api.domain.ImageSearchResultData;
-import dev.frostguard.api.domain.PointData;
+import dev.frostguard.api.domain.RawImageData;
+import dev.frostguard.engine.helper.WelcomeBackDialog;
+import dev.frostguard.engine.helper.WelcomeBackDialog.Evidence;
 import dev.frostguard.vision.match.OpenCvPatternLocator;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 
+import javax.imageio.ImageIO;
+import java.awt.image.BufferedImage;
 import java.io.IOException;
 import java.io.InputStream;
 import java.util.Objects;
@@ -15,11 +17,6 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class WelcomeBackPromptPatternEvidenceTest {
-
-    private static final PointData TITLE_TOP_LEFT = new PointData(170, 170);
-    private static final PointData TITLE_BOTTOM_RIGHT = new PointData(550, 340);
-    private static final PointData CONFIRM_TOP_LEFT = new PointData(150, 880);
-    private static final PointData CONFIRM_BOTTOM_RIGHT = new PointData(570, 1140);
 
     @BeforeAll
     static void loadOpenCv() throws IOException {
@@ -34,8 +31,7 @@ class WelcomeBackPromptPatternEvidenceTest {
     void detectsTitleAndConcreteConfirmTargetFromSavedFrame() throws IOException {
         Evidence evidence = inspect("/startup/welcome-back-dialog-20260821.png");
 
-        assertTrue(evidence.title().isFound());
-        assertTrue(evidence.confirm().isFound());
+        assertTrue(evidence.detected());
         assertTrue(evidence.confirm().hasMatchedArea());
     }
 
@@ -56,28 +52,25 @@ class WelcomeBackPromptPatternEvidenceTest {
         for (String path : new String[] {
                 "/startup/mandatory-update-dialog-20260820.png",
                 "/startup/resource-download-prompt-20260817.png" }) {
-            Evidence evidence = inspect(path);
-            assertFalse(evidence.title().isFound() && evidence.confirm().isFound(), path);
+            assertFalse(inspect(path).detected(), path);
         }
     }
 
     private static Evidence inspect(String path) throws IOException {
-        byte[] frame = bytes(path);
-        ImageSearchResultData title = OpenCvPatternLocator.locatePattern(
-                frame, TemplatesEnum.GAME_START_WELCOME_BACK_TITLE.getTemplate(),
-                TITLE_TOP_LEFT, TITLE_BOTTOM_RIGHT, 90);
-        ImageSearchResultData confirm = OpenCvPatternLocator.locatePattern(
-                frame, TemplatesEnum.GAME_START_WELCOME_BACK_CONFIRM_BUTTON.getTemplate(),
-                CONFIRM_TOP_LEFT, CONFIRM_BOTTOM_RIGHT, 90);
-        return new Evidence(title, confirm);
-    }
-
-    private static byte[] bytes(String path) throws IOException {
         try (InputStream stream = WelcomeBackPromptPatternEvidenceTest.class.getResourceAsStream(path)) {
-            return Objects.requireNonNull(stream, "Missing test resource: " + path).readAllBytes();
+            BufferedImage image = ImageIO.read(Objects.requireNonNull(stream, "Missing test resource: " + path));
+            byte[] rgba = new byte[image.getWidth() * image.getHeight() * 4];
+            int offset = 0;
+            for (int y = 0; y < image.getHeight(); y++) {
+                for (int x = 0; x < image.getWidth(); x++) {
+                    int rgb = image.getRGB(x, y);
+                    rgba[offset++] = (byte) ((rgb >> 16) & 0xFF);
+                    rgba[offset++] = (byte) ((rgb >> 8) & 0xFF);
+                    rgba[offset++] = (byte) (rgb & 0xFF);
+                    rgba[offset++] = (byte) 0xFF;
+                }
+            }
+            return WelcomeBackDialog.inspect(RawImageData.capture(rgba, image.getWidth(), image.getHeight(), 32));
         }
-    }
-
-    private record Evidence(ImageSearchResultData title, ImageSearchResultData confirm) {
     }
 }

@@ -347,17 +347,15 @@ private FurnaceOpen classifyOpenedFurnace(RawImageData frame) {
         if (tapFurnacePanelUpgrade(frame)) {
             return FurnaceOpen.ENTRY;
         }
-        FurnacePanelDetector.Evidence evidence = FurnacePanelDetector.inspect(
-                (template, area, threshold) -> emuManager.locatePattern(
-                        EMULATOR_NUMBER, frame, template,
-                        area.topLeft(), area.bottomRight(), threshold));
+        FurnacePanelDetector.Matcher matcher = matcherOn(frame);
+        FurnacePanelDetector.Evidence evidence = FurnacePanelDetector.inspect(matcher);
         if (evidence.busyDetail()) {
             logInfo(routineLogPrioritiseFurnaceLine(
                     "Busy furnace detail panel detected; Finish/Speedup stay untapped."));
             return FurnaceOpen.BUSY;
         }
         CityUpgradeAction.Decision radial = CityUpgradeAction.inspect(
-                ImageConverter.toBufferedImage(frame));
+                matcher, ImageConverter.toBufferedImage(frame));
         if (radial.busy()) {
             return FurnaceOpen.BUSY;
         }
@@ -371,6 +369,16 @@ private FurnaceOpen classifyOpenedFurnace(RawImageData frame) {
             return FurnaceOpen.ENTRY;
         }
         return FurnaceOpen.MISSED;
+    }
+
+private FurnacePanelDetector.Matcher matcherOn(RawImageData frame) {
+        return (template, area, threshold) -> emuManager.locatePattern(
+                EMULATOR_NUMBER, frame, template, area.topLeft(), area.bottomRight(), threshold);
+    }
+
+private boolean isCoveredFurnaceConfirm(RawImageData frame) {
+        return UpgradeConfirmationEvidence.coveredFurnaceConfirm(
+                matcherOn(frame), ImageConverter.toBufferedImage(frame)) != null;
     }
 
 static boolean acceptsFurnaceConfirmation(ImageSearchResultData result) {
@@ -392,7 +400,7 @@ private FurnaceConfirm confirmBlueFurnaceUpgrade() {
             PointData tap = null;
             if (acceptsFurnaceConfirmation(upgrade)) {
                 tap = upgrade.getPoint();
-            } else if (labelReadsUpgrade()) {
+            } else if (isCoveredFurnaceConfirm(frame) || labelReadsUpgrade()) {
                 tap = FURNACE_CONFIRM_TAP;
             }
             if (tap == null) {
@@ -416,7 +424,7 @@ private FurnaceConfirm confirmBlueFurnaceUpgrade() {
                     EMULATOR_NUMBER, after, GAME_HOME_SHORTCUTS_UPGRADE_TEXT,
                     FURNACE_CONFIRM_SEARCH.topLeft(), FURNACE_CONFIRM_SEARCH.bottomRight(),
                     FURNACE_CONFIRM_MIN_SCORE);
-            if (acceptsFurnaceConfirmation(stillThere) || labelReadsUpgrade()) {
+            if (acceptsFurnaceConfirmation(stillThere) || isCoveredFurnaceConfirm(after) || labelReadsUpgrade()) {
                 logInfo(routineLogPrioritiseFurnaceLine(
                         "Blue Upgrade stayed on screen. Backing out of the menu twice."));
                 backOutOfFurnaceMenus();

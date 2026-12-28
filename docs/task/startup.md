@@ -2,6 +2,9 @@
 
 Initialization distinguishes startup blockers before attempting recovery:
 
+- A game that is not listed as installed is rechecked for 30 seconds. If it is
+  still missing, an action-required cooldown releases the slot for 15 minutes.
+
 - The English Tips dialog
   `The account has been logged in on another device. Please sign in again on
   this device.` (Contact Us / Reconnect) never taps Reconnect. Frostguard

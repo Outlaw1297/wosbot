@@ -18,6 +18,7 @@ import org.junit.jupiter.api.Test;
 
 import dev.frostguard.api.configs.TemplatesEnum;
 import dev.frostguard.api.domain.ImageSearchResultData;
+import dev.frostguard.api.domain.OcrSettingsData;
 import dev.frostguard.api.domain.PointData;
 import dev.frostguard.api.domain.RawImageData;
 import dev.frostguard.engine.nav.CommonOCRSettings;
@@ -68,9 +69,35 @@ class CityUpgradeTrainingBusyFrameTest {
         assertEquals(Duration.ofHours(7).plusMinutes(41).plusSeconds(1), decision.remaining());
     }
 
+    @Test
+    void readsMultiDayCountdownsFromSavedBuildings() throws Exception {
+        assertEquals(Duration.ofDays(2).plusHours(22).plusMinutes(26).plusSeconds(52),
+                countdownOn("/city/building-menu-three-busy-20261223.png"));
+        assertEquals(Duration.ofDays(1).plusHours(14).plusMinutes(39).plusSeconds(47),
+                countdownOn("/city/building-menu-busy-one-day-20261227.png"));
+    }
+
+    private static Duration countdownOn(String path) throws Exception {
+        RawImageData frame = rgbaFrame(ImageIO.read(new ByteArrayInputStream(resource(path))));
+        String clock = readClock(frame, CommonOCRSettings.MARCH_QUEUE_TIMER_SETTINGS);
+        if (TrainingCampBusyRead.missesDayCount(clock)) {
+            clock = TrainingCampBusyRead.withRecoveredDay(clock, readClock(frame, LeftMenuTextSettings.WHITE_DAY_DURATION));
+        }
+        return TrainingCampBusyRead.countdown(clock);
+    }
+
+    private static String readClock(RawImageData frame, OcrSettingsData settings) throws Exception {
+        return OcrEngine.recognizeText(frame, TrainingCampBusyRead.CLOCK_AREA.topLeft(),
+                TrainingCampBusyRead.CLOCK_AREA.bottomRight(), settings).trim();
+    }
+
     private static byte[] resource() throws IOException {
-        try (InputStream stream = CityUpgradeTrainingBusyFrameTest.class.getResourceAsStream(FRAME)) {
-            return Objects.requireNonNull(stream, "Missing " + FRAME).readAllBytes();
+        return resource(FRAME);
+    }
+
+    private static byte[] resource(String path) throws IOException {
+        try (InputStream stream = CityUpgradeTrainingBusyFrameTest.class.getResourceAsStream(path)) {
+            return Objects.requireNonNull(stream, "Missing " + path).readAllBytes();
         }
     }
 

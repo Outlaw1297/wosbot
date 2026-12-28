@@ -18,6 +18,7 @@ import dev.frostguard.engine.helper.StaminaTopUpResult;
 import dev.frostguard.engine.nav.CommonGameAreas;
 import dev.frostguard.engine.nav.CommonOCRSettings;
 import dev.frostguard.engine.nav.HorizontalStripSeeker;
+import dev.frostguard.engine.nav.WorldSearchStrip;
 import dev.frostguard.engine.nav.SearchConfigConstants;
 import dev.frostguard.engine.schedule.DelayedTask;
 import dev.frostguard.engine.schedule.LaunchPoint;
@@ -40,16 +41,6 @@ public class PolarTerrorHuntingRoutine extends DelayedTask {
 private static final int DEFAULT_STAMINA_RESERVE = 130;
 private static final int MIN_POLAR_LEVEL = 1;
 private static final int MAX_POLAR_LEVEL_LIMIT = 8;
-// Same timed short pulls as Gather — instant full-width flings clip Terror off-screen.
-private static final AreaData SEARCH_TAB_STRIP_AREA = AreaData.of(1, 838, 715, 982);
-private static final PointData SEARCH_TAB_LEFT_FROM = new PointData(300, 913);
-private static final PointData SEARCH_TAB_LEFT_TO = new PointData(420, 913);
-private static final PointData SEARCH_TAB_RIGHT_FROM = new PointData(520, 913);
-private static final PointData SEARCH_TAB_RIGHT_TO = new PointData(400, 913);
-private static final int SEARCH_TAB_SWIPE_DURATION_MS = 700;
-private static final long SEARCH_TAB_SETTLE_MS = 700L;
-private static final int SEARCH_TAB_EDGE_STABLE_CONFIRMATIONS = 2;
-private static final int SEARCH_TAB_MAX_SWIPES_PER_DIRECTION = 12;
 // Enough taps to cross the selector's whole range in one go, in either direction.
 private static final int LEVEL_SELECTOR_SWEEP_TAPS = MAX_POLAR_LEVEL_LIMIT;
 // The selector minimum differs per profile (older accounts cannot go below level 4), so the level is
@@ -116,10 +107,6 @@ private boolean useStaminaItems;
 private int staminaItemReserve;
 
 private PolarTerrorExpertBonusState configuredExpertBonusState;
-
-private PolarTerrorExpertBonusState effectiveExpertBonusState;
-
-private boolean rewardDetailsLayoutResolved;
 
 private String specialRewardsFailureSnapshot;
 
@@ -677,8 +664,6 @@ private void hydrateConfiguration() {
         String configuredLayout = profile.getConfig(
                 ConfigurationKeyEnum.POLAR_TERROR_EXPERT_BONUS_LAYOUT_STRING, String.class);
         this.configuredExpertBonusState = PolarTerrorExpertBonusState.fromStoredValue(configuredLayout);
-        this.effectiveExpertBonusState = configuredExpertBonusState;
-        this.rewardDetailsLayoutResolved = false;
         this.specialRewardsBudget = new PolarSpecialRewardsBudget();
 
         this.maxMarches = Math.min(6, Math.max(1, this.maxMarches));
@@ -711,8 +696,7 @@ private Integer inspectSpecialRewards() {
         tapInside(magnifyingGlass);
         sleepTask(2000);
 
-        resolveRewardDetailsLayout();
-        Integer remaining = searchSpecialRewardsValue(rewardDetailsLayout());
+        Integer remaining = readSpecialRewards();
         if (remaining == null) {
             specialRewardsFailureSnapshot = TaskDiagnosticSnapshots.capture(
                     emuManager, EMULATOR_NUMBER, "polarterror", "special-rewards-read-failed", profile);
@@ -724,28 +708,38 @@ private Integer inspectSpecialRewards() {
         return remaining;
     }
 
-private void resolveRewardDetailsLayout() {
-        if (rewardDetailsLayoutResolved || configuredExpertBonusState != PolarTerrorExpertBonusState.NOT_DEFINED) {
-            return;
-        }
+private Integer readSpecialRewards() {
+        PolarRewardDetailsLayout.Reading reading = PolarRewardDetailsLayout.read(
+                configuredExpertBonusState,
+                new PolarRewardDetailsLayout.Reader() {
+                    @Override
+                    public boolean expertBonusVisible() {
+                        return stringHelper.attemptRecognition(
+                                CommonGameAreas.POLAR_EXPERT_BONUS_HEADER,
+                                1,
+                                0L,
+                                CommonOCRSettings.POLAR_EXPERT_BONUS_SETTINGS,
+                                PolarRewardDetailsLayout::isExpertBonus,
+                                String::trim) != null;
+                    }
 
-        rewardDetailsLayoutResolved = true;
-        String detected = stringHelper.attemptRecognition(
-                CommonGameAreas.POLAR_EXPERT_BONUS_HEADER,
-                1,
-                0L,
-                CommonOCRSettings.POLAR_EXPERT_BONUS_SETTINGS,
-                text -> text != null && text.toLowerCase(Locale.ROOT).matches(".*expert\\s*bonus.*"),
-                String::trim);
-        PolarRewardDetailsLayout.Resolution resolution = PolarRewardDetailsLayout.resolve(
-                configuredExpertBonusState, detected != null);
-        effectiveExpertBonusState = resolution.effectiveState();
-        if (!resolution.persistExistence()) {
-            logWarning(routineLogPolarTerrorHuntingLine(
-                    "Expert Bonus layout probe was inconclusive; using the no-Expert Special Rewards mapping for this run"));
-            return;
+                    @Override
+                    public Integer specialRewards(PolarRewardDetailsLayout.Mapping mapping) {
+                        return searchSpecialRewardsValue(mapping);
+                    }
+                });
+        PolarRewardDetailsLayout.Resolution resolution = reading.resolution();
+        if (resolution.persistExistence()) {
+            saveExpertBonusLayout();
+        } else if (resolution.effectiveState() == PolarTerrorExpertBonusState.NOT_CONFIRMED
+                && reading.remaining() != null) {
+            logDebug(routineLogPolarTerrorHuntingLine(
+                    "Expert Bonus header was not seen; Special Rewards was read with " + resolution.mapping()));
         }
+        return reading.remaining();
+    }
 
+private void saveExpertBonusLayout() {
         if (ConfigService.obtain().writeAccountSetting(
                 profile,
                 ConfigurationKeyEnum.POLAR_TERROR_EXPERT_BONUS_LAYOUT_STRING,
@@ -758,15 +752,8 @@ private void resolveRewardDetailsLayout() {
         }
     }
 
-private PolarRewardDetailsLayout.Mapping rewardDetailsLayout() {
-        return PolarRewardDetailsLayout.resolve(effectiveExpertBonusState, false).mapping();
-    }
-
 private Integer searchSpecialRewardsValue(PolarRewardDetailsLayout.Mapping layout) {
-        AreaData headerArea = layout == PolarRewardDetailsLayout.Mapping.CONFIRMED_EXPERT_BONUS
-                ? CommonGameAreas.POLAR_SPECIAL_REWARDS_WITH_EXPERT_HEADER
-                : CommonGameAreas.POLAR_SPECIAL_REWARDS_WITHOUT_EXPERT_HEADER;
-        return readVisibleSpecialRewardsCount(headerArea);
+        return readVisibleSpecialRewardsCount(PolarRewardDetailsLayout.headerArea(layout));
     }
 
 private Integer readVisibleSpecialRewardsCount(AreaData headerArea) {
@@ -782,13 +769,8 @@ private Integer readVisibleSpecialRewardsCount(AreaData headerArea) {
                 1,
                 0L,
                 CommonOCRSettings.POLAR_SPECIAL_REWARDS_SETTINGS,
-                text -> text != null && text.toLowerCase().matches(
-                        ".*special\\s*rewards\\s*\\(?\\s*\\d+\\s*left.*"),
-                text -> {
-                    String countText = text.toLowerCase().replaceFirst(
-                            ".*special\\s*rewards\\s*\\(?\\s*(\\d+)\\s*left.*", "$1");
-                    return Integer.parseInt(countText);
-                });
+                PolarRewardDetailsLayout::isSpecialRewards,
+                PolarRewardDetailsLayout::specialRewardsCount);
         if (count != null) {
             logInfo(routineLogPolarTerrorHuntingLine("Special rewards counter: " + count + " left"));
         }
@@ -801,8 +783,8 @@ private String failureSnapshotType(RallyLaunchOutcome outcome) {
 
 private boolean openUpPolarsMenu(int polarLevel) {
 
-        ImageSearchResultData polarTerror = ImageSearchResultData.miss();
-        for (int attempt = 1; attempt <= 2 && !polarTerror.isFound(); attempt++) {
+        boolean tabSelected = false;
+        for (int attempt = 1; attempt <= 2 && !tabSelected; attempt++) {
             navigationHelper.ensureCorrectScreenLocation(getRequiredStartLocation());
             logInfo(routineLogPolarTerrorHuntingLine(String.format(
                     "Search panel attempt %d/2: opening world search area", attempt)));
@@ -810,9 +792,10 @@ private boolean openUpPolarsMenu(int polarLevel) {
             tapInside(new PointData(25, 850), new PointData(67, 898));
             sleepTask(2000);
 
-            polarTerror = seekPolarTerrorTab();
+            ImageSearchResultData polarTerror = seekPolarTerrorTab();
+            tabSelected = polarTerror.isFound() && selectPolarTerrorTab(polarTerror);
 
-            if (!polarTerror.isFound()) {
+            if (!tabSelected) {
                 logWarning(routineLogPolarTerrorHuntingLine(String.format(
                         "Search panel attempt %d/2: Polar Terror tab not verified", attempt)));
                 pressBack();
@@ -820,13 +803,11 @@ private boolean openUpPolarsMenu(int polarLevel) {
             }
         }
 
-        if (!polarTerror.isFound()) {
-            logWarning(routineLogPolarTerrorHuntingLine("Polar Terror tab not found after swiping search tabs"));
+        if (!tabSelected) {
+            logWarning(routineLogPolarTerrorHuntingLine("Polar Terror tab was not found and selected on the search strip"));
             return false;
         }
 
-        tapInside(polarTerror);
-        sleepTask(500);
         if (polarLevel != -1) {
             boolean levelSelected;
             if (huntHighestLevel) {
@@ -857,17 +838,37 @@ private boolean openUpPolarsMenu(int polarLevel) {
         return true;
     }
 
+private boolean selectPolarTerrorTab(ImageSearchResultData polarTerror) {
+        return WorldSearchStrip.select(new WorldSearchStrip.SelectionHost() {
+            @Override
+            public void tap(ImageSearchResultData tab) {
+                tapInside(tab);
+            }
+
+            @Override
+            public void settle(long millis) {
+                sleepTask(millis);
+            }
+
+            @Override
+            public RawImageData capture() {
+                return emuManager.captureScreen(EMULATOR_NUMBER);
+            }
+
+            @Override
+            public ImageSearchResultData locate(RawImageData frame) {
+                return emuManager.locatePattern(EMULATOR_NUMBER, frame, TemplatesEnum.POLAR_TERROR_SEARCH_ICON,
+                        WorldSearchStrip.AREA.topLeft(), WorldSearchStrip.AREA.bottomRight(), 90);
+            }
+
+            @Override
+            public void info(String message) {
+                logInfo(routineLogPolarTerrorHuntingLine(message));
+            }
+        }, polarTerror, "Polar Terror");
+    }
+
 private ImageSearchResultData seekPolarTerrorTab() {
-        HorizontalStripSeeker.Config config = new HorizontalStripSeeker.Config(
-                SEARCH_TAB_STRIP_AREA,
-                SEARCH_TAB_LEFT_FROM,
-                SEARCH_TAB_LEFT_TO,
-                SEARCH_TAB_RIGHT_FROM,
-                SEARCH_TAB_RIGHT_TO,
-                SEARCH_TAB_SWIPE_DURATION_MS,
-                SEARCH_TAB_SETTLE_MS,
-                SEARCH_TAB_EDGE_STABLE_CONFIRMATIONS,
-                SEARCH_TAB_MAX_SWIPES_PER_DIRECTION);
         return HorizontalStripSeeker.seek(
                 new HorizontalStripSeeker.Host() {
                     @Override
@@ -896,7 +897,7 @@ private ImageSearchResultData seekPolarTerrorTab() {
                         logDebug(routineLogPolarTerrorHuntingLine(message));
                     }
                 },
-                config,
+                WorldSearchStrip.SEEK,
                 "Polar Terror search tab",
                 () -> templateSearchHelper.locatePattern(
                         TemplatesEnum.POLAR_TERROR_SEARCH_ICON,

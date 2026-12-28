@@ -19,6 +19,7 @@ import dev.frostguard.api.configs.TpDailyTaskEnum;
 import dev.frostguard.api.domain.AccountDescriptor;
 import dev.frostguard.api.domain.ImageSearchResultData;
 import dev.frostguard.api.domain.PointData;
+import dev.frostguard.api.domain.RawImageData;
 import dev.frostguard.engine.helper.TemplateSearchHelper;
 import dev.frostguard.api.runtime.WorkspacePaths;
 import dev.frostguard.engine.error.ADBConnectionException;
@@ -289,13 +290,66 @@ class NomadicMerchantRoutineTest {
     }
 
     @Test
-    void waitsOutTheRewardFlyoutBeforeTreatingAMissAsClaimed() {
-        assertFalse(NomadicMerchantRoutine.resourceClaimConfirmed(
-                false, NomadicMerchantRoutine.RESOURCE_CONFIRM_MIN_SETTLE_MS - 1));
-        assertFalse(NomadicMerchantRoutine.resourceClaimConfirmed(
-                true, NomadicMerchantRoutine.RESOURCE_CONFIRM_WINDOW_MS));
-        assertTrue(NomadicMerchantRoutine.resourceClaimConfirmed(
-                false, NomadicMerchantRoutine.RESOURCE_CONFIRM_MIN_SETTLE_MS));
+    void extendsAVisitOnlyWhileItKeepsMakingProgress() {
+        long deadline = 1_000_000L;
+        long hardDeadline = deadline + 4 * 60 * 1000L;
+
+        assertFalse(NomadicMerchantRoutine.isTimedOut(deadline - 1, deadline, 0L));
+        assertTrue(NomadicMerchantRoutine.isTimedOut(deadline, deadline, 0L));
+        assertFalse(NomadicMerchantRoutine.isTimedOut(deadline + 60_000L, deadline, deadline + 50_000L));
+        assertTrue(NomadicMerchantRoutine.isTimedOut(deadline + 60_000L, deadline, deadline));
+        assertTrue(NomadicMerchantRoutine.isTimedOut(hardDeadline, deadline, hardDeadline - 1));
+    }
+
+    @Test
+    void dismissesADialogAndSkipsTheSlotThatOpenedIt() {
+        GridRoutine routine = new GridRoutine();
+        routine.dialogAfterFirstClaim = true;
+        LocalDateTime before = LocalDateTime.now();
+
+        routine.execute();
+
+        assertEquals(List.of("claim-0", "back"), routine.events);
+        assertEquals(NomadicMerchantProgress.TIMEOUT_RETRY, routine.progress());
+        assertEquals(NomadicMerchantRescheduleReason.NO_COLLECT_ERROR, routine.rescheduleReason());
+        assertTrue(routine.scheduledTime().isAfter(before.plusMinutes(4)));
+        assertTrue(routine.scheduledTime().isBefore(LocalDateTime.now().plusMinutes(6)));
+    }
+
+    @Test
+    void clearsATooltipBeforeScanningTheGrid() {
+        GridRoutine routine = new GridRoutine();
+        routine.view = NomadicMerchantGrid.View.COVERED;
+        routine.offers = false;
+
+        routine.execute();
+
+        assertEquals(List.of("dismiss-tooltip"), routine.events);
+        assertEquals(NomadicMerchantProgress.COMPLETED_UNVERIFIED, routine.progress());
+    }
+
+    @Test
+    void buysNothingWhenTheGridNeverClears() {
+        GridRoutine routine = new GridRoutine();
+        routine.view = NomadicMerchantGrid.View.ELSEWHERE;
+        routine.stuck = true;
+
+        routine.execute();
+
+        assertEquals(List.of("back"), routine.events);
+        assertEquals(NomadicMerchantProgress.TIMEOUT_RETRY, routine.progress());
+        assertEquals(NomadicMerchantRescheduleReason.NO_COLLECT_ERROR, routine.rescheduleReason());
+    }
+
+    @Test
+    void doesNotTapVipControlsWhenNoDialogOpened() {
+        RepeatedVipRoutine routine = new RepeatedVipRoutine();
+        routine.dialogOpens = false;
+
+        routine.execute();
+
+        assertEquals(0, routine.vipPurchaseAttempts);
+        assertEquals(0, routine.vipBuyTaps);
     }
 
     @Test
@@ -304,11 +358,11 @@ class NomadicMerchantRoutineTest {
 
         routine.execute();
 
-        assertEquals(List.of("resource-scan", "refresh-search", "tap", "wait-500",
-                "resource-scan", "resource-claimed", "resource-scan", "refresh-search", "tap", "wait-500",
+        assertEquals(List.of("resource-scan", "refresh-search", "tap", "wait-1500",
+                "resource-scan", "resource-claimed", "resource-scan", "refresh-search", "tap", "wait-1500",
                 "resource-scan", "refresh-search"), routine.events);
         assertEquals(2, routine.refreshTaps);
-        assertEquals(List.of(500L, 500L), routine.waits);
+        assertEquals(List.of(1500L, 1500L), routine.waits);
         assertEquals(NomadicMerchantProgress.COMPLETED_SUCCESS_RESCHEDULED, routine.progress());
         assertEquals(2, routine.visitResults.freeRefreshTapsDispatchedCount());
         assertEquals(1, routine.visitResults.freeResourcesClaimedCount());
@@ -403,9 +457,93 @@ class NomadicMerchantRoutineTest {
         ADBConnectionException failure = assertThrows(ADBConnectionException.class, routine::execute);
 
         assertSame(routine.waitFailure, failure);
-        assertEquals(List.of("resource-scan", "refresh-search", "tap", "wait-500"), routine.events);
+        assertEquals(List.of("resource-scan", "refresh-search", "tap", "wait-1500"), routine.events);
         assertEquals(NomadicMerchantProgress.TIMEOUT_RETRY, routine.progress());
         assertEquals(1, routine.visitResults.freeRefreshTapsDispatchedCount());
+    }
+
+    private abstract static class ClearGridRoutine extends NomadicMerchantRoutine {
+        private ClearGridRoutine(AccountDescriptor profile, TpDailyTaskEnum task) {
+            super(profile, task);
+        }
+
+        @Override
+        RawImageData scanFrame() {
+            return null;
+        }
+
+        @Override
+        NomadicMerchantGrid.View gridView(RawImageData frame) {
+            return NomadicMerchantGrid.View.CLEAR;
+        }
+    }
+
+    private static final class GridRoutine extends ClearGridRoutine {
+        private final java.util.ArrayList<String> events = new java.util.ArrayList<>();
+        private NomadicMerchantGrid.View view = NomadicMerchantGrid.View.CLEAR;
+        private boolean dialogAfterFirstClaim;
+        private boolean offers = true;
+        private boolean stuck;
+
+        private GridRoutine() {
+            super(new AccountDescriptor(10L, "GridTest", "10", true, 1L, 30L),
+                    TpDailyTaskEnum.NOMADIC_MERCHANT);
+            profile.setConfig(ConfigurationKeyEnum.BOOL_NOMADIC_MERCHANT_VIP_POINTS, false);
+            templateSearchHelper = new TemplateSearchHelper(null, "10", profile) {
+                @Override
+                public ImageSearchResultData locatePattern(TemplatesEnum template, SearchConfig config) {
+                    if (template == TemplatesEnum.NOMADIC_MERCHANT_GEM_PRICE) {
+                        boolean offer = offers
+                                && config.getStartPoint().equals(NomadicMerchantDecisions.priceTopLeft(0));
+                        return new ImageSearchResultData(!offer, null, 90);
+                    }
+                    return new ImageSearchResultData(false, null, 0);
+                }
+            };
+        }
+
+        @Override
+        boolean navigateToNomadicMerchantShop() {
+            return true;
+        }
+
+        @Override
+        NomadicMerchantGrid.View gridView(RawImageData frame) {
+            return view;
+        }
+
+        @Override
+        boolean collectOffer(int slot) {
+            events.add("claim-" + slot);
+            if (dialogAfterFirstClaim) {
+                view = NomadicMerchantGrid.View.ELSEWHERE;
+            }
+            return false;
+        }
+
+        @Override
+        public void pressBack() {
+            events.add("back");
+            if (!stuck) {
+                view = NomadicMerchantGrid.View.CLEAR;
+            }
+        }
+
+        @Override
+        public void tapNear(PointData point) {
+            if (point.equals(TOOLTIP_DISMISS)) {
+                events.add("dismiss-tooltip");
+                view = NomadicMerchantGrid.View.CLEAR;
+            }
+        }
+
+        @Override
+        protected void sleepTask(long millis) {
+        }
+
+        private LocalDateTime scheduledTime() {
+            return scheduledTime;
+        }
     }
 
     private static final class TestRoutine extends NomadicMerchantRoutine {
@@ -429,7 +567,7 @@ class NomadicMerchantRoutineTest {
         }
     }
 
-    private static final class FailingResourceScanRoutine extends NomadicMerchantRoutine {
+    private static final class FailingResourceScanRoutine extends ClearGridRoutine {
         private final ADBConnectionException failure;
         private VisitResults visitResults;
 
@@ -460,7 +598,7 @@ class NomadicMerchantRoutineTest {
         }
     }
 
-    private static final class NullScanRoutine extends NomadicMerchantRoutine {
+    private static final class NullScanRoutine extends ClearGridRoutine {
         private int scanAttempts;
 
         private NullScanRoutine() {
@@ -512,7 +650,7 @@ class NomadicMerchantRoutineTest {
         }
     }
 
-    private static final class RefreshLoopRoutine extends NomadicMerchantRoutine {
+    private static final class RefreshLoopRoutine extends ClearGridRoutine {
         private final java.util.ArrayList<String> events = new java.util.ArrayList<>();
         private final java.util.ArrayList<Long> waits = new java.util.ArrayList<>();
         private final boolean failOnFirstTap;
@@ -587,11 +725,14 @@ class NomadicMerchantRoutineTest {
 
     }
 
-    private static final class RepeatedVipRoutine extends NomadicMerchantRoutine {
+    private static final class RepeatedVipRoutine extends ClearGridRoutine {
         private int resourceScans;
         private int vipSearches;
         private int vipConfirmationSearches;
         private int vipPurchaseAttempts;
+        private int vipBuyTaps;
+        private boolean dialogOpens = true;
+        private boolean dialogOpen;
 
         private RepeatedVipRoutine() {
             super(new AccountDescriptor(6L, "VipTest", "6", true, 1L, 30L),
@@ -630,9 +771,19 @@ class NomadicMerchantRoutineTest {
 
         @Override
         public void tapNear(PointData point) {
-            if (point.equals(VIP_CONFIRM)) {
+            if (point.equals(VIP_BUY_WITH_GEMS)) {
+                vipBuyTaps++;
+            } else if (point.equals(VIP_CONFIRM)) {
                 vipPurchaseAttempts++;
+                dialogOpen = false;
+            } else {
+                dialogOpen = dialogOpens;
             }
+        }
+
+        @Override
+        NomadicMerchantGrid.View gridView(RawImageData frame) {
+            return dialogOpen ? NomadicMerchantGrid.View.ELSEWHERE : NomadicMerchantGrid.View.CLEAR;
         }
 
         @Override
@@ -641,7 +792,7 @@ class NomadicMerchantRoutineTest {
 
     }
 
-    private static final class TimedOutRoutine extends NomadicMerchantRoutine {
+    private static final class TimedOutRoutine extends ClearGridRoutine {
         private final boolean confirmClaim;
         private int scans;
 
@@ -658,7 +809,7 @@ class NomadicMerchantRoutineTest {
 
         @Override
         long executionDeadlineMs() {
-            return System.currentTimeMillis() + 200;
+            return System.currentTimeMillis() - EXTENDED_TASK_EXECUTION_MS;
         }
 
         @Override
@@ -682,7 +833,7 @@ class NomadicMerchantRoutineTest {
         }
     }
 
-    private static final class ProgressThenNavigationFailureRoutine extends NomadicMerchantRoutine {
+    private static final class ProgressThenNavigationFailureRoutine extends ClearGridRoutine {
         private int visits;
         private int scans;
 
@@ -719,7 +870,7 @@ class NomadicMerchantRoutineTest {
         }
     }
 
-    private static final class UnknownResourceRefreshRoutine extends NomadicMerchantRoutine {
+    private static final class UnknownResourceRefreshRoutine extends ClearGridRoutine {
         private final boolean confirmClaim;
         private final java.util.ArrayList<String> loopEvents = new java.util.ArrayList<>();
         private VisitResults visitResults;

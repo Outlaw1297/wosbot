@@ -1,5 +1,6 @@
 package dev.frostguard.tasks.city;
 
+import java.awt.image.BufferedImage;
 import java.time.Duration;
 import java.time.LocalDateTime;
 import java.util.function.BiFunction;
@@ -12,16 +13,17 @@ import dev.frostguard.api.domain.AreaData;
 import dev.frostguard.api.domain.OcrSettingsData;
 import dev.frostguard.api.domain.PointData;
 import dev.frostguard.engine.nav.CommonOCRSettings;
+import dev.frostguard.engine.nav.LeftMenuTextSettings;
 import dev.frostguard.engine.nav.SearchConfigConstants;
-import dev.frostguard.engine.nav.SidebarDestination;
 import dev.frostguard.engine.schedule.DelayedTask;
 import dev.frostguard.engine.schedule.LaunchPoint;
-import dev.frostguard.tasks.diagnostics.TaskDiagnosticSnapshots;
+import dev.frostguard.tasks.diagnostics.TaskControlSignals;
+import dev.frostguard.vision.convert.ImageConverter;
 import dev.frostguard.vision.ocr.OcrException;
 
 /**
  * Heals wounded troops at the Infirmary after Research Center centering.
- * Free-speedup path only; gem-paid heal is unsupported in v1.
+ * Uses the timed Heal button only; gem-paid heal is unsupported.
  */
 public class HealTroopsRoutine extends DelayedTask {
 
@@ -40,7 +42,7 @@ public class HealTroopsRoutine extends DelayedTask {
     private static final AreaData HEAL_LABEL_ALTERNATE = AreaData.of(377, 918, 456, 957);
     /**
      * City radial under a selected Infirmary. Idle is Details|Heal; busy adds Finish|Speedup
-     * (Amanda 2026-12-13 healtrace — OCR must cover the wider 4-hex strip).
+     * (OCR must cover the wider 4-hex strip).
      */
     private static final AreaData HEAL_RADIAL_OCR = AreaData.of(180, 680, 640, 940);
     /*
@@ -55,7 +57,7 @@ public class HealTroopsRoutine extends DelayedTask {
             AreaData.of(150, 860, 240, 890),  // Details
             AreaData.of(255, 925, 345, 958),  // Finish
             AreaData.of(360, 925, 475, 958),  // Speedup
-            AreaData.of(470, 860, 590, 890)   // Heal
+            InfirmaryScreen.BUSY_HEAL_CAPTION
     };
     /**
      * Heal progress bar under the syringe. Digits straddle the green fill and the
@@ -75,11 +77,9 @@ public class HealTroopsRoutine extends DelayedTask {
     private static final PointData HEAL_TAP_PRIMARY = new PointData(477, 845);
     private static final PointData HEAL_TAP_ALTERNATE = new PointData(413, 875);
     /** Rightmost hex when Finish/Speedup push Heal further right on a busy Infirmary. */
-    private static final PointData HEAL_TAP_BUSY = new PointData(555, 850);
+    private static final PointData HEAL_TAP_BUSY = new PointData(530, 820);
     private static final AreaData WOUNDED_COUNT_OCR = AreaData.of(361, 161, 601, 206);
-    private static final AreaData FREE_SPEEDUP_OCR = AreaData.of(596, 333, 637, 367);
-    private static final PointData FREE_SPEEDUP_TAP = new PointData(79, 1192);
-    /** Custom Heal graph confirm when free-speedup OCR is not `(0)`. */
+    /** Timed Heal button on the Heal Injured panel, right of the gem-paid Finish button. */
     private static final PointData CONFIRM_HEAL_TAP = new PointData(517, 1187);
     private static final PointData POST_CONFIRM_TAP = new PointData(356, 571);
     /** In-game back control on Chief Order shelf/detail (avoids over-popping to Android back). */
@@ -106,13 +106,9 @@ public class HealTroopsRoutine extends DelayedTask {
     private static final int DEFAULT_INTERVAL_MINUTES = 60;
     private static final int DEFAULT_IDLE_HOURS = 8;
 
-    // Temporary overnight breadcrumb trail under logs/snapshot/healtrace/<profile>/ — remove after diagnosis.
-    private static final boolean STEP_TRACE_SNAPSHOTS = true;
-    private static final String STEP_TRACE_ACTIVITY = "heal-trace";
-
-    private int stepTraceIndex;
     /** Set when Infirmary is already healing; used to schedule past the countdown. */
     private Duration busyRemaining;
+    private boolean upgrading;
 
     public HealTroopsRoutine(AccountDescriptor profile, TpDailyTaskEnum tpTask) {
         super(profile, tpTask);
@@ -131,10 +127,9 @@ public class HealTroopsRoutine extends DelayedTask {
 
     @Override
     protected void execute() {
-        stepTraceIndex = 0;
         busyRemaining = null;
+        upgrading = false;
         MilitaryBuildingSchedule.VisitOutcome outcome = visitInfirmary();
-        captureStep("outcome-" + outcome.name().toLowerCase(java.util.Locale.ROOT));
         finish(outcome);
     }
 
@@ -146,90 +141,86 @@ public class HealTroopsRoutine extends DelayedTask {
         // Ensure we start from the city Home screen so a prior overlay (such as Chief Order)
         // cannot absorb sidebar navigation or Infirmary taps.
         resetToCityHome("start");
-        captureStep("01-home-ready");
 
-        if (!navigationHelper.navigateToSidebarDestination(SidebarDestination.RESEARCH_CENTER)) {
+        if (!navigationHelper.centerOnResearchCenter()) {
             logWarning("Heal Troops could not reach Research Center.");
-            captureStep("02-research-center-miss");
             return MilitaryBuildingSchedule.VisitOutcome.UNKNOWN;
         }
-        captureStep("02-research-center-arrived");
 
         // Wait for the sidebar camera flight to finish centering Research Center before tapping Infirmary.
         sleepTask(CAMERA_MOVE_SETTLE_MS);
-        captureStep("03-after-camera-settle");
 
         InfirmaryOpenResult opened = openInfirmaryAndHealPanel();
         if (opened == InfirmaryOpenResult.BUSY) {
-            captureStep("08-infirmary-busy");
             pressBack();
             sleepTask(ACTION_SETTLE_MS);
-            captureStep("08b-after-busy-back");
             return MilitaryBuildingSchedule.VisitOutcome.BUSY;
         }
         if (opened == InfirmaryOpenResult.MISS) {
             String diagnostic = safe(readOcr(HEAL_MISS_DIAGNOSTIC_OCR, CommonOCRSettings.BUTTON_LABEL_SETTINGS));
             logWarning("Heal Troops could not confirm a Heal control on the Infirmary."
                     + " headerOcr='" + diagnostic + "'");
-            captureStep("09-heal-control-miss");
             // Dismiss overlays without Back-spamming a bare Home into "Quit game?".
             dismissChiefOrderIfOpen();
-            captureStep("10-after-chief-order-dismiss");
             boolean quitRaised = navigationHelper.dismissQuitGameDialogIfPresent();
-            if (quitRaised) {
-                captureStep("11-quit-dialog-cancelled");
-            }
             if (quitRaised && allowQuitResetRetry) {
                 logWarning("Heal Troops hit Quit-game dialog after Infirmary miss; "
                         + "cancelling and resetting to city Home for one retry.");
                 resetToCityHome("quit-reset");
-                captureStep("12-quit-reset-home");
                 return visitInfirmary(false);
             }
             sleepTask(ACTION_SETTLE_MS);
             return MilitaryBuildingSchedule.VisitOutcome.UNKNOWN;
         }
         sleepTask(ACTION_SETTLE_MS);
-        captureStep("08-heal-panel-open");
+        if (!awaitHealPanel()) {
+            logWarning("Heal Troops did not open the Heal Injured panel.");
+            return MilitaryBuildingSchedule.VisitOutcome.UNKNOWN;
+        }
 
         String wounded = readOcr(WOUNDED_COUNT_OCR, CommonOCRSettings.COUNT_TEXT_SETTINGS);
         if (MilitaryBuildingSchedule.startsWithZero(wounded)) {
             logInfo("Heal Troops found no wounded troops (OCR '" + safe(wounded) + "').");
-            captureStep("13-wounded-zero");
             pressBack();
             sleepTask(ACTION_SETTLE_MS);
-            captureStep("14-after-idle-back");
             return MilitaryBuildingSchedule.VisitOutcome.IDLE;
         }
         if (wounded == null || wounded.isBlank()) {
             logWarning("Heal Troops wounded count OCR was unreadable.");
-            captureStep("13-wounded-count-unreadable");
             pressBack();
             sleepTask(ACTION_SETTLE_MS);
-            captureStep("14-after-unreadable-back");
             return MilitaryBuildingSchedule.VisitOutcome.UNKNOWN;
         }
-        captureStep("13-wounded-count-ok");
 
-        String freeSpeedup = readOcr(FREE_SPEEDUP_OCR, CommonOCRSettings.COUNT_TEXT_SETTINGS);
-        if (MilitaryBuildingSchedule.startsWithParenZero(freeSpeedup)) {
-            logInfo("Heal Troops free-speedup slot empty; tapping free path.");
-            captureStep("15-before-free-speedup-tap");
-            tapNear(FREE_SPEEDUP_TAP, 3);
+        String confirm = readOcr(InfirmaryScreen.CONFIRM_LABEL, LeftMenuTextSettings.WHITE_SETTINGS);
+        if (!InfirmaryScreen.isHealLabel(confirm)) {
+            if (upgrading) {
+                // Healing already running during an upgrade replaces the Heal button.
+                logInfo("Heal Troops found no Heal button while the Infirmary upgrades (OCR '"
+                        + safe(confirm) + "'); waiting for the current heal.");
+                pressBack();
+                sleepTask(ACTION_SETTLE_MS);
+                return MilitaryBuildingSchedule.VisitOutcome.BUSY;
+            }
+            logWarning("Heal Troops could not confirm the Heal button (OCR '" + safe(confirm) + "').");
+            pressBack();
             sleepTask(ACTION_SETTLE_MS);
-            captureStep("16-after-free-speedup-tap");
-        } else {
-            logInfo("Heal Troops skipping free-speedup path (OCR '" + safe(freeSpeedup) + "').");
-            captureStep("15-skip-free-speedup");
+            return MilitaryBuildingSchedule.VisitOutcome.UNKNOWN;
         }
 
-        captureStep("17-before-confirm-heal");
         tapNear(CONFIRM_HEAL_TAP, 3);
         sleepTask(ACTION_SETTLE_MS);
-        captureStep("18-after-confirm-heal");
+        if (healPanelOpen()) {
+            sleepTask(HEAL_PANEL_POLL_DELAY_MS);
+            if (healPanelOpen()) {
+                logWarning("Heal Troops Heal Injured panel stayed open after confirming.");
+                pressBack();
+                sleepTask(ACTION_SETTLE_MS);
+                return MilitaryBuildingSchedule.VisitOutcome.UNKNOWN;
+            }
+        }
         tapNear(POST_CONFIRM_TAP, 3);
         sleepTask(ACTION_SETTLE_MS);
-        captureStep("19-after-post-confirm");
         logInfo("Heal Troops heal action dispatched.");
         return MilitaryBuildingSchedule.VisitOutcome.ACTION_DISPATCHED;
     }
@@ -240,47 +231,37 @@ public class HealTroopsRoutine extends DelayedTask {
         System.arraycopy(INFIRMARY_TAP_ALTERNATES, 0, taps, 1, INFIRMARY_TAP_ALTERNATES.length);
 
         for (int tapIndex = 0; tapIndex < taps.length; tapIndex++) {
-            captureStep("04-before-infirmary-tap-" + tapIndex);
             tapInside(taps[tapIndex]);
             sleepTask(BUILDING_SETTLE_MS);
-            captureStep("05-after-infirmary-tap-" + tapIndex);
 
             // Busy (Finish/Speedup or syringe timer) must win over tapping Heal again.
             // Idle Infirmary radial (Details/Heal) must still win over Chief Order false
-            // positives from the map-access book on Chief's House (live MainA 2026-12-13).
-            if (noteBusyInfirmaryIfPresent(tapIndex)) {
-                return InfirmaryOpenResult.BUSY;
+            // positives from the map-access book on Chief's House.
+            InfirmaryOpenResult result = inspectSelectedInfirmary();
+            if (result != InfirmaryOpenResult.MISS) {
+                return result;
             }
-            if (openHealPanel()) {
-                captureStep("07-heal-label-hit-tap-" + tapIndex + "-try-0");
-                return InfirmaryOpenResult.PANEL_OPEN;
-            }
-            if (abortInfirmaryTapForChiefOrder(tapIndex)) {
+            if (abortInfirmaryTapForChiefOrder()) {
                 continue;
             }
 
             for (int attempt = 1; attempt <= MAX_HEAL_PANEL_ATTEMPTS; attempt++) {
-                captureStep("06-heal-label-check-tap-" + tapIndex + "-try-" + attempt);
-                if (noteBusyInfirmaryIfPresent(tapIndex)) {
-                    return InfirmaryOpenResult.BUSY;
+                result = inspectSelectedInfirmary();
+                if (result != InfirmaryOpenResult.MISS) {
+                    return result;
                 }
-                if (openHealPanel()) {
-                    captureStep("07-heal-label-hit-tap-" + tapIndex + "-try-" + attempt);
-                    return InfirmaryOpenResult.PANEL_OPEN;
-                }
-                if (abortInfirmaryTapForChiefOrder(tapIndex)) {
+                if (abortInfirmaryTapForChiefOrder()) {
                     break;
                 }
-                captureStep("07-heal-label-miss-tap-" + tapIndex + "-try-" + attempt);
                 if (attempt == 1 && tapIndex == 0) {
                     // First tap can be absorbed dismissing the Research Center selection/hint hand.
                     tapInside(taps[tapIndex]);
                     sleepTask(BUILDING_SETTLE_MS);
-                    captureStep("05b-after-retap-primary");
-                    if (noteBusyInfirmaryIfPresent(tapIndex)) {
-                        return InfirmaryOpenResult.BUSY;
+                    result = inspectBusyInfirmary();
+                    if (result != InfirmaryOpenResult.MISS) {
+                        return result;
                     }
-                    if (abortInfirmaryTapForChiefOrder(tapIndex)) {
+                    if (abortInfirmaryTapForChiefOrder()) {
                         break;
                     }
                 } else if (attempt < MAX_HEAL_PANEL_ATTEMPTS) {
@@ -291,48 +272,88 @@ public class HealTroopsRoutine extends DelayedTask {
         return InfirmaryOpenResult.MISS;
     }
 
+    private InfirmaryOpenResult inspectSelectedInfirmary() {
+        InfirmaryOpenResult busy = inspectBusyInfirmary();
+        if (busy != InfirmaryOpenResult.MISS) {
+            return busy;
+        }
+        return openHealPanel() ? InfirmaryOpenResult.PANEL_OPEN : InfirmaryOpenResult.MISS;
+    }
+
     /**
-     * Busy Infirmary (Amanda evening frame): syringe countdown + Finish/Speedup/Heal hexes.
-     * Do not UNKNOWN-retry every 5 minutes while healing is already running.
+     * Busy Infirmary: Finish/Speedup/Heal hexes with a healing or upgrade progress bar.
+     * Healing waits for its countdown; an upgrading Infirmary can still heal.
      */
-    private boolean noteBusyInfirmaryIfPresent(int tapIndex) {
+    private InfirmaryOpenResult inspectBusyInfirmary() {
         String infirmaryText = infirmaryRadialText(this::readOcr);
         String timerText = busyCountdown(this::readOcr);
         if (!isBusyInfirmaryEvidence(infirmaryText, timerText)) {
-            return false;
+            return InfirmaryOpenResult.MISS;
+        }
+        if (TrainingCampBusyRead.fullClock(timerText) == null
+                && InfirmaryScreen.progress(captureFrame()) == InfirmaryScreen.Progress.UPGRADING) {
+            String heal = readOcr(InfirmaryScreen.BUSY_HEAL_CAPTION, LeftMenuTextSettings.WHITE_SETTINGS);
+            if (InfirmaryScreen.isHealLabel(heal)) {
+                logInfo("Heal Troops Infirmary is upgrading; opening Heal.");
+                upgrading = true;
+                tapNear(HEAL_TAP_BUSY, 3);
+                return InfirmaryOpenResult.PANEL_OPEN;
+            }
         }
         busyRemaining = TrainingCampBusyRead.fullClock(timerText);
         logInfo("Heal Troops Infirmary already healing"
                 + (busyRemaining == null ? " (countdown unread)" : " (" + busyRemaining + ")")
                 + "; radialOcr='" + safe(infirmaryText) + "' timerOcr='" + safe(timerText) + "'.");
-        captureStep("07-infirmary-busy-tap-" + tapIndex);
-        return true;
+        return InfirmaryOpenResult.BUSY;
+    }
+
+    private boolean awaitHealPanel() {
+        for (int attempt = 0; attempt < MAX_HEAL_PANEL_ATTEMPTS; attempt++) {
+            if (attempt > 0) {
+                sleepTask(HEAL_PANEL_POLL_DELAY_MS);
+            }
+            if (healPanelOpen()) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private boolean healPanelOpen() {
+        return InfirmaryScreen.isPanelTitle(
+                readOcr(InfirmaryScreen.PANEL_TITLE, LeftMenuTextSettings.WHITE_SETTINGS));
+    }
+
+    private BufferedImage captureFrame() {
+        try {
+            return ImageConverter.toBufferedImage(emuManager.captureScreen(EMULATOR_NUMBER));
+        } catch (RuntimeException exception) {
+            TaskControlSignals.rethrowControlSignal(exception);
+            logDebug("Heal Troops frame unavailable: " + exception.getMessage());
+            return null;
+        }
     }
 
     /**
      * Chief Order absorbs Infirmary taps. Dismiss overlays, then re-center Research Center so
      * the next offset targets the Infirmary again instead of city Home.
      */
-    private boolean abortInfirmaryTapForChiefOrder(int tapIndex) {
+    private boolean abortInfirmaryTapForChiefOrder() {
         if (!isChiefOrderOpen()) {
             return false;
         }
         logWarning("Heal Troops Infirmary tap opened Chief Order instead; dismissing and trying an alternate tap.");
-        captureStep("06-chief-order-on-tap-" + tapIndex);
         dismissChiefOrderIfOpen();
         sleepTask(ACTION_SETTLE_MS);
-        captureStep("07-after-chief-order-dismiss-tap-" + tapIndex);
         if (!recenterResearchCenterAfterChiefOrder()) {
             logWarning("Heal Troops could not re-center Research Center after Chief Order dismiss.");
-        } else {
-            captureStep("07b-research-center-recentered");
         }
         return true;
     }
 
     private boolean recenterResearchCenterAfterChiefOrder() {
         navigationHelper.dismissQuitGameDialogIfPresent();
-        if (!navigationHelper.navigateToSidebarDestination(SidebarDestination.RESEARCH_CENTER)) {
+        if (!navigationHelper.centerOnResearchCenter()) {
             return false;
         }
         sleepTask(CAMERA_MOVE_SETTLE_MS);
@@ -579,27 +600,9 @@ public class HealTroopsRoutine extends DelayedTask {
                     settings,
                     false);
         } catch (OcrException | java.io.IOException | RuntimeException exception) {
+            TaskControlSignals.rethrowControlSignal(exception);
             logDebug("Heal Troops OCR unavailable: " + exception.getMessage());
             return "";
-        }
-    }
-
-    /**
-     * Fresh screencap at each Heal step for overnight debugging. Writes under
-     * {@code logs/snapshot/healtrace/<profile>/} with an ordered situation name
-     * and keeps up to 100 frames per profile so a few full runs survive overnight.
-     */
-    private void captureStep(String situation) {
-        if (!STEP_TRACE_SNAPSHOTS) {
-            return;
-        }
-        stepTraceIndex++;
-        String ordered = String.format("%02d-%s", stepTraceIndex, situation);
-        // Always take a fresh frame so the trail reflects the live screen, not a reused peek.
-        String snapshot = TaskDiagnosticSnapshots.capture(
-                emuManager, EMULATOR_NUMBER, STEP_TRACE_ACTIVITY, ordered, profile);
-        if (!snapshot.isBlank()) {
-            logInfo("Heal Troops step-trace: " + ordered + " " + snapshot);
         }
     }
 

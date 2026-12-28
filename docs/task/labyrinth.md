@@ -6,7 +6,9 @@ can be entered carries a saturated purple nameplate. Locked dungeons say
 through the week: Land of Heroes on Monday and Tuesday, Cave of Monsters and
 Charm Mine on Wednesday and Thursday, Research Center and Gear Forge on Friday
 and Saturday, and Gaia Heart on Sunday. Every purple nameplate is challenged.
-A grey Opens-in label is left alone.
+A grey Opens-in label is left alone. Gaia Heart's plate sits lowest, about
+(206,1031)-(401,1099), just above the reward row, so the map search reaches
+y=1105.
 
 Raid on the stage opens a rewards dialog. Claim on that dialog returns to the
 stage, where the blue Challenge button is shown. Searching for Challenge on the
@@ -14,15 +16,23 @@ overview is not a missing-button failure. After the nameplate tap, the stage
 is polled for 8 seconds before a missing Quick Challenge, Raid, or Challenge
 is treated as unfinished and retried in one hour. The 9 November 2026 run
 tapped the purple plate at (461, 341) and searched again about 1.5 seconds
-later, while the overview was still on screen.
+later, while the overview was still on screen. When no stage control appears,
+a `labyrinth/stage-controls-missing` snapshot is kept before leaving the stage.
+A challenge that started and failed is not repeated in the same visit.
 
-Normal Challenge opens Squad Config. Equalize lives under Edit Formation, not
-on Squad Config itself. Quick Deploy (bottom-left) fills squads automatically,
-so the visit taps that instead of opening Edit Formation. The template is tried
-first; the fixed ROI `(40, 1180)`–`(340, 1260)` is the fallback. A weekly Quick
-Deploy explanation can cover the control first: the 9 November 2026 frame
-matches the label at (513, 792) with an empty checkbox near (191, 712). That
-box is checked, then the dialog's Quick Deploy is tapped.
+Normal Challenge opens one of two pages. Multi-squad Land of Heroes and Gaia
+Heart use Squad Config, whose bottom-left Quick Deploy fills the squads. The
+single formation page has Withdraw All, Equalize, and Balance there, so only a
+detected Quick Deploy or Equalize is tapped. Neither starts the battle; Deploy
+does. A weekly Quick Deploy explanation can cover the page: the 9 November 2026
+frame matches the label at (513, 792) with an empty checkbox near (191, 712).
+That box is checked, then the dialog's Quick Deploy is tapped.
+
+A squad below capacity can raise a Confirmation after Deploy. It is accepted
+only when its text is about troops or squads and the buttons are Cancel and a
+blue confirm. Any other Confirmation is kept as
+`labyrinth/deploy-confirmation-unknown` and dismissed. No saved frame of the
+accepted prompt exists yet.
 
 After Deploy, the visit waits for that button to leave. A still-visible Deploy
 page gets one retry; if it remains, the area is not counted completed and a
@@ -36,6 +46,8 @@ tap Exit (never Save and Exit), and do not count the area completed. Prefer
 stage challenge chrome or a careful result-skip leave; dismiss Confirmation
 again before yielding to TaskQueue home search. A
 `labyrinth/deploy-formation-stuck` snapshot is kept when leave evidence fails.
+When Deploy reappears after the skip taps, `labyrinth/deploy-reopened` keeps the
+frame from before those taps.
 
 A Land of Heroes Deploy page with an empty hero `+` slot does not accept Deploy.
 Dec 7 Lana/Mallory initialize blockers stayed on that incomplete lineup after a

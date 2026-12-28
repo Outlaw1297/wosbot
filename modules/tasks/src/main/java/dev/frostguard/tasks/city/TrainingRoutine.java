@@ -52,15 +52,6 @@ private static final PointData TRAIN_TIME_TOP_LEFT_MS = new PointData(427, 1202)
 
 private static final PointData TRAIN_TIME_BOTTOM_RIGHT_MS = new PointData(654, 1237);
 
-private static final PointData TRAIN_TIME_STARTED_TOP_LEFT_MS = new PointData(434, 998);
-
-private static final PointData TRAIN_TIME_STARTED_BOTTOM_RIGHT_MS = new PointData(584, 1028);
-
-    // The promotion clock is on the blue button before it is pressed. Measured (467, 890)-(595, 937) as "1 14:32:19".
-private static final PointData PROMOTION_TIME_TOP_LEFT_MS = new PointData(460, 885);
-
-private static final PointData PROMOTION_TIME_BOTTOM_RIGHT_MS = new PointData(610, 945);
-
 private static final PointData MINISTRY_TIME_TOP_LEFT_MS = new PointData(397, 1069);
 
 private static final PointData MINISTRY_TIME_BOTTOM_RIGHT_MS = new PointData(596, 1094);
@@ -79,15 +70,11 @@ private static final PointData TAB_SWIPE_LEFT_END_VALUE = new PointData(630, 143
 
 private static final int TROOP_TIER_RESET_SETTLE_MS = 400;
 
-private static final PointData TROOP_SCROLL_START_VALUE = new PointData(530, 773);
-
-private static final PointData TROOP_SCROLL_END_VALUE = new PointData(490, 773);
+private static final int MAX_TIER_RESET_RETRIES = 2;
 
 private static final PointData PROMOTION_CONFIRM_POINT_VALUE = new PointData(523, 900);
 
 private static final int MAX_QUEUE_STATUS_RETRIES_LIMIT = 3;
-
-private static final int MAX_TEMPLATE_SEARCH_ATTEMPTS_LIMIT = 3;
 
 private static final int SOON_READY_THRESHOLD_MINUTES_VALUE = 3;
 
@@ -120,17 +107,10 @@ private boolean ministryAppointmentEnabled;
 
 private TroopTypeShape troopTypeBeingTrained;
 
-private boolean isPromotionTraining;
-
-private LocalDateTime promotionCompletionTime;
-
 private LocalDateTime appointmentTime;
-
-private final ResilientOcrExecutor<LocalDateTime> trainingTimeHelper;
 
 public TrainingRoutine(AccountDescriptor profile, TpDailyTaskEnum tpTask) {
         super(profile, tpTask);
-        this.trainingTimeHelper = new ResilientOcrExecutor<>(provider);
     }
 
 protected void loadConfiguration() {
@@ -191,21 +171,12 @@ protected void loadConfiguration() {
         refreshMinistryAppointmentIfNeeded();
 
 
-        List<LocalDateTime> allCompletionTimes = new ArrayList<>();
-
-
-        allCompletionTimes.addAll(extractExistingCompletionTimesFlow(analyzedQueues));
-
-
-        List<LocalDateTime> newCompletionTimes = trainAllReadyQueuesFlow(readyQueues);
+        trainAllReadyQueuesFlow(readyQueues);
 
         logInfo(routineLogTrainingLine("Verifying final queue states via sidebar."));
         navigationHelper.ensureCorrectScreenLocation(LaunchPoint.HOME);
         List<QueueSlot> verifiedQueues = inspectAllQueues();
-        allCompletionTimes.clear();
-        allCompletionTimes.addAll(extractExistingCompletionTimesFlow(verifiedQueues));
-
-        deferToEarliestCompletion(allCompletionTimes);
+        deferToEarliestCompletion(extractExistingCompletionTimesFlow(verifiedQueues));
     }
 
 @Override
@@ -288,7 +259,6 @@ private boolean performLimitedTrainingForAppointment(QueueSlot queue) {
 
 
             pressTrainButton();
-            isPromotionTraining = true;
             return true;
         }
 
@@ -340,65 +310,6 @@ private List<LocalDateTime> extractExistingCompletionTimesFlow(List<QueueSlot> q
                 .toList();
     }
 
-private void capturePromotionCompletionTimeFlow() {
-        try {
-            Duration promotionDuration = durationHelper.attemptRecognition(
-                    PROMOTION_TIME_TOP_LEFT_MS,
-                    PROMOTION_TIME_BOTTOM_RIGHT_MS,
-                    3,
-                    200L,
-                    OcrSettingsData.assembler()
-                            .charWhitelist("0123456789")
-                            .build(),
-                    GameTimeUtils::isAcceptedFormat,
-                    GameTimeUtils::parseDuration);
-
-            if (promotionDuration != null) {
-                promotionCompletionTime = LocalDateTime.now().plus(promotionDuration);
-                logInfo(routineLogTrainingLine("Promotion will complete at: " + promotionCompletionTime.format(DATETIME_FORMATTER)));
-                return;
-            }
-
-            logWarning(routineLogTrainingLine("Could not read promotion completion time."));
-        } catch (Exception e) {
-            logError(routineLogTrainingLine("Error extracting promotion completion time: " + e.getMessage()));
-        }
-    }
-
-private LocalDateTime extractTrainingCompletionTimeFlow() {
-        try {
-            if (isPromotionTraining) {
-                isPromotionTraining = false;
-                if (promotionCompletionTime != null) {
-                    LocalDateTime completion = promotionCompletionTime;
-                    promotionCompletionTime = null;
-                    return completion;
-                }
-                logWarning(routineLogTrainingLine("Promotion completion time unavailable, falling back to normal timer."));
-            }
-            Duration trainingDuration = durationHelper.attemptRecognition(
-                    TRAIN_TIME_STARTED_TOP_LEFT_MS,
-                    TRAIN_TIME_STARTED_BOTTOM_RIGHT_MS,
-                    3,
-                    200L,
-                    OcrSettingsData.assembler()
-                            .charWhitelist("0123456789")
-                            .build(),
-                    GameTimeUtils::isAcceptedFormat,
-                    GameTimeUtils::parseDuration);
-
-            if (trainingDuration != null) {
-                LocalDateTime completionTime = LocalDateTime.now().plus(trainingDuration);
-                logInfo(routineLogTrainingLine("Training will complete at: " + completionTime.format(DATETIME_FORMATTER)));
-                return completionTime;
-            }
-        } catch (Exception e) {
-            logError(routineLogTrainingLine("Error extracting training completion time: " + e.getMessage()));
-        }
-
-        return null;
-    }
-
 private boolean performPromotionPriorityTraining(QueueSlot queue) {
         logInfo(routineLogTrainingLine("Executing promotion-priority training for " + queue.type().name()));
 
@@ -419,9 +330,10 @@ private boolean performPromotionPriorityTraining(QueueSlot queue) {
             return true;
         } else {
             logInfo(routineLogTrainingLine("Zero promotable troops detected. Reselecting highest unlocked level for normal training."));
-            int selectedLevel = selectHighestUnlockedTroopLevel(queue.type());
-            if (selectedLevel == -1) {
-                logWarning(routineLogTrainingLine("Could not reselect an unlocked troop level. Skipping normal training."));
+            int selectedLevel = selectHighestUnlockedTroopLevel(queue.type(), maxLevel);
+            if (selectedLevel < maxLevel) {
+                logWarning(routineLogTrainingLine("Could not reselect T" + maxLevel + " (selected " + selectedLevel
+                        + "). Skipping normal training."));
                 return false;
             }
             logInfo(routineLogTrainingLine("Reselected level " + selectedLevel + " for normal training."));
@@ -445,43 +357,43 @@ private int extractLevelFromTemplateNameFlow(String templateName) {
         }
     }
 
-private boolean attemptSingleTroopPromotionFlow(TemplatesEnum template) {
+private TrainingTierBarReader.Card revealPromotionTier(int tier, List<TemplatesEnum> templates) {
+        return TrainingPromotionScan.reveal(new TrainingPromotionScan.TierBar() {
+            @Override
+            public TrainingTierBarReader.Reading read() {
+                return readTroopTierBar(templates);
+            }
+
+            @Override
+            public void stepTowardHigherTiers() {
+                swipe(TrainingTroopTierBar.pageTowardHigherFrom(), TrainingTroopTierBar.pageTowardHigherTo(),
+                        TrainingTroopTierBar.PAGE_STEP_DURATION_MS);
+                sleepTask(TROOP_TIER_RESET_SETTLE_MS);
+            }
+
+            @Override
+            public void resetToLowerEnd() {
+                resetTroopListToStartFlow();
+            }
+        }, tier);
+    }
+
+private boolean attemptSingleTroopPromotionFlow(TrainingTierBarReader.Card card) {
+        TemplatesEnum template = card.template();
         logDebug(routineLogTrainingLine("Attempting promotion for: " + template.name()));
 
-        ImageSearchResultData troop = templateSearchHelper.locatePattern(
-                template,
+        tapInside(card.match());
+        sleepTask(300);
+
+        emuManager.captureScreen(EMULATOR_NUMBER);
+        ImageSearchResultData promoteButton = templateSearchHelper.locatePattern(
+                TRAINING_TROOP_PROMOTE,
                 SearchConfigConstants.DEFAULT_SINGLE);
 
-        if (!troop.isFound()) {
-            // The next tier can be just beyond the current five-card viewport. Advancing the list without
-            // retrying that same tier skipped the first promotable card on the newly visible page.
-            logDebug(routineLogTrainingLine("Template not visible before scroll: " + template.name()
-                    + ". Advancing troop list and retrying the same level."));
-            scrollToNextTroopTypeFlow();
-            troop = templateSearchHelper.locatePattern(
-                    template,
-                    SearchConfigConstants.STRICT_MATCHING);
+        if (promoteButton.isFound()) {
+            return performPromotion(template, promoteButton);
         }
-
-        if (troop.isFound()) {
-            tapInside(troop);
-            sleepTask(300);
-
-
-            emuManager.captureScreen(EMULATOR_NUMBER);
-            ImageSearchResultData promoteButton = templateSearchHelper.locatePattern(
-                    TRAINING_TROOP_PROMOTE,
-                    SearchConfigConstants.DEFAULT_SINGLE);
-
-            if (promoteButton.isFound()) {
-                return performPromotion(template, promoteButton);
-            } else {
-                logDebug(routineLogTrainingLine("Promotion not available for: " + template.name()));
-            }
-        } else {
-            logDebug(routineLogTrainingLine("Template not detected after scroll retry: " + template.name()));
-        }
-
+        logDebug(routineLogTrainingLine("Promotion not available for: " + template.name()));
         return false;
     }
 
@@ -536,12 +448,9 @@ private void scanAndUpdateAppointmentTime() {
         }
     }
 
-private LocalDateTime manageTrainingButtonNotFound(QueueSlot queue) {
+private void manageTrainingButtonNotFound(QueueSlot queue) {
         logWarning(routineLogTrainingLine("Training button not detected for " + queue.type().name() +
                 ". Will retry in " + TRAINING_BUTTON_RETRY_MINUTES_VALUE + " minutes."));
-
-
-        return null;
     }
 
 private void trainOptimalTroopCountFlow(Duration trainTime, int maxTroops, Duration neededTime) {
@@ -651,7 +560,13 @@ private boolean attemptTroopPromotionsFlow(TroopTypeShape troopType, int maxLeve
             int templateLevel = extractLevelFromTemplateNameFlow(template.name());
 
             if (templateLevel > 0 && templateLevel < maxLevel) {
-                if (attemptSingleTroopPromotionFlow(template)) {
+                TrainingTierBarReader.Card card = revealPromotionTier(templateLevel, templates);
+                if (card == null) {
+                    logInfo(routineLogTrainingLine("Could not bring " + template.name()
+                            + " into view; ending the promotion scan."));
+                    return false;
+                }
+                if (attemptSingleTroopPromotionFlow(card)) {
                     return true;
                 }
             }
@@ -690,13 +605,6 @@ private void trainCalculatedTroopsFlow(
 
         inputTroopCountFlow(troopsToTrain);
         pressTrainButton();
-    }
-
-private void scrollToNextTroopTypeFlow() {
-        swipe(TROOP_SCROLL_START_VALUE, TROOP_SCROLL_END_VALUE);
-        sleepTask(200);
-
-        emuManager.captureScreen(EMULATOR_NUMBER);
     }
 
 private void resetTroopListToStartFlow() {
@@ -774,9 +682,7 @@ private Integer extractMaxTroopCountFlow() {
                 text -> RegexNumberParser.extractByPattern(text, Pattern.compile(".*?(\\d+).*")));
     }
 
-    private List<LocalDateTime> trainAllReadyQueuesFlow(List<QueueSlot> readyQueues) {
-        List<LocalDateTime> completionTimes = new ArrayList<>();
-        if (readyQueues.isEmpty()) return completionTimes;
+    private void trainAllReadyQueuesFlow(List<QueueSlot> readyQueues) {
 
         boolean inTrainingInterface = false;
 
@@ -802,16 +708,7 @@ private Integer extractMaxTroopCountFlow() {
             }
 
             if (inTrainingInterface) {
-                promotionCompletionTime = null;
-                isPromotionTraining = false;
-
-                if (performTrainingForQueue(queue)) {
-                    trainingStartedSuccessfully = true;
-                    LocalDateTime completionTime = extractTrainingCompletionTimeFlow();
-                    if (completionTime != null) {
-                        completionTimes.add(completionTime);
-                    }
-                }
+                trainingStartedSuccessfully = performTrainingForQueue(queue);
             }
 
             if (!trainingStartedSuccessfully) {
@@ -825,14 +722,9 @@ private Integer extractMaxTroopCountFlow() {
                 
                 inTrainingInterface = false;
 
-                LocalDateTime fallbackTime = trainSingleQueueFlow(queue);
-                if (fallbackTime != null) {
-                    completionTimes.add(fallbackTime);
-                }
+                trainSingleQueueFlow(queue);
             }
         }
-
-        return completionTimes;
     }
 
     private void switchTrainingTab(TroopTypeShape type) {
@@ -980,13 +872,34 @@ private QueueSlot inspectForStateKeywords(
     }
 
 private int selectHighestUnlockedTroopLevel(TroopTypeShape troopType) {
+        return selectHighestUnlockedTroopLevel(troopType, 1);
+    }
+
+private int selectHighestUnlockedTroopLevel(TroopTypeShape troopType, int knownUnlockedLevel) {
         List<TemplatesEnum> templates = resolveTroopsTemplates(troopType);
         resetTroopListToEndFlow();
+        TrainingTierBarReader.Reading endPage = readTroopTierBar(templates);
+        for (int retry = 1; retry <= MAX_TIER_RESET_RETRIES && !reachesKnownTier(endPage, knownUnlockedLevel); retry++) {
+            logInfo(routineLogTrainingLine("Troop tier bar did not reach T" + knownUnlockedLevel
+                    + " (" + endPage.describe() + "); resetting again."));
+            resetTroopListToEndFlow();
+            endPage = readTroopTierBar(templates);
+        }
+        if (!reachesKnownTier(endPage, knownUnlockedLevel)) {
+            String snapshot = TaskDiagnosticSnapshots.capture(
+                    emuManager, EMULATOR_NUMBER, "training", "tier-reset-short", profile);
+            logWarning(routineLogTrainingLine(troopType + " tier bar stayed below T" + knownUnlockedLevel
+                    + " (" + endPage.describe() + "); " + snapshot + "."));
+            return -1;
+        }
+        TrainingTierBarReader.Reading[] pending = {endPage};
         TrainingTierSelector.Selection selection = TrainingTierSelector.findHighestUnlocked(
                 new TrainingTierSelector.TierBar() {
                     @Override
                     public TrainingTierBarReader.Reading read() {
-                        return readTroopTierBar(templates);
+                        TrainingTierBarReader.Reading reading = pending[0];
+                        pending[0] = null;
+                        return reading != null ? reading : readTroopTierBar(templates);
                     }
 
                     @Override
@@ -1021,6 +934,11 @@ private int selectHighestUnlockedTroopLevel(TroopTypeShape troopType) {
         return -1;
     }
 
+    /** A reset that leaves the bar below an already confirmed tier would train a lower tier. */
+    static boolean reachesKnownTier(TrainingTierBarReader.Reading page, int knownUnlockedLevel) {
+        return page.isEmpty() || page.highestTier() >= knownUnlockedLevel;
+    }
+
 private TrainingTierBarReader.Reading readTroopTierBar(List<TemplatesEnum> templates) {
         RawImageData frame = emuManager.captureScreen(EMULATOR_NUMBER);
         return TrainingTierBarReader.read(
@@ -1031,7 +949,9 @@ private TrainingTierBarReader.Reading readTroopTierBar(List<TemplatesEnum> templ
                         template,
                         TrainingTierBarReader.BAR_TOP_LEFT,
                         TrainingTierBarReader.BAR_BOTTOM_RIGHT,
-                        0));
+                        0),
+                (template, topLeft, bottomRight) -> emuManager.locatePatternMono(
+                        EMULATOR_NUMBER, frame, template, topLeft, bottomRight, 0));
     }
 
 private void reportUnidentifiedHigherTier(TroopTypeShape troopType, TrainingTierBarReader.Reading firstPage) {
@@ -1199,7 +1119,7 @@ private QueueSlot inspectForTrainingTime(
             }
         }
 
-        logWarning(routineLogTrainingLine("Could not determine state for " + troopType.name() + " queue"));
+        logRetryableWarning(routineLogTrainingLine("Could not determine state for " + troopType.name() + " queue"));
         return new QueueSlot(troopType, QueueMood.UNKNOWN, null);
     }
 
@@ -1287,12 +1207,9 @@ private List<QueueSlot> filterReadyQueuesFlow(List<QueueSlot> queues) {
                 .toList();
     }
 
-private LocalDateTime trainSingleQueueFlow(QueueSlot queue) {
+private void trainSingleQueueFlow(QueueSlot queue) {
         navigationHelper.ensureCorrectScreenLocation(LaunchPoint.HOME);
         marchHelper.openLeftMenuCitySection(true);
-
-        promotionCompletionTime = null;
-        isPromotionTraining = false;
 
         AreaData areaToTap = TrainingSidebarRow.textArea(scanSidebarForRow(queue.type()));
         if (areaToTap == null) {
@@ -1300,7 +1217,7 @@ private LocalDateTime trainSingleQueueFlow(QueueSlot queue) {
             logWarning(routineLogTrainingLine(queue.type().name()
                     + " row icon not found in the sidebar; training not started"));
             unresolvedQueueRow = true;
-            return null;
+            return;
         }
 
         logInfo(routineLogTrainingLine("Preparing to train " + queue.type().name()));
@@ -1309,13 +1226,11 @@ private LocalDateTime trainSingleQueueFlow(QueueSlot queue) {
         tapInside(TRAINING_CAMP_TAP_MIN_VALUE, TRAINING_CAMP_TAP_MAX_VALUE, 10, 100);
 
         if (!openUpTrainingInterface()) {
-            return manageTrainingButtonNotFound(queue);
+            manageTrainingButtonNotFound(queue);
+            return;
         }
 
-
         performTrainingForQueue(queue);
-
-        return extractTrainingCompletionTimeFlow();
     }
 
 private void resetTabPositionFlow() {
@@ -1618,13 +1533,8 @@ private void pressTrainButton() {
 
 private boolean performPromotion(TemplatesEnum template, ImageSearchResultData promoteButton) {
         logInfo(routineLogTrainingLine("Executing promotion for: " + template.name()));
-        isPromotionTraining = true;
-
         tapInside(promoteButton.getPoint(), promoteButton.getPoint());
         sleepTask(300);
-
-
-        capturePromotionCompletionTimeFlow();
 
         tapNear(PROMOTION_CONFIRM_POINT_VALUE);
         sleepTask(300);

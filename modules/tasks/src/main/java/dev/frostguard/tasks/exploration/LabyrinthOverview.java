@@ -24,7 +24,8 @@ import java.util.Comparator;
  */
 public final class LabyrinthOverview {
 
-    private static final AreaData MAP_BAND = new AreaData(new PointData(0, 150), new PointData(719, 1050));
+    // Gaia Heart's plate reaches about y=1099; the reward icons begin just below y=1105.
+    private static final AreaData MAP_BAND = new AreaData(new PointData(0, 150), new PointData(719, 1105));
     private static final int MIN_BANNER_PIXELS = 2_000;
     private static final int MIN_BANNER_WIDTH = 140;
     private static final int MAX_BANNER_WIDTH = 280;

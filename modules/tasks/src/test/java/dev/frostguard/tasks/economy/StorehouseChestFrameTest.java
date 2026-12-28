@@ -92,7 +92,7 @@ class StorehouseChestFrameTest {
     void readsTheGreenBuildingCountdown() throws Exception {
         String clock = recognize("city-can-visible.png", StorehouseChestRoutine.buildingCountdownSettings());
 
-        assertEquals(VISIBLE_COUNTDOWN, GameTimeUtils.parseDuration(clock));
+        assertEquals(VISIBLE_COUNTDOWN, GameTimeUtils.parseDuration(StorehouseCountdown.normalize(clock)));
     }
 
     @Test
@@ -115,7 +115,7 @@ class StorehouseChestFrameTest {
     void readsTheWhiteCooldownPill() throws Exception {
         String clock = recognize("cooldown-white-pill.png", StorehouseChestRoutine.buildingCountdownWhiteSettings());
 
-        assertEquals(WHITE_PILL_COUNTDOWN, GameTimeUtils.parseDuration(clock));
+        assertEquals(WHITE_PILL_COUNTDOWN, GameTimeUtils.parseDuration(StorehouseCountdown.normalize(clock)));
         assertFalse(GameTimeUtils.isAcceptedFormat(
                 recognize("cooldown-white-pill.png", StorehouseChestRoutine.buildingCountdownSettings())));
     }
@@ -125,7 +125,7 @@ class StorehouseChestFrameTest {
         String clock = recognize("construction-stamina-3d.png",
                 StorehouseChestRoutine.buildingCountdownWhiteSettings());
 
-        assertEquals(CONSTRUCTION_COUNTDOWN, GameTimeUtils.parseDuration(clock));
+        assertEquals(CONSTRUCTION_COUNTDOWN, GameTimeUtils.parseDuration(StorehouseCountdown.normalize(clock)));
     }
 
     private void assertNoChest(String frame) throws IOException {

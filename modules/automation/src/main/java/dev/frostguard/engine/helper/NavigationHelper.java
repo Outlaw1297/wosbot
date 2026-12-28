@@ -14,6 +14,7 @@ import dev.frostguard.engine.calibration.TransitionCategory;
 import dev.frostguard.engine.emulator.EmulatorController;
 import dev.frostguard.engine.error.HomeNotFoundException;
 import dev.frostguard.engine.error.LoggedInElsewhereException;
+import dev.frostguard.engine.error.ProfileCooldownException;
 import dev.frostguard.engine.error.ProfileInReconnectStateException;
 import dev.frostguard.engine.schedule.LoggedInElsewherePolicy;
 import dev.frostguard.engine.input.TapInteractionService;
@@ -69,7 +70,8 @@ public class NavigationHelper {
 
     private static final PointData EVENT_TAB_SEARCH_TOP_LEFT = new PointData(0, 80);
     private static final PointData EVENT_TAB_SEARCH_BOTTOM_RIGHT = new PointData(720, 210);
-    static final AreaData EVENT_TAB_STRIP_AREA = area(0, 80, 720, 210);
+    // Below y=185 the selected event's animated page shows through, as on Deals.
+    static final AreaData EVENT_TAB_STRIP_AREA = area(0, 80, 720, 185);
     // Horizontal Events strip ignores instant default swipes. A 250ms pull of
     // several hundred pixels skipped tabs. Each step is a 120px drag over 700ms.
     // The strip is dynamic (tab count/order changes) and may open mid-list, so seeking
@@ -83,7 +85,8 @@ public class NavigationHelper {
     static final int EVENT_TAB_SWIPE_DURATION_MS = 700;
     static final long EVENT_TAB_SETTLE_MS = 1000L;
     static final int EVENT_TAB_EDGE_STABLE_CONFIRMATIONS = 2;
-    static final int EVENT_TAB_MAX_SWIPES_PER_DIRECTION = 20;
+    // A full walk of a busy strip took up to 18 moving swipes in December 2026.
+    static final int EVENT_TAB_MAX_SWIPES_PER_DIRECTION = 24;
     private static final AreaData LABYRINTH_LEADERBOARD = area(646, 185, 704, 264);
     private static final AreaData LABYRINTH_CATEGORY = area(90, 190, 320, 450);
     private static final AreaData ALLIANCE_POWER_RANKINGS = area(80, 1035, 290, 1100);
@@ -460,6 +463,32 @@ public class NavigationHelper {
         return reached;
     }
 
+    /**
+     * Centers the city on the Research Center and confirms its selected title.
+     * The sidebar can close while the camera ends up elsewhere in the city.
+     */
+    public boolean centerOnResearchCenter() {
+        for (int attempt = 1; attempt <= 2; attempt++) {
+            if (!navigateToSidebarDestination(SidebarDestination.RESEARCH_CENTER)) {
+                return false;
+            }
+            String title = "";
+            for (int check = 0; check < 2; check++) {
+                if (check > 0) {
+                    interruptibleWait(800L);
+                }
+                SettledFrameScope.invalidateCurrent();
+                title = ResearchCenterAnchor.readTitle(SettledFrameScope.currentOrCapture(emu, device));
+                if (ResearchCenterAnchor.isResearchCenter(title)) {
+                    return true;
+                }
+            }
+            broadcastWarn("Research Center was not centered after sidebar navigation; attempt=" + attempt
+                    + "/2, titleOcr='" + title + "'");
+        }
+        return false;
+    }
+
     boolean navigateToDirectSidebarDestination(SidebarDestination destination) {
         return sidebar.navigateTo(destination);
     }
@@ -708,8 +737,9 @@ public class NavigationHelper {
         return HorizontalStripSeeker.seek(
                 stripSeekHost("Deals tab"),
                 dealsTabStrip(),
+                EventTabStrip.INSTANCE,
                 "Deals tab",
-                () -> locateDealsTab(template));
+                () -> locateDealsTab(template)).target();
     }
 
     private HorizontalStripSeeker.Config dealsTabStrip() {
@@ -776,8 +806,9 @@ public class NavigationHelper {
         return HorizontalStripSeeker.seek(
                 stripSeekHost("Journey of Light tab"),
                 dealsTabStrip(),
+                EventTabStrip.INSTANCE,
                 "Journey of Light tab",
-                this::locateJourneyOfLightTab);
+                this::locateJourneyOfLightTab).target();
     }
 
     private ImageSearchResultData locateJourneyOfLightTab() {
@@ -794,6 +825,44 @@ public class NavigationHelper {
         if (!deals.isFound()) return false;
         taps.tapInside(deals);
         interruptibleWait(settleMs);
+        return resolveFortuneHutWish();
+    }
+
+    private boolean resolveFortuneHutWish() {
+        FortuneHutWish.Result result = FortuneHutWish.resolve(new FortuneHutWish.Host() {
+            @Override
+            public RawImageData capture() {
+                SettledFrameScope.invalidateCurrent();
+                return SettledFrameScope.currentOrCapture(emu, device);
+            }
+
+            @Override
+            public String read(RawImageData frame, AreaData area, OcrSettingsData settings) {
+                return FortuneHutWish.recognize(frame, area, settings);
+            }
+
+            @Override
+            public void tap(AreaData area) {
+                taps.tapInside(area);
+            }
+
+            @Override
+            public void waitMillis(long millis) {
+                interruptibleWait(millis);
+            }
+        });
+        if (result.outcome() == FortuneHutWish.Outcome.CONFIRMED) {
+            broadcastInfo("Confirmed the free Mia's Fortune Hut wish with the first reward");
+        }
+        if (result.blocked()) {
+            String type = "fortune-hut-" + result.outcome().name().toLowerCase(java.util.Locale.ROOT)
+                    .replace('_', '-');
+            String snapshot = EventDialogBlocker.saveEvidence(result.frame(), profile, type);
+            broadcastWarn("Mia's Fortune Hut wish was left unresolved; outcome=" + result.outcome()
+                    + ", evidence='" + result.evidence() + "', snapshot="
+                    + (snapshot.isEmpty() ? "unavailable" : snapshot));
+            return false;
+        }
         return true;
     }
 
@@ -856,11 +925,20 @@ public class NavigationHelper {
             case TUNDRA_TRUCK -> TemplatesEnum.TUNDRA_TRUCK_TAB;
         };
 
-        ImageSearchResultData tab = seekEventTabAcrossStrip(event, tpl);
+        HorizontalStripSeeker.Result search = seekEventTabAcrossStrip(event, tpl);
+        ImageSearchResultData tab = search.target();
         if (!tab.isFound()) {
             if (event == EventMenu.TUNDRA_TRUCK && isTundraTruckContentVisible()) {
                 broadcastInfo("Tundra Truck content visible after strip seek missed the tab");
                 return EventMenuOpenResult.REACHED;
+            }
+            if (!search.complete()) {
+                broadcastInfo("Event tab search did not cover the whole strip: " + event);
+                return EventMenuOpenResult.SEARCH_INCOMPLETE;
+            }
+            if (!EventTabStrip.isVisible(emu.captureScreen(device))) {
+                broadcastInfo("Events strip was no longer visible after searching for " + event);
+                return EventMenuOpenResult.SEARCH_INCOMPLETE;
             }
             broadcastInfo("Event tab not present: " + event);
             return EventMenuOpenResult.TAB_ABSENT;
@@ -935,7 +1013,7 @@ public class NavigationHelper {
         return !normalizedNeedle.isEmpty() && normalizedHeader.contains(normalizedNeedle);
     }
 
-    private ImageSearchResultData seekEventTabAcrossStrip(EventMenu event, TemplatesEnum template) {
+    private HorizontalStripSeeker.Result seekEventTabAcrossStrip(EventMenu event, TemplatesEnum template) {
         HorizontalStripSeeker.Config config = new HorizontalStripSeeker.Config(
                 EVENT_TAB_STRIP_AREA,
                 EVENT_TAB_LEFT_FROM,
@@ -949,6 +1027,7 @@ public class NavigationHelper {
         return HorizontalStripSeeker.seek(
                 stripSeekHost("Event tab"),
                 config,
+                EventTabStrip.INSTANCE,
                 "Event tab",
                 () -> locateEventTab(event, template));
     }
@@ -1022,10 +1101,25 @@ public class NavigationHelper {
         ensureCorrectScreenLocation(target, () -> {});
     }
 
-    /** The Marching list can still be expanded on a confirmed map, so collapse it before the caller uses a side button. */
+    /**
+     * The Marching list or the Overview panel can still cover a confirmed map, so clear
+     * them before the caller uses a side button.
+     */
     private LaunchPoint finishOnMap(LaunchPoint location) {
-        collapseExpandedMarchPanelIfPresent();
+        sidebar.clearMapOverlays();
         return location;
+    }
+
+    // Some event dialogs leave the Home anchor visible, so this runs before that check.
+    private void raiseEventDialogBlockerIfPresent() {
+        RawImageData frame = SettledFrameScope.currentOrCapture(emu, device);
+        EventDialogBlocker.detect(frame).ifPresent(kind -> {
+            ProfileCooldownException blocker = EventDialogBlocker.blocker(kind, frame, profile);
+            broadcastWarn(blocker.getMessage() + "; kind=" + kind.key()
+                    + ", retryAt=" + blocker.getRetryAt()
+                    + ", snapshot=" + (blocker.getEvidencePath().isEmpty() ? "unavailable" : blocker.getEvidencePath()));
+            throw blocker;
+        });
     }
 
     /** Allows task-owned recovery to yield before every navigation action. */
@@ -1040,6 +1134,7 @@ public class NavigationHelper {
                     SearchConfigConstants.DEFAULT_SINGLE).isFound()) {
                 raiseLoggedInElsewhereFromNavigation();
             }
+            raiseEventDialogBlockerIfPresent();
 
             boolean atHome = searcher.locatePattern(TemplatesEnum.GAME_HOME_FURNACE,
                     SearchConfigConstants.DEFAULT_SINGLE).isFound();
@@ -1231,5 +1326,6 @@ public class NavigationHelper {
 
     public enum DealsDestinationResult { REACHED, PANEL_CLOSED, TAB_ABSENT }
 
-    public enum EventMenuOpenResult { REACHED, PANEL_CLOSED, TAB_ABSENT }
+    /** SEARCH_INCOMPLETE means the strip walk stopped early, so the tab may still exist. */
+    public enum EventMenuOpenResult { REACHED, PANEL_CLOSED, TAB_ABSENT, SEARCH_INCOMPLETE }
 }

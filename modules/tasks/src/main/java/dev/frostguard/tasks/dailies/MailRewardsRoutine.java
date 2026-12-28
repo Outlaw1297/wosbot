@@ -8,9 +8,11 @@ import dev.frostguard.api.domain.AreaData;
 import dev.frostguard.api.domain.ImageSearchResultData;
 import dev.frostguard.api.domain.PointData;
 import dev.frostguard.engine.helper.TemplateSearchHelper.SearchConfig;
+import dev.frostguard.engine.nav.CommonGameAreas;
 import dev.frostguard.engine.schedule.DelayedTask;
 import dev.frostguard.engine.schedule.LaunchPoint;
 import dev.frostguard.engine.service.StatisticsService;
+import dev.frostguard.tasks.diagnostics.TaskDiagnosticSnapshots;
 import dev.frostguard.vision.convert.GameTimeUtils;
 import java.time.LocalDateTime;
 import java.util.List;
@@ -37,9 +39,7 @@ private static final int ERROR_RETRY_MINUTES_VALUE = 10;
 private static final int DEFAULT_OFFSET_MINUTES_VALUE = Integer.parseInt(
         ConfigurationKeyEnum.MAIL_REWARDS_OFFSET_INT.getDefaultValue());
 
-private static final PointData MAIL_MENU_SEARCH_TOP_LEFT_VALUE = new PointData(600, 1000);
-
-private static final PointData MAIL_MENU_SEARCH_BOTTOM_RIGHT_VALUE = new PointData(715, 1100);
+static final AreaData MAIL_MENU_SEARCH_AREA = CommonGameAreas.HOME_MAIL_ICON;
 
 private static final PointData MAIL_MENU_OPEN_TOP_LEFT_VALUE = new PointData(75, 10);
 
@@ -85,8 +85,9 @@ public MailRewardsRoutine(AccountDescriptor profile, TpDailyTaskEnum tpTask) {
     protected void execute() {
         hydrateConfiguration();
 
-        if (!openUpMailMenu()) {
-            manageMailMenuOpenFailure();
+        String openFailure = openUpMailMenu();
+        if (openFailure != null) {
+            manageMailMenuOpenFailure(openFailure);
             return;
         }
 
@@ -109,8 +110,10 @@ private String routineLogMailRewardsLine(String note) {
         return "MailRewardsRoutine | " + note;
     }
 
-private void manageMailMenuOpenFailure() {
-        logError(routineLogMailRewardsLine("Could not open mail menu. Retrying in " + ERROR_RETRY_MINUTES_VALUE + " minutes."));
+private void manageMailMenuOpenFailure(String reason) {
+        String snapshot = TaskDiagnosticSnapshots.capture(emuManager, EMULATOR_NUMBER, "mailrewards", reason, profile);
+        logError(routineLogMailRewardsLine("Could not open mail menu (" + reason + "). Retrying in "
+                + ERROR_RETRY_MINUTES_VALUE + " minutes. " + snapshot));
         reschedule(LocalDateTime.now().plusMinutes(ERROR_RETRY_MINUTES_VALUE));
     }
 
@@ -251,7 +254,6 @@ private boolean confirmMailMenuOpened() {
                         .build());
 
         if (!inMailMenu.isFound()) {
-            logError(routineLogMailRewardsLine("Mail menu did not open successfully."));
             return false;
         }
 
@@ -292,27 +294,28 @@ private void dismissMailMenu() {
 
     }
 
-private boolean openUpMailMenu() {
+/** Returns null once the mail menu is open, otherwise the failure reason. */
+private String openUpMailMenu() {
         logInfo(routineLogMailRewardsLine("Entering mail menu."));
 
+        // The template keeps only the icon's right side, which a neighboring
+        // reward bubble does not cover, so the tap also lands clear of it.
         ImageSearchResultData mailMenu = templateSearchHelper.locatePattern(
                 TemplatesEnum.MAIL_MENU,
                 SearchConfig.builder()
-                        .withArea(new AreaData(MAIL_MENU_SEARCH_TOP_LEFT_VALUE, MAIL_MENU_SEARCH_BOTTOM_RIGHT_VALUE))
+                        .withArea(MAIL_MENU_SEARCH_AREA)
                         .withMaxAttempts(MAIL_MENU_SEARCH_RETRIES_VALUE)
                         .withDelay(200L)
                         .build());
 
         if (!mailMenu.isFound()) {
-            logError(routineLogMailRewardsLine("Could not find mail menu icon."));
-            return false;
+            return "mail-icon-missing";
         }
 
         tapInside(mailMenu);
         sleepTask(500);
 
-
-        return confirmMailMenuOpened();
+        return confirmMailMenuOpened() ? null : "mail-menu-not-open";
     }
 
 private void handleMailTab(PointData tabButton, String tabName, boolean openUnreadReports) {

@@ -4,11 +4,15 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import java.awt.image.BufferedImage;
+import java.io.ByteArrayInputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Objects;
+
+import javax.imageio.ImageIO;
 
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
@@ -16,6 +20,7 @@ import org.junit.jupiter.api.Test;
 import dev.frostguard.api.configs.TemplatesEnum;
 import dev.frostguard.api.domain.ImageSearchResultData;
 import dev.frostguard.api.domain.PointData;
+import dev.frostguard.api.domain.RawImageData;
 import dev.frostguard.vision.match.OpenCvPatternLocator;
 
 /**
@@ -62,6 +67,49 @@ class NomadicMerchantFrameTest {
 
         assertEquals(List.of(2, 5), takes, () -> describe(encoded));
         assertFalse(vipInSlot(encoded, 0));
+    }
+
+    @Test
+    void recognizesAnUncoveredGrid() throws IOException {
+        for (String frame : List.of("nomadic-grid-vip-resource.png", "nomadic-grid-vip-bottom.png",
+                "nomadic-grid-accelerators.png", "nomadic-grid-clear-20261228.png")) {
+            assertEquals(NomadicMerchantGrid.View.CLEAR, NomadicMerchantGrid.view(raw(frame)), frame);
+        }
+    }
+
+    @Test
+    void rejectsTooltipsDialogsAndOtherShops() throws IOException {
+        assertEquals(NomadicMerchantGrid.View.COVERED,
+                NomadicMerchantGrid.view(raw("nomadic-grid-tooltip-20261228.png")));
+        for (String frame : List.of("nomadic-buy-dialog-20261227.png", "nomadic-obtain-more-20261227.png",
+                "nomadic-wrong-shop-20261228.png", "../alliance/shop-today-expert-20261216.png")) {
+            assertEquals(NomadicMerchantGrid.View.ELSEWHERE, NomadicMerchantGrid.view(raw(frame)), frame);
+        }
+    }
+
+    @Test
+    void confirmsAReplacedCardButNotAnUnchangedOne() throws IOException {
+        RawImageData before = raw("nomadic-grid-vip-resource.png");
+        RawImageData after = raw("nomadic-grid-clear-20261228.png");
+
+        assertFalse(NomadicMerchantRoutine.slotReplaced(2, before, before));
+        assertTrue(NomadicMerchantRoutine.slotReplaced(2, before, after));
+    }
+
+    private RawImageData raw(String frame) throws IOException {
+        BufferedImage image = ImageIO.read(new ByteArrayInputStream(encoded(frame)));
+        byte[] rgba = new byte[image.getWidth() * image.getHeight() * 4];
+        int offset = 0;
+        for (int y = 0; y < image.getHeight(); y++) {
+            for (int x = 0; x < image.getWidth(); x++) {
+                int rgb = image.getRGB(x, y);
+                rgba[offset++] = (byte) ((rgb >> 16) & 0xFF);
+                rgba[offset++] = (byte) ((rgb >> 8) & 0xFF);
+                rgba[offset++] = (byte) (rgb & 0xFF);
+                rgba[offset++] = (byte) 0xFF;
+            }
+        }
+        return RawImageData.capture(rgba, image.getWidth(), image.getHeight(), 32);
     }
 
     private List<Integer> takes(byte[] encoded) {

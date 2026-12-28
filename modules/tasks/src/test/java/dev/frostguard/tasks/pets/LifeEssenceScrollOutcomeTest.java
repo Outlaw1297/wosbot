@@ -26,11 +26,31 @@ class LifeEssenceScrollOutcomeTest {
     }
 
     @Test
-    void recognizesMarketplaceWeeklyRefreshBanner() {
-        assertTrue(LifeEssenceRoutine.marketplaceShowsWeeklyRefresh("Refreshes In: 6d 00:05:56"));
-        assertTrue(LifeEssenceRoutine.marketplaceShowsWeeklyRefresh("refreshes in 1d 12:00:00"));
-        assertFalse(LifeEssenceRoutine.marketplaceShowsWeeklyRefresh("Marketplace"));
-        assertFalse(LifeEssenceRoutine.marketplaceShowsWeeklyRefresh(""));
-        assertFalse(LifeEssenceRoutine.marketplaceShowsWeeklyRefresh(null));
+    void scrollCooldownEndsAtTheUtcMondayReset() {
+        LocalDateTime stored = LocalDateTime.of(2026, 12, 28, 0, 0);
+        ZoneOffset pacific = ZoneOffset.ofHours(-7);
+
+        assertFalse(LifeEssenceRoutine.scrollCooldownExpired(stored,
+                ZonedDateTime.of(2026, 12, 27, 16, 59, 0, 0, pacific)));
+        assertTrue(LifeEssenceRoutine.scrollCooldownExpired(stored,
+                ZonedDateTime.of(2026, 12, 27, 17, 1, 0, 0, pacific)));
+    }
+
+    @Test
+    void acceptsOnlyARefreshBannerThatCountsDownToTheMondayReset() {
+        ZonedDateTime sunday = ZonedDateTime.of(2026, 12, 27, 21, 0, 0, 0, ZoneOffset.UTC);
+        ZonedDateTime saturday = sunday.minusDays(1);
+
+        assertTrue(banner("Refreshes In: 03:00:00", "03:00:00").countsToWeeklyReset(sunday));
+        assertTrue(banner("Refreshes In: Id 03:00:00", "Id03:00:00").countsToWeeklyReset(saturday));
+        assertTrue(banner("Refreshes In: Id 03:00:00", "1Id03:00:00").countsToWeeklyReset(saturday));
+        assertFalse(banner("Refreshes In: 03:00:00", "03:00:00").countsToWeeklyReset(saturday));
+        assertFalse(banner("Refreshes In: 03:00:00", "3:00").countsToWeeklyReset(sunday));
+        assertFalse(banner("Marketplace", "03:00:00").countsToWeeklyReset(sunday));
+        assertFalse(banner(null, null).countsToWeeklyReset(sunday));
+    }
+
+    private static LifeEssenceMarketplace.RefreshBanner banner(String label, String countdown) {
+        return new LifeEssenceMarketplace.RefreshBanner(label, countdown);
     }
 }

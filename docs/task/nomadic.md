@@ -120,7 +120,7 @@ The identified fragile points are templates, the six fixed price areas for resou
 | Gem symbol is not detected | A gem-priced offer appears eligible. | Accepted risk: the user must report an observed malfunction. | Game behavior after the tap is indeterminate; timeout is the most likely outcome. |
 | Insufficient resources | To be defined. | Do not claim a collection or spend occurred. | Not detected or handled today; behavior remains to be confirmed. |
 | Claim or purchase is unconfirmed | Expected visual feedback is absent. | Record the uncertainty; state and scheduling remain based on the dispatched action. | Confirmation is informative and does not prove the claim. |
-| Cycle takes too long | The execution limit is reached. | End the visit cleanly and schedule a bounded retry. | Visit budget is four minutes; overnight VIP + resource loops regularly exceeded two. |
+| Cycle takes too long | The execution limit is reached. | End the visit cleanly and schedule a bounded retry. | Visit budget is four minutes, extended to eight while progress continues. |
 
 # Observability and statistics: data, metrics, and limitations
 
@@ -145,7 +145,13 @@ The bot claims offers considered eligible, can buy VIP points when the user enab
 
 Resource-priced offers are searched in the six fixed price areas by the absence of the gem template. VIP is searched by its icon. Price taps are fixed per slot; the VIP purchase flow combines the detected icon with fixed dialog coordinates.
 
-Visual confirmation of a resource claim or VIP purchase is currently informative. Free Refresh is counted as a dispatched tap, without dedicated visual confirmation.
+Visual confirmation of a resource claim or VIP purchase is currently informative. Free Refresh is counted as a dispatched tap, without dedicated visual confirmation. A resource claim is checked once, 2.5 seconds after the tap, for a change in the product or its price strip. The next scan waits 1.5 seconds after a Free Refresh, because cards still changing at 0.5 seconds let gem prices through.
+
+Before every scan the grid must be clear: the Nomadic Merchant footer tab is selected and the dark gaps between and below the cards are uncovered. A tooltip is dismissed by tapping the empty strip below the cards. A dialog, such as Buy or Obtain more, is closed with Back, and the slot that opened it is skipped until the next refresh. If the grid is still not clear, the shop is reopened. Three recoveries per visit are allowed, and a skipped slot left at the end keeps the visit unconfirmed.
+
+The fixed VIP dialog controls lie over a card's product icon, so each is tapped only while a dialog covers the grid.
+
+A visit past four minutes continues up to eight while a confirmed claim, VIP purchase, or Free Refresh happened in the last 30 seconds.
 
 When a Free Refresh tap cannot be dispatched, it is attempted a second time. Two dispatch failures end the visit with `no_collect_error`; this is not a game refusal.
 

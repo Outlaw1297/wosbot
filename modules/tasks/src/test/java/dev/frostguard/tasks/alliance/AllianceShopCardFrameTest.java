@@ -4,6 +4,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import java.awt.Color;
 import java.awt.image.BufferedImage;
 import java.io.ByteArrayInputStream;
 import java.io.IOException;
@@ -22,9 +23,13 @@ import dev.frostguard.api.configs.AllianceShopItemEnum;
 import dev.frostguard.api.configs.TemplatesEnum;
 import dev.frostguard.api.domain.AreaData;
 import dev.frostguard.api.domain.ImageSearchResultData;
+import dev.frostguard.api.domain.OcrSettingsData;
 import dev.frostguard.api.domain.PointData;
 import dev.frostguard.api.domain.RawImageData;
+import dev.frostguard.vision.convert.ImageConverter;
 import dev.frostguard.vision.match.OpenCvPatternLocator;
+import dev.frostguard.vision.ocr.OcrEngine;
+import dev.frostguard.vision.ocr.OcrException;
 
 /**
  * Live Alliance Shop frames, 720x1280. The 2026-12-16 frames have the expert
@@ -43,6 +48,9 @@ class AllianceShopCardFrameTest {
     private static final String WEEK_SOLD_OUT = "/alliance/shop-week-soldout-20261130.png";
     private static final String TODAY_VIP_SOLD_OUT = "/alliance/shop-today-vip-soldout-20261216.png";
     private static final String WEEK_VIP_TEN = "/alliance/shop-week-vip10-other-character-20261216.png";
+    private static final String WEEK_LOWERED = "/alliance/shop-week-lowered-grid-20261221.png";
+    private static final String TODAY_SHORT_PRICE = "/alliance/shop-today-vip10-short-price-20261223.png";
+    private static final String WEEK_TELEPORTS = "/alliance/shop-week-teleports-20261218.png";
 
     private static final List<TemplatesEnum> ITEM_TEMPLATES = List.of(
             TemplatesEnum.ALLIANCE_SHOP_SCENE_FRAGMENT,
@@ -133,6 +141,69 @@ class AllianceShopCardFrameTest {
         for (int card = 1; card <= AllianceShopCardLocator.VISIBLE_CARDS; card++) {
             assertTrue(score(unscrolled, true, card, TemplatesEnum.ALLIANCE_SHOP_RECALL_MARCH)
                     < AllianceShopCardLocator.ITEM_ICON_THRESHOLD, "card " + card);
+        }
+    }
+
+    @Test
+    void readsEveryPriceOnTheReferenceShopFrames() throws IOException {
+        assertPrices(frame(WEEK), true, 16_000, 91_660, 16_660, 25_000, 125_000, 15_070, 7_150, 18_150, 6_500);
+        assertPrices(frame(TODAY), true, 31_350, 24_700, 3_250, 7_150, 24_700, 12_350, 14_300, 1_660, 6_500);
+        assertPrices(frame(TODAY_VIP_SOLD_OUT), true,
+                31_350, 24_700, 3_250, 7_150, 24_700, 12_350, 14_300, null, 6_500);
+        assertPrices(frame(WEEK_VIP_TEN), true, null, 83_330, 13_330, 20_000, 100_000, 12_060, 65_000, 130, 5_200);
+        assertPrices(frame(WEEK_SOLD_OUT), false, null, 100_000, null, null, 150_000, 18_000, 19_800, 7_800, 12_000);
+    }
+
+    @Test
+    void readsRedPricesAndQuantitiesOnTheLoweredWeekGrid() throws IOException, OcrException {
+        RawImageData frame = frame(WEEK_LOWERED);
+        int shift = AllianceShopPriceReader.gridShift(frame, true);
+        assertEquals(13, shift);
+
+        AreaData card = AllianceShopCardLocator.shifted(AllianceShopCardLocator.itemArea(3, true), shift);
+        assertTrue(AllianceShopPriceReader.locate(ImageConverter.toBufferedImage(frame), card).red());
+        assertEquals(16_660, AllianceShopPriceReader.read(frame, card));
+
+        AreaData quantity = AllianceShopCardLocator.cardArea(3, true, 65, 165 + shift, 100, 35);
+        OcrSettingsData settings = OcrSettingsData.assembler()
+                .charWhitelist("0123456789")
+                .setTextColor(Color.white)
+                .stripBackground(true)
+                .build();
+        assertEquals("15", OcrEngine.recognizeText(frame, quantity.topLeft(), quantity.bottomRight(), settings).trim());
+    }
+
+    @Test
+    void readsAShortPriceWhoseCoinIconSitsFurtherRight() throws IOException {
+        RawImageData frame = frame(TODAY_SHORT_PRICE);
+
+        assertEquals(0, AllianceShopPriceReader.gridShift(frame, true));
+        assertEquals(630, AllianceShopPriceReader.read(frame, AllianceShopCardLocator.itemArea(8, true)));
+    }
+
+    @Test
+    void identifiesBothTeleportsFromLiveIcons() throws IOException {
+        RawImageData frame = frame(WEEK_TELEPORTS);
+        int shift = AllianceShopPriceReader.gridShift(frame, true);
+        for (int card = 1; card <= AllianceShopCardLocator.VISIBLE_CARDS; card++) {
+            AreaData area = AllianceShopCardLocator.shifted(AllianceShopCardLocator.itemArea(card, true), shift);
+            assertEquals(card == 8, matches(frame, area, TemplatesEnum.ALLIANCE_SHOP_TERRITORY_TELEPORT), "card " + card);
+            assertEquals(card == 9, matches(frame, area, TemplatesEnum.ALLIANCE_SHOP_ADVANCED_TELEPORT), "card " + card);
+        }
+        assertTrue(score(frame(WEEK_VIP_TEN), true, 7, TemplatesEnum.ALLIANCE_SHOP_ADVANCED_TELEPORT)
+                >= AllianceShopCardLocator.ITEM_ICON_THRESHOLD);
+    }
+
+    private static boolean matches(RawImageData frame, AreaData area, TemplatesEnum template) {
+        return OpenCvPatternLocator.locatePatternMultiScale(frame, template.getTemplate(),
+                area.topLeft(), area.bottomRight(), AllianceShopCardLocator.ITEM_ICON_THRESHOLD).isFound();
+    }
+
+    private static void assertPrices(RawImageData frame, boolean expertUnlocked, Integer... prices) {
+        for (int card = 1; card <= prices.length; card++) {
+            assertEquals(prices[card - 1],
+                    AllianceShopPriceReader.read(frame, AllianceShopCardLocator.itemArea(card, expertUnlocked)),
+                    "card " + card);
         }
     }
 

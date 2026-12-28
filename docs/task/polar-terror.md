@@ -5,9 +5,14 @@ The supported 720x1280 Reward Details dialog has two layouts. Without Expert Bon
 `(35,510)`–`(685,565)` and `Special Rewards (N left)` is initially at `(35,800)`–`(685,860)`. Both
 layouts are read directly without scrolling.
 
-`Not defined` probes the Expert Bonus header once on the first Special Rewards dialog of a task run. A
-confirmed header persists `Exists` per profile. An inconclusive probe is transient `Not confirmed` and
-uses the no-Expert mapping. Operators can set `Exists` or `Missing` when the Expert lifecycle is known.
+`Not defined` probes the Expert Bonus header when Reward Details opens. A confirmed header persists
+`Exists` per profile. Otherwise the count is read from the no-Expert position, which is the normal
+layout on accounts without Expert Bonus. If that position has no count, the Expert Bonus position is
+tried for this read without saving a layout. Operators can set `Exists` or `Missing` when the Expert
+lifecycle is known.
+
+The Polar Terror tab on the world search strip is confirmed by its selection brackets before the level
+is set. An ignored tap left the Beasts tab selected, and its Reward Details has no Special Rewards.
 
 In Special Rewards mode, the first successful count read becomes an in-memory budget for that task visit.
 Each confirmed rally consumes one unit; failed, cancelled, and contested attempts do not. A zero budget

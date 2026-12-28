@@ -108,7 +108,52 @@ class StaminaHelperHudReadTest {
         assertEquals(1, ui.cleanupCount);
     }
 
+    @Test
+    void dismissesWelcomeBackBeforeOpeningTheHud() {
+        StaminaService service = StaminaService.getServices();
+        RecordingHudUi ui = new RecordingHudUi(60);
+        ui.welcomeBack = true;
+        StaminaHelper helper = new StaminaHelper(service, 9306L, ui);
+
+        helper.updateStaminaFromHud();
+
+        assertEquals(List.of("confirm-welcome-back", "open-hud", "dialog-open", "read", "cleanup"), ui.events);
+        assertEquals(60, service.findCurrentStamina(9306L).orElseThrow());
+    }
+
+    @Test
+    void reopensTheHudAfterALateWelcomeBackCoversIt() {
+        StaminaService service = StaminaService.getServices();
+        RecordingHudUi ui = new RecordingHudUi(70);
+        ui.welcomeBackOnFirstOpen = true;
+        StaminaHelper helper = new StaminaHelper(service, 9307L, ui);
+
+        helper.updateStaminaFromHud();
+
+        assertEquals(List.of("open-hud", "dialog-open", "confirm-welcome-back", "dialog-closed",
+                "open-hud", "dialog-open", "read", "cleanup"), ui.events);
+        assertEquals(70, service.findCurrentStamina(9307L).orElseThrow());
+    }
+
+    @Test
+    void retriesOnceWhenWelcomeBackAppearsDuringTheRead() {
+        StaminaService service = StaminaService.getServices();
+        RecordingHudUi ui = new RecordingHudUi(80);
+        ui.welcomeBackOnFirstRead = true;
+        StaminaHelper helper = new StaminaHelper(service, 9308L, ui);
+
+        helper.updateStaminaFromHud();
+
+        assertEquals(List.of("open-hud", "dialog-open", "read", "confirm-welcome-back", "dialog-closed",
+                "open-hud", "dialog-open", "read", "cleanup"), ui.events);
+        assertEquals(80, service.findCurrentStamina(9308L).orElseThrow());
+    }
+
     private static final class RecordingHudUi implements StaminaHelper.HudStaminaUi {
+        private boolean welcomeBack;
+        private boolean welcomeBackOnFirstOpen;
+        private boolean welcomeBackOnFirstRead;
+        private boolean hudBlocked;
         private final Integer reading;
         private boolean failRead;
         private int openOnAttempt = 1;
@@ -127,11 +172,23 @@ class StaminaHelperHudReadTest {
         public void openStaminaDialog(int settleMs) {
             events.add("open-hud");
             dialogOpenCount++;
+            hudBlocked = welcomeBack || (welcomeBackOnFirstOpen && dialogOpenCount == 1);
+            welcomeBack = hudBlocked;
+        }
+
+        @Override
+        public boolean dismissWelcomeBack(boolean reuseFrame) {
+            if (!welcomeBack) {
+                return false;
+            }
+            events.add("confirm-welcome-back");
+            welcomeBack = false;
+            return true;
         }
 
         @Override
         public boolean isStaminaDialogOpen() {
-            boolean open = dialogOpenCount >= openOnAttempt;
+            boolean open = welcomeBack || (!hudBlocked && dialogOpenCount >= openOnAttempt);
             events.add(open ? "dialog-open" : "dialog-closed");
             return open;
         }
@@ -145,7 +202,11 @@ class StaminaHelperHudReadTest {
             if (failRead) {
                 throw new IllegalStateException("simulated OCR failure");
             }
-            return reading;
+            if (welcomeBackOnFirstRead && ocrCount == 1) {
+                welcomeBack = true;
+                hudBlocked = true;
+            }
+            return welcomeBack || hudBlocked ? null : reading;
         }
 
         @Override

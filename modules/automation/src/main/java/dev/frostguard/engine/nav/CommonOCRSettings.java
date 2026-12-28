@@ -51,6 +51,13 @@ public final class CommonOCRSettings {
                     .allowedGlyphs(LATIN_LETTERS)
                     .build();
 
+    // Body text of the standard Confirmation dialog, which wraps over several lines.
+    public static final OcrSettingsData CONFIRMATION_BODY_SETTINGS =
+            OcrSettingsData.builder()
+                    .textLayout(TextLayout.TEXT_BLOCK)
+                    .allowedGlyphs(LATIN_LETTERS)
+                    .build();
+
     // Single-line caption such as "Heal" on a hex action button. The SPARSE layout above reads it as blank.
     public static final OcrSettingsData BUTTON_LABEL_SETTINGS =
             OcrSettingsData.builder()
@@ -66,12 +73,27 @@ public final class CommonOCRSettings {
                     .build();
 
     // stamina fraction: "123/500" style
+    // Dark "+1,360" reward labels. Keeping "+" in the glyphs stops it being read as a leading 1.
+    public static final OcrSettingsData PLUS_POINTS_SETTINGS =
+            buildConfig("+0123456789,", false, 0, 0, 0, TextLayout.SINGLE_LINE);
+
+    // Tightly cropped HH:MM:SS countdowns whose color isolation drops the colons.
+    public static final OcrSettingsData RAW_COUNTDOWN_SETTINGS =
+            buildConfig("0123456789:", false, 0, 0, 0, TextLayout.SINGLE_LINE);
+
     public static final OcrSettingsData STAMINA_FRACTION_SETTINGS =
             buildConfig("0123456789/", true, 255, 255, 255, TextLayout.SINGLE_LINE);
 
     // HUD stamina can exceed the cap and include a thousands separator.
     public static final OcrSettingsData HUD_STAMINA_FRACTION_SETTINGS =
             buildConfig("0123456789/,", true, 255, 255, 255, TextLayout.SINGLE_LINE);
+
+    // Left side of the HUD stamina fraction. SINGLE_LINE drops or misreads 7s here,
+    // so the isolated and raw word reads must agree.
+    public static final OcrSettingsData HUD_STAMINA_NUMERATOR_SETTINGS =
+            buildConfig("0123456789,", true, 255, 255, 255, TextLayout.SINGLE_WORD);
+    public static final OcrSettingsData HUD_STAMINA_NUMERATOR_RAW_SETTINGS =
+            buildConfig("0123456789,", false, 0, 0, 0, TextLayout.SINGLE_LINE);
 
     // spent stamina: digits only, near-white foreground
     public static final OcrSettingsData SPENT_STAMINA_SETTINGS =

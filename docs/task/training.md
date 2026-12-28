@@ -18,6 +18,16 @@ Building Queue, Furnace, and City Upgrade timers keep the `Nd` day prefix.
 A digits-only read of `1d 10:23:23` becomes `d102323` and is rejected rather
 than scheduled as 10:23:23.
 
+The next run is always planned from the City sidebar timers read after training.
+
+A locked T12 card scores about 88 against its colour template, so a card right
+of the highest identified tier is retried in greyscale inside its own slot and
+needs 95.
+
+Promotion scanning steps the tier bar one card at a time toward higher tiers.
+After that scan, the bar must again show the tier confirmed earlier; a reset
+that stays below it is retried twice and then skips training for that camp.
+
 On 16 December 2026 these three trees were merged into `nightly-dev`. Credit
 goes to Miker2k, who created them:
 

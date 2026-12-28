@@ -6,6 +6,7 @@ import java.time.Duration;
 import java.time.LocalDateTime;
 import java.util.List;
 import java.util.Locale;
+import java.util.OptionalInt;
 import java.util.regex.Pattern;
 
 import dev.frostguard.vision.convert.GameTimeUtils;
@@ -24,8 +25,8 @@ import dev.frostguard.engine.service.StaminaService;
 import dev.frostguard.engine.schedule.DelayedTask;
 import dev.frostguard.engine.schedule.LaunchPoint;
 import dev.frostguard.tasks.diagnostics.TaskDiagnosticSnapshots;
-import dev.frostguard.engine.nav.SidebarDestination;
 import dev.frostguard.engine.nav.SearchConfigConstants;
+import dev.frostguard.engine.helper.OverviewPanel;
 import dev.frostguard.engine.helper.TemplateSearchHelper.SearchConfig;
 import dev.frostguard.tasks.diagnostics.TaskControlSignals;
 
@@ -76,6 +77,7 @@ public class StorehouseChestRoutine extends DelayedTask {
     // ========== Constants ==========
     private static final int TIMER_OCR_MAX_ATTEMPTS = 3;
     private static final int BUBBLE_SEARCH_ATTEMPTS = 6;
+    private static final int MIN_ABSENCE_SCANS = 4;
     private static final long BUBBLE_SEARCH_DELAY_MILLIS = 250L;
     private static final int CLAIM_CLOSE_SETTLE_MILLIS = 800;
     private static final int BUBBLE_CONFIRMATION_MARGIN = 24;
@@ -86,6 +88,7 @@ public class StorehouseChestRoutine extends DelayedTask {
     private static final int TOOLTIP_TITLE_THRESHOLD = 88;
     private static final String BUILDING_COUNTDOWN_WHITELIST = "0123456789:d";
     private static final int BASE_STOREHOUSE_STAMINA = 120;
+    private static final int STAMINA_CLAIM_CAP = 1_000;
 
     // On-building countdown glyphs measured on a 720x1280 city frame.
     static final Color BUILDING_TIMER_GREEN = new Color(61, 216, 13);
@@ -152,27 +155,41 @@ public class StorehouseChestRoutine extends DelayedTask {
     private boolean openStorehouse() {
         logDebug("Navigating to Storehouse");
 
-        if (!navigationHelper.navigateToSidebarDestination(SidebarDestination.RESEARCH_CENTER)) {
-            logError("Research Center sidebar destination not reached.");
-            return false;
-        }
+        StorehouseOpenFlow.Result result = StorehouseOpenFlow.open(new StorehouseOpenFlow.Actions() {
+            @Override
+            public boolean centerOnResearchCenter() {
+                return navigationHelper.centerOnResearchCenter();
+            }
 
-        // The Research Center centers the city with a visible part of the Storehouse at the left.
-        // Selecting that stable visible area avoids a momentum-sensitive map pan.
-        tapInside(STOREHOUSE_VISIBLE_BUILDING_AREA.topLeft(), STOREHOUSE_VISIBLE_BUILDING_AREA.bottomRight());
-        sleepTask(STOREHOUSE_SELECTION_SETTLE_MILLIS);
+            @Override
+            public void tapStorehouse() {
+                // The Research Center centers the city with a visible part of the Storehouse at the left.
+                // Selecting that stable visible area avoids a momentum-sensitive map pan.
+                tapInside(STOREHOUSE_VISIBLE_BUILDING_AREA.topLeft(), STOREHOUSE_VISIBLE_BUILDING_AREA.bottomRight());
+                sleepTask(STOREHOUSE_SELECTION_SETTLE_MILLIS);
+            }
 
-        // Night/scaffold title bars score about 81-83 against the selected crop;
-        // 85 rejected real open frames while the Details/Upgrade panel was visible.
-        ImageSearchResultData selected = templateSearchHelper.locatePattern(
-                TemplatesEnum.STOREHOUSE_SELECTED_CURRENT,
-                SearchConfig.builder()
-                        .withArea(STOREHOUSE_TITLE_AREA)
-                        .withThreshold(78)
-                        .withMaxAttempts(3)
-                        .withDelay(300L)
-                        .build());
-        if (selected.isFound()) {
+            @Override
+            public boolean isStorehouseSelected() {
+                // Night/scaffold title bars score about 81-83 against the selected crop;
+                // 85 rejected real open frames while the Details/Upgrade panel was visible.
+                return templateSearchHelper.locatePattern(
+                        TemplatesEnum.STOREHOUSE_SELECTED_CURRENT,
+                        SearchConfig.builder()
+                                .withArea(STOREHOUSE_TITLE_AREA)
+                                .withThreshold(78)
+                                .withMaxAttempts(4)
+                                .withDelay(500L)
+                                .build()).isFound();
+            }
+
+            @Override
+            public void onMiss(int attempt) {
+                logInfo("Storehouse title anchor was not detected after selection attempt " + attempt + "/"
+                        + StorehouseOpenFlow.ATTEMPTS + ".");
+            }
+        });
+        if (result == StorehouseOpenFlow.Result.OPENED) {
             logInfo("Storehouse selected and verified by its title anchor.");
             // The reward bubbles are only actionable after Android Back closes the
             // building's Details/Upgrade selection controls.
@@ -182,7 +199,7 @@ public class StorehouseChestRoutine extends DelayedTask {
             return true;
         }
 
-        logWarning("Storehouse title anchor was not detected after the direct selection.");
+        logInfo("Storehouse could not be opened: " + result + ".");
         return false;
     }
 
@@ -201,11 +218,23 @@ public class StorehouseChestRoutine extends DelayedTask {
         @Override
         public StorehouseVisitFlow.CollectionState collectChest(StorehouseBubbleDetector.Candidate candidate) {
             logInfo("Chest found. Claiming reward.");
+            tapChest(candidate);
+            AreaData checkArea = expandedArea(candidate.bounds(), BUBBLE_CONFIRMATION_MARGIN);
+            StorehouseVisitFlow.Observation<StorehouseBubbleDetector.Candidate> remaining =
+                    observeBubble(StorehouseBubbleDetector.Kind.CHEST, checkArea);
+            if (remaining.state() == StorehouseVisitFlow.ObservationState.FOUND) {
+                logInfo("Chest bubble is still present after claiming; tapping it once more.");
+                tapChest(remaining.value());
+                return confirmBubbleDisappeared(remaining.value(), StorehouseBubbleDetector.Kind.CHEST);
+            }
+            return collectionState(remaining, StorehouseBubbleDetector.Kind.CHEST);
+        }
+
+        private void tapChest(StorehouseBubbleDetector.Candidate candidate) {
             tapInside(candidate.center(), candidate.center());
             sleepTask(500);
             tapInside(CHEST_REWARD_OVERLAY_CLOSE_AREA);
             sleepTask(CLAIM_CLOSE_SETTLE_MILLIS);
-            return confirmBubbleDisappeared(candidate, StorehouseBubbleDetector.Kind.CHEST);
         }
 
         @Override
@@ -227,10 +256,16 @@ public class StorehouseChestRoutine extends DelayedTask {
             sleepTask(1_500);
             // Cap/reject leaves A Warm Welcome open; city-anchor scans then look unknown.
             if (isStaminaRewardDialogVisible()) {
-                logInfo("Storehouse stamina Claim left the reward dialog open. Dismissing with Back.");
+                OptionalInt stamina = StaminaService.getServices().findCurrentStamina(profile.getId());
                 pressBack();
                 sleepTask(CLAIM_CLOSE_SETTLE_MILLIS);
-                captureInterfaceFailure("stamina-claim-rejected");
+                if (isStaminaCapRejection(stamina)) {
+                    logInfo("Storehouse stamina Claim was refused at the stamina cap (stamina="
+                            + stamina.getAsInt() + "); leaving the can for a later visit.");
+                } else {
+                    logInfo("Storehouse stamina Claim left the reward dialog open. Dismissed with Back.");
+                    captureInterfaceFailure("stamina-claim-rejected");
+                }
                 // Known refuse (cap/reject): defer stamina for this visit and read cooldown
                 // instead of a five-minute hot retry while the can remains visible.
                 return StorehouseVisitFlow.CollectionState.DEFERRED;
@@ -270,23 +305,28 @@ public class StorehouseChestRoutine extends DelayedTask {
     private StorehouseVisitFlow.CollectionState confirmBubbleDisappeared(
             StorehouseBubbleDetector.Candidate clicked, StorehouseBubbleDetector.Kind kind) {
         AreaData checkArea = expandedArea(clicked.bounds(), BUBBLE_CONFIRMATION_MARGIN);
-        StorehouseVisitFlow.Observation<StorehouseBubbleDetector.Candidate> observation = observeBubble(kind, checkArea);
+        return collectionState(observeBubble(kind, checkArea), kind);
+    }
+
+    private StorehouseVisitFlow.CollectionState collectionState(
+            StorehouseVisitFlow.Observation<StorehouseBubbleDetector.Candidate> observation,
+            StorehouseBubbleDetector.Kind kind) {
         if (observation.state() == StorehouseVisitFlow.ObservationState.ABSENT) {
             logInfo("Confirmed " + kind.name().toLowerCase(Locale.ROOT)
                     + " bubble disappeared after collection.");
             return StorehouseVisitFlow.CollectionState.CONFIRMED;
         }
+        if (observation.state() == StorehouseVisitFlow.ObservationState.UNKNOWN) {
+            return StorehouseVisitFlow.CollectionState.UNKNOWN;
+        }
         captureInterfaceFailure(kind.name().toLowerCase(Locale.ROOT) + "-collection-unconfirmed");
-        return observation.state() == StorehouseVisitFlow.ObservationState.UNKNOWN
-                ? StorehouseVisitFlow.CollectionState.UNKNOWN
-                : StorehouseVisitFlow.CollectionState.UNCONFIRMED;
+        return StorehouseVisitFlow.CollectionState.UNCONFIRMED;
     }
 
     private StorehouseVisitFlow.Observation<StorehouseBubbleDetector.Candidate> observeBubble(
             StorehouseBubbleDetector.Kind kind, AreaData area) {
         ImageSearchResultData cityAnchor = locateCityAnchor();
         if (cityAnchor == null || !cityAnchor.isFound()) {
-            // Overnight frames often had Schedule Overview covering the furnace.
             logInfo("Storehouse city anchor missing before " + kind.name().toLowerCase(Locale.ROOT)
                     + " scan; dismissing one overlay and rechecking.");
             pressBack();
@@ -300,10 +340,17 @@ public class StorehouseChestRoutine extends DelayedTask {
             return StorehouseVisitFlow.Observation.unknown();
         }
 
-        boolean captureFailed = false;
+        int scanned = 0;
         for (int attempt = 1; attempt <= BUBBLE_SEARCH_ATTEMPTS; attempt++) {
             try {
                 RawImageData capture = emuManager.captureScreen(EMULATOR_NUMBER);
+                if (OverviewPanel.closeIfOpen(emuManager, EMULATOR_NUMBER, capture)) {
+                    capture = emuManager.captureScreen(EMULATOR_NUMBER);
+                    if (OverviewPanel.isOpen(emuManager, EMULATOR_NUMBER, capture)) {
+                        captureInterfaceFailure(kind.name().toLowerCase(Locale.ROOT) + "-scan-overview");
+                        return StorehouseVisitFlow.Observation.unknown();
+                    }
+                }
                 BufferedImage frame = ImageConverter.toBufferedImage(capture);
                 List<StorehouseBubbleDetector.Candidate> candidates = StorehouseBubbleDetector.locate(frame, area);
                 for (StorehouseBubbleDetector.Candidate candidate : candidates) {
@@ -312,17 +359,17 @@ public class StorehouseChestRoutine extends DelayedTask {
                         return StorehouseVisitFlow.Observation.found(candidate);
                     }
                 }
+                scanned++;
             } catch (RuntimeException failure) {
                 TaskControlSignals.rethrowControlSignal(failure);
-                captureFailed = true;
-                logWarning("Storehouse " + kind.name().toLowerCase(Locale.ROOT)
+                logRetryableWarning("Storehouse " + kind.name().toLowerCase(Locale.ROOT)
                         + " scan capture failed: " + failure.getClass().getSimpleName() + ": " + failure.getMessage());
             }
             if (attempt < BUBBLE_SEARCH_ATTEMPTS) {
                 sleepTask(BUBBLE_SEARCH_DELAY_MILLIS);
             }
         }
-        if (captureFailed) {
+        if (!isReliableAbsence(scanned)) {
             captureInterfaceFailure(kind.name().toLowerCase(Locale.ROOT) + "-scan-unknown");
             return StorehouseVisitFlow.Observation.unknown();
         }
@@ -418,6 +465,7 @@ public class StorehouseChestRoutine extends DelayedTask {
 
     private StorehouseVisitFlow.CooldownRead readCooldown() {
         logInfo("Neither Storehouse reward bubble is present; reading the cooldown.");
+        OverviewPanel.closeIfOpen(emuManager, EMULATOR_NUMBER);
         String timer = readBuildingCountdown(buildingCountdownSettings());
         if (timer == null) {
             timer = readBuildingCountdown(buildingCountdownWhiteSettings());
@@ -446,8 +494,8 @@ public class StorehouseChestRoutine extends DelayedTask {
                 TIMER_OCR_MAX_ATTEMPTS,
                 200L,
                 settings,
-                GameTimeUtils::isAcceptedFormat,
-                text -> text);
+                text -> StorehouseCountdown.normalize(text) != null,
+                StorehouseCountdown::normalize);
     }
 
     private ImageSearchResultData locateCityAnchor() {
@@ -485,6 +533,15 @@ public class StorehouseChestRoutine extends DelayedTask {
         int right = Math.min(frame.getWidth() - 1, area.bottomRight().getX() + margin);
         int bottom = Math.min(frame.getHeight() - 1, area.bottomRight().getY() + margin);
         return new AreaData(new PointData(left, top), new PointData(right, bottom));
+    }
+
+    static boolean isReliableAbsence(int scannedFrames) {
+        return scannedFrames >= MIN_ABSENCE_SCANS;
+    }
+
+    // Only some accounts are capped at 1,000, so this classifies a refusal and never skips a claim.
+    static boolean isStaminaCapRejection(OptionalInt stamina) {
+        return stamina.isPresent() && stamina.getAsInt() >= STAMINA_CLAIM_CAP;
     }
 
     static OcrSettingsData buildingCountdownSettings() {

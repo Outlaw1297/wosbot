@@ -1,6 +1,7 @@
 package dev.frostguard.engine.nav;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.util.ArrayList;
@@ -66,6 +67,81 @@ class HorizontalStripSeekerTest {
         assertEquals(2, host.swipes.stream().filter("left"::equals).count());
     }
 
+    @Test
+    void retriesASwallowedSwipeFromAnotherOriginWhileTheStripContinues() {
+        RecordingHost host = new RecordingHost(true);
+        AtomicInteger locates = new AtomicInteger();
+        HorizontalStripSeeker.Layout layout = new HorizontalStripSeeker.Layout() {
+            @Override
+            public boolean continues(RawImageData frame, HorizontalStripSeeker.Direction direction) {
+                return direction == HorizontalStripSeeker.Direction.RIGHT;
+            }
+
+            @Override
+            public PointData origin(RawImageData frame, PointData from, PointData to, int attempt) {
+                return new PointData(from.getX() - attempt * 40, from.getY());
+            }
+        };
+
+        HorizontalStripSeeker.Result result = HorizontalStripSeeker.seek(
+                host, sampleConfig(), layout, "strip",
+                () -> locates.incrementAndGet() >= 6
+                        ? ImageSearchResultData.hit(12, 12, 96, 40, 20)
+                        : ImageSearchResultData.miss());
+
+        assertTrue(result.target().isFound());
+        assertTrue(result.complete());
+        assertEquals(List.of(80, 40, 630, 590, 550), host.origins);
+    }
+
+    @Test
+    void reportsAnIncompleteSearchWhenTheStripStaysStuckBeforeItsEnd() {
+        RecordingHost host = new RecordingHost(true);
+        HorizontalStripSeeker.Layout layout = new HorizontalStripSeeker.Layout() {
+            @Override
+            public boolean continues(RawImageData frame, HorizontalStripSeeker.Direction direction) {
+                return direction == HorizontalStripSeeker.Direction.RIGHT;
+            }
+
+            @Override
+            public PointData origin(RawImageData frame, PointData from, PointData to, int attempt) {
+                return from;
+            }
+        };
+
+        HorizontalStripSeeker.Result result = HorizontalStripSeeker.seek(
+                host, sampleConfig(), layout, "strip", ImageSearchResultData::miss);
+
+        assertFalse(result.target().isFound());
+        assertFalse(result.complete());
+        assertEquals(HorizontalStripSeeker.MAX_STALLED_SWIPES,
+                host.swipes.stream().filter("right"::equals).count());
+    }
+
+    @Test
+    void reportsACompleteSearchAfterBothEdges() {
+        HorizontalStripSeeker.Result result = HorizontalStripSeeker.seek(
+                new RecordingHost(true), sampleConfig(), null, "strip", ImageSearchResultData::miss);
+
+        assertFalse(result.target().isFound());
+        assertTrue(result.complete());
+    }
+
+    @Test
+    void reportsAnIncompleteSearchWhenTheSwipeBudgetRunsOut() {
+        RecordingHost host = new RecordingHost() {
+            @Override
+            public RawImageData captureStrip() {
+                return null;
+            }
+        };
+
+        HorizontalStripSeeker.Result result = HorizontalStripSeeker.seek(
+                host, sampleConfig(), null, "strip", ImageSearchResultData::miss);
+
+        assertFalse(result.complete());
+    }
+
     private static HorizontalStripSeeker.Config sampleConfig() {
         return new HorizontalStripSeeker.Config(
                 AreaData.of(0, 80, 720, 210),
@@ -79,8 +155,9 @@ class HorizontalStripSeekerTest {
                 4);
     }
 
-    private static final class RecordingHost implements HorizontalStripSeeker.Host {
+    private static class RecordingHost implements HorizontalStripSeeker.Host {
         private final List<String> swipes = new ArrayList<>();
+        private final List<Integer> origins = new ArrayList<>();
         private final boolean identicalFrames;
         private final byte[] pixels = new byte[720 * 210 * 4];
 
@@ -104,6 +181,7 @@ class HorizontalStripSeekerTest {
         @Override
         public void swipe(PointData from, PointData to, int durationMs) {
             swipes.add(from.getX() < to.getX() ? "left" : "right");
+            origins.add(from.getX());
         }
 
         @Override

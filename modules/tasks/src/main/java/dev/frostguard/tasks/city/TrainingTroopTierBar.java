@@ -28,6 +28,14 @@ final class TrainingTroopTierBar {
     private TrainingTroopTierBar() {
     }
 
+    static PointData pageTowardHigherFrom() {
+        return PAGE_STEP_END;
+    }
+
+    static PointData pageTowardHigherTo() {
+        return PAGE_STEP_START;
+    }
+
     static PointData pageTowardLowerFrom() {
         return PAGE_STEP_START;
     }

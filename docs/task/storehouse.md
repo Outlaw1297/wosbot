@@ -11,9 +11,16 @@ frames stay below 75 on all three chest templates. Stamina search stays at
 
 The on-building cooldown is a dark pill. Daylight remaining time is green
 RGB(61, 216, 13). Night cooldown glyphs are near-white. Read green first, then
-white, with whitelist `0123456789:d`. Compact `001558` is 00:15:58. These are
+white, with whitelist `0123456789:d`. Compact `001558` is 00:15:58.
+`StorehouseCountdown` requires all six digits and restores missing colons; a
+lone digit is rejected so it cannot schedule a visit seconds later. These are
 visual/OCR assumptions; do not infer the timer's game meaning from its text
 alone.
+
+The Research Center sidebar action sometimes leaves the camera elsewhere in the
+city. `NavigationHelper.centerOnResearchCenter` confirms the selected Research
+Center title and repeats the navigation once when it is missing. Enlistment
+uses the same check. A missed Storehouse selection recenters and tries once more.
 
 After the Research Center centers the city, the Storehouse title crop is verified
 at threshold 78. Night/scaffold title bars score about 81-83, so an 85 cut
@@ -68,15 +75,20 @@ credit `StaminaService` until the stamina bubble's disappearance is confirmed.
 A stamina Claim that leaves `A Warm Welcome` open after Back is a known
 cap/reject: mark the collection `DEFERRED`, skip that can for the rest of the
 visit, and continue to cooldown reading instead of a five-minute hot retry.
+Some accounts refuse the claim at 1,000 stamina or more while others claim well
+above it, so a refusal at that level is logged as expected and the claim is
+still attempted. A chest bubble that survives its claim is tapped once more.
 When the city furnace anchor is missing before a bubble scan, dismiss one
-overlay (Schedule Overview is a common cover) and recheck once before treating
-the scan as unknown. For handled outcomes, make exactly one reschedule at the
+overlay and recheck once before treating the scan as unknown. The Overview
+panel keeps that anchor visible, so each bubble scan and the cooldown read close
+it directly; a panel that stays open makes the scan unknown. For handled outcomes, make exactly one reschedule at the
 end of the visit, using the in-memory visit state and the completed activity
 phase to choose the delay. Keep state changes and the selected delay
 explainable in logs.
 
 Live search is `StorehouseBubbleDetector`: white bubble then crate wood vs
-stamina copper. Six captures over about 1.5 s cover one bob. Overlay and
+stamina copper. Six captures over about 1.5 s cover one bob; absence needs at
+least four readable captures. Overlay and
 preprocess scores: `./tools/storehouse-detection/detect.sh`. Template `chest3`
 BGR at 75 remains the OpenCV comparison winner; grey and dropped-blue do not
 recover the wood crops. See the tool README.

@@ -24,6 +24,7 @@ import dev.frostguard.engine.schedule.LaunchPoint;
 import dev.frostguard.engine.nav.SidebarDestination;
 import dev.frostguard.engine.nav.SidebarRowLookup;
 import dev.frostguard.engine.helper.TemplateSearchHelper.SearchConfig;
+import dev.frostguard.tasks.diagnostics.TaskControlSignals;
 import dev.frostguard.tasks.diagnostics.TaskDiagnosticSnapshots;
 
 public class LifeEssenceRoutine extends DelayedTask {
@@ -32,14 +33,6 @@ public class LifeEssenceRoutine extends DelayedTask {
 	// Navigation coordinates
 	private static final PointData SHOP_TAB_BUTTON = new PointData(670, 195);
 	private static final PointData EXIT_BUTTON = new PointData(40, 30);
-	/**
-	 * Marketplace "Refreshes In: Nd HH:MM:SS" banner. Since the Mark of Revival Shop
-	 * sub-tab row (y 229-248) arrived, the banner text sits at y 303-322; the single-line
-	 * OCR band must exclude that sub-tab label and the tiles that start near y 360.
-	 */
-	static final AreaData MARKETPLACE_REFRESH_AREA = new AreaData(
-			new PointData(120, 290),
-			new PointData(600, 340));
 
 	// Default configuration values
 	private static final int DEFAULT_OFFSET_MINUTES = Integer.parseInt(
@@ -266,13 +259,13 @@ public class LifeEssenceRoutine extends DelayedTask {
 		try {
 			LocalDateTime nextScrollTime = LocalDateTime.parse(nextScrollTimeStr);
 
-			if (LocalDateTime.now().isAfter(nextScrollTime)) {
+			if (scrollCooldownExpired(nextScrollTime, ZonedDateTime.now(ZoneOffset.UTC))) {
 				logDebug("Scroll cooldown expired. Attempting to buy.");
 				return true;
 			}
 
 			logInfo("Weekly scroll not yet available. Next purchase at: " +
-					nextScrollTime);
+					nextScrollTime + " UTC");
 			return false;
 
 		} catch (Exception e) {
@@ -300,7 +293,8 @@ public class LifeEssenceRoutine extends DelayedTask {
 		tapNear(SHOP_TAB_BUTTON);
 		sleepTask(1000); // Wait for tab transition
 
-		if (!selectLifeEssenceShop()) {
+		LifeEssenceMarketplace.Layout layout = selectLifeEssenceShop();
+		if (!layout.sellsLifeEssence()) {
 			logWarning("Life Essence Shop sub-tab was not confirmed; weekly scroll availability is unknown. "
 					+ TaskDiagnosticSnapshots.capture(emuManager, EMULATOR_NUMBER, "lifeessence", "weekly-scroll-subtab", profile));
 			tapNear(EXIT_BUTTON);
@@ -313,27 +307,29 @@ public class LifeEssenceRoutine extends DelayedTask {
 				SearchConfig.builder().build());
 
 		if (!scrollOffer.isFound()) {
-			String refreshText = stringHelper.attemptRecognition(
-					MARKETPLACE_REFRESH_AREA.topLeft(),
-					MARKETPLACE_REFRESH_AREA.bottomRight(),
-					2,
-					200L,
-					dev.frostguard.engine.nav.CommonOCRSettings.MARKETPLACE_REFRESH_SETTINGS,
-					LifeEssenceRoutine::marketplaceShowsWeeklyRefresh,
-					text -> text);
-			if (marketplaceShowsWeeklyRefresh(refreshText)) {
-				LocalDateTime nextScrollTime = nextMondayReset(ZonedDateTime.now(ZoneOffset.UTC));
-				writeProfileSetting(ConfigurationKeyEnum.LIFE_ESSENCE_NEXT_SCROLL_TIME_STRING,
-						nextScrollTime.toString());
-				logInfo("Weekly free scroll is absent while Marketplace shows '" + refreshText.trim()
-						+ "'. Treating the offer as already claimed this week. Next check at: "
-						+ nextScrollTime);
-				tapNear(EXIT_BUTTON);
-				sleepTask(500);
-				return true;
+			LifeEssenceMarketplace.RefreshBanner banner = new LifeEssenceMarketplace.RefreshBanner("", "");
+			for (int attempt = 1; attempt <= 2; attempt++) {
+				banner = LifeEssenceMarketplace.readRefreshBanner(emuManager.captureScreen(EMULATOR_NUMBER), layout);
+				ZonedDateTime now = ZonedDateTime.now(ZoneOffset.UTC);
+				if (banner.countsToWeeklyReset(now)) {
+					LocalDateTime nextScrollTime = nextMondayReset(now);
+					writeProfileSetting(ConfigurationKeyEnum.LIFE_ESSENCE_NEXT_SCROLL_TIME_STRING,
+							nextScrollTime.toString());
+					logInfo("Weekly free scroll is absent while Marketplace shows '" + banner.label()
+							+ "' (countdown " + banner.countdown() + "). Treating the offer as already claimed"
+							+ " this week. Next check at: " + nextScrollTime + " UTC");
+					tapNear(EXIT_BUTTON);
+					sleepTask(500);
+					return true;
+				}
+				if (attempt == 1) {
+					sleepTask(300);
+				}
 			}
 
-			logWarning("Weekly free scroll offer was not detected; availability is unknown. "
+			logWarning("Weekly free scroll offer was not detected and the refresh banner was not confirmed"
+					+ " (label '" + banner.label() + "', countdown '" + banner.countdown()
+					+ "'); availability is unknown. "
 					+ TaskDiagnosticSnapshots.capture(emuManager, EMULATOR_NUMBER, "lifeessence", "weekly-scroll-offer", profile));
 
 			tapNear(EXIT_BUTTON);
@@ -370,7 +366,7 @@ public class LifeEssenceRoutine extends DelayedTask {
 			LocalDateTime nextScrollTime = nextMondayReset(ZonedDateTime.now(ZoneOffset.UTC));
 			writeProfileSetting(ConfigurationKeyEnum.LIFE_ESSENCE_NEXT_SCROLL_TIME_STRING, nextScrollTime.toString());
 			logInfo("Weekly free scroll purchase confirmed because the offer is gone. Next check at: "
-					+ nextScrollTime);
+					+ nextScrollTime + " UTC");
 			tapNear(EXIT_BUTTON);
 			sleepTask(500);
 			return true;
@@ -388,30 +384,34 @@ public class LifeEssenceRoutine extends DelayedTask {
 	 * refresh banner exist only on the Life Essence Shop, so another sub-tab must not be
 	 * read as a claimed week or searched for the offer.
 	 */
-	private boolean selectLifeEssenceShop() {
-		if (lifeEssenceShopSelected()) {
-			return true;
+	private LifeEssenceMarketplace.Layout selectLifeEssenceShop() {
+		LifeEssenceMarketplace.Layout layout = marketplaceLayout();
+		if (layout == LifeEssenceMarketplace.Layout.SINGLE_SHOP) {
+			logInfo("Marketplace has no sub-tab row; using its single shop.");
 		}
-		for (int attempt = 1; attempt <= 2; attempt++) {
-			logInfo("Marketplace is on another sub-tab; selecting Life Essence Shop (attempt "
-					+ attempt + "/2).");
-			tapNear(LifeEssenceMarketplace.LIFE_ESSENCE_SHOP_TAB);
-			sleepTask(800);
-			if (lifeEssenceShopSelected()) {
-				return true;
+		for (int attempt = 1; attempt <= 2 && !layout.sellsLifeEssence(); attempt++) {
+			if (layout == LifeEssenceMarketplace.Layout.OTHER_SUB_TAB) {
+				logInfo("Marketplace is on another sub-tab; selecting Life Essence Shop (attempt "
+						+ attempt + "/2).");
+				tapNear(LifeEssenceMarketplace.LIFE_ESSENCE_SHOP_TAB);
+			} else {
+				logInfo("Marketplace tab is not visible yet; waiting (attempt " + attempt + "/2).");
 			}
+			sleepTask(800);
+			layout = marketplaceLayout();
 		}
-		return false;
+		return layout;
 	}
 
-	private boolean lifeEssenceShopSelected() {
+	private LifeEssenceMarketplace.Layout marketplaceLayout() {
 		try {
 			RawImageData frame = emuManager.captureScreen(EMULATOR_NUMBER);
-			return LifeEssenceMarketplace.lifeEssenceShopSelected(ImageConverter.toBufferedImage(frame));
+			return LifeEssenceMarketplace.layout(ImageConverter.toBufferedImage(frame));
 		} catch (RuntimeException ex) {
+			TaskControlSignals.rethrowControlSignal(ex);
 			logWarning("Marketplace sub-tab capture failed: " + ex.getClass().getSimpleName()
 					+ ": " + ex.getMessage());
-			return false;
+			return LifeEssenceMarketplace.Layout.UNKNOWN;
 		}
 	}
 
@@ -419,23 +419,9 @@ public class LifeEssenceRoutine extends DelayedTask {
 		return !weeklyScrollUnresolved;
 	}
 
-	/**
-	 * Marketplace refresh banner for the weekly shop cycle, e.g. {@code Refreshes In: 6d 00:05:56}.
-	 * Present with no free-scroll tile means the weekly offer is already gone, not unknown.
-	 */
-	static boolean marketplaceShowsWeeklyRefresh(String ocrText) {
-		if (ocrText == null || ocrText.isBlank()) {
-			return false;
-		}
-		String normalized = ocrText.toLowerCase(java.util.Locale.ROOT)
-				.replaceAll("[^a-z0-9]+", " ")
-				.trim()
-				.replaceAll("\\s+", " ");
-		String compact = normalized.replace(" ", "");
-		boolean refresh = normalized.contains("refresh") || compact.contains("refresh");
-		boolean daySpan = compact.matches(".*\\d+d.*")
-				|| normalized.contains("day");
-		return refresh && daySpan;
+	/** The stored scroll time is the UTC value from {@link #nextMondayReset}. */
+	static boolean scrollCooldownExpired(LocalDateTime nextScrollTimeUtc, ZonedDateTime now) {
+		return now.toInstant().isAfter(nextScrollTimeUtc.toInstant(ZoneOffset.UTC));
 	}
 
 	static LocalDateTime nextMondayReset(ZonedDateTime nowUtc) {

@@ -1,6 +1,7 @@
 package dev.frostguard.tasks.pets;
 
 import java.util.List;
+import java.util.Set;
 
 import dev.frostguard.api.configs.TemplatesEnum;
 import dev.frostguard.api.domain.ImageSearchResultData;
@@ -41,17 +42,21 @@ final class PetAdventureLaunch {
         UNKNOWN
     }
 
-    record Result(Outcome outcome, String reason, String snapshotType, boolean unverified) {
+    record Result(Outcome outcome, String reason, String snapshotType, boolean unverified, boolean onMap) {
         static Result of(Outcome outcome) {
-            return new Result(outcome, "", "", false);
+            return new Result(outcome, "", "", false, false);
         }
 
         static Result unknown(String reason, String snapshotType) {
-            return new Result(Outcome.UNKNOWN, reason, snapshotType, false);
+            return new Result(Outcome.UNKNOWN, reason, snapshotType, false, false);
         }
 
         static Result unverified(String reason) {
-            return new Result(Outcome.UNKNOWN, reason, "start-outcome", true);
+            return new Result(Outcome.UNKNOWN, reason, "start-outcome", true, false);
+        }
+
+        static Result blockedOnMap() {
+            return new Result(Outcome.INSUFFICIENT_POWER, "", "", false, true);
         }
     }
 
@@ -73,23 +78,58 @@ final class PetAdventureLaunch {
         /** OCR of the Select Pet power-requirement strip; empty when unavailable. */
         String readPetPowerHint();
 
-        /** OCR of the "In Adventure" subtitle on the treasure-spot overlay; empty when unavailable. */
-        default String readInAdventureSubtitle() {
-            return "";
+        default void back() {
+        }
+
+        /** Whether the current frame shows the running treasure-spot overlay. */
+        default boolean runningOverlayVisible() {
+            return false;
         }
     }
 
     private PetAdventureLaunch() {
     }
 
-    static Result startFirstIdle(Host host) {
+    /**
+     * @param blocked chest tiers already refused for low pet power on this visit;
+     *                newly refused tiers are added so later scans skip them
+     */
+    static Result startFirstIdle(Host host, Set<TemplatesEnum> blocked) {
         for (TemplatesEnum chest : CHEST_PRIORITY) {
+            if (blocked.contains(chest)) {
+                continue;
+            }
             Result result = startIdleChest(host, chest);
-            if (result.outcome() != Outcome.NOT_FOUND) {
+            if (result.outcome() == Outcome.NOT_FOUND) {
+                continue;
+            }
+            if (result.outcome() != Outcome.INSUFFICIENT_POWER) {
                 return result;
             }
+            blocked.add(chest);
+            if (chest == CHEST_PRIORITY.getLast()) {
+                return result;
+            }
+            if (!closeSelectPet(host, chest)) {
+                return Result.unknown("could not return to the map after the power gate", "power-gate-return");
+            }
+            host.info("Trying a lower Pet Adventure chest after " + chest + " needed more pet power");
         }
-        return Result.of(Outcome.NOT_FOUND);
+        return blocked.isEmpty() ? Result.of(Outcome.NOT_FOUND) : Result.blockedOnMap();
+    }
+
+    /** Select Pet sits on top of the treasure-spot overlay, so the map is two Backs away. */
+    private static boolean closeSelectPet(Host host, TemplatesEnum chest) {
+        host.back();
+        host.sleep(500);
+        ImageSearchResultData select = host.locate(TemplatesEnum.PETS_CHEST_SELECT);
+        if (select == null || !select.isFound()) {
+            return false;
+        }
+        host.back();
+        host.sleep(500);
+        ImageSearchResultData pin = host.locate(chest);
+        return pin != null && pin.isFound();
     }
 
     static Result startIdleChest(Host host, TemplatesEnum chestTemplate) {
@@ -141,7 +181,7 @@ final class PetAdventureLaunch {
             }
             ImageSearchResultData inAdventure = host.locate(TemplatesEnum.PETS_CHEST_IN_ADVENTURE);
             if (PetAdventureDecisions.inAdventureOverlay(inAdventure)
-                    || PetAdventureDecisions.inAdventureSubtitle(host.readInAdventureSubtitle())) {
+                    || host.runningOverlayVisible()) {
                 host.subtractStamina(STAMINA_PER_CHEST);
                 host.info("Started " + chestTemplate + " adventure (consumed "
                         + STAMINA_PER_CHEST + " stamina)");

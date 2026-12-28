@@ -56,11 +56,41 @@ class TrainingCampBusyReadTest {
         LocalDateTime now = LocalDateTime.of(2026, 11, 10, 22, 40);
 
         assertEquals(Duration.ofHours(14).plusMinutes(55).plusSeconds(25),
-                TrainingCampBusyRead.clockIn("14:55:25"));
+                TrainingCampBusyRead.countdown("14:55:25"));
         assertEquals(now.plusHours(14).plusMinutes(55).plusSeconds(25),
-                TrainingCampBusyRead.retryAt(now, "badge 14:55:25"));
+                TrainingCampBusyRead.retryAt(now, "14:55:25"));
         assertEquals(now.plusMinutes(TrainingCampBusyRead.UNREAD_COUNTDOWN_RETRY_MINUTES),
                 TrainingCampBusyRead.retryAt(now, "not a clock"));
         assertNull(TrainingCampBusyRead.fullClock("badge 14:55:25"));
+    }
+
+    @Test
+    void keepsTheDayCountOfABusyBuildingCountdown() {
+        LocalDateTime now = LocalDateTime.of(2026, 12, 27, 12, 0);
+
+        assertEquals(now.plusDays(4).plusHours(22).plusMinutes(13).plusSeconds(33),
+                TrainingCampBusyRead.retryAt(now, "4d22:13:33"));
+        assertEquals(Duration.ofDays(13).plusHours(23).plusMinutes(29).plusSeconds(15),
+                TrainingCampBusyRead.countdown("13d 23:29:15"));
+    }
+
+    @Test
+    void rejectsPartialCountdownsThatHideTheDayCount() {
+        LocalDateTime now = LocalDateTime.of(2026, 12, 27, 12, 0);
+
+        for (String partial : new String[] {"d14:56:22", "4405:24:54", "95:33:27", "1d413:50:32", "16:24:1"}) {
+            assertNull(TrainingCampBusyRead.countdown(partial), partial);
+            assertEquals(now.plusMinutes(TrainingCampBusyRead.UNREAD_COUNTDOWN_RETRY_MINUTES),
+                    TrainingCampBusyRead.retryAt(now, partial), partial);
+        }
+    }
+
+    @Test
+    void recoversOnlyALoneDroppedDayDigit() {
+        assertEquals("1d14:39:47", TrainingCampBusyRead.withRecoveredDay("d14:39:47", "Id14:39:47"));
+        assertEquals("1d14:39:47", TrainingCampBusyRead.withRecoveredDay("d14:39:47", "ld14:39:47"));
+        assertEquals("d14:39:47", TrainingCampBusyRead.withRecoveredDay("d14:39:47", "I1d14:39:47"));
+        assertEquals("d14:39:47", TrainingCampBusyRead.withRecoveredDay("d14:39:47", "Id14:39:40"));
+        assertEquals("1d14:39:47", TrainingCampBusyRead.withRecoveredDay("1d14:39:47", "I1d14:39:47"));
     }
 }

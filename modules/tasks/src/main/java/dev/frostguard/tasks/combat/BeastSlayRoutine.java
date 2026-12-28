@@ -7,7 +7,9 @@ import java.util.List;
 import dev.frostguard.api.configs.ConfigurationKeyEnum;
 import dev.frostguard.api.configs.TemplatesEnum;
 import dev.frostguard.api.configs.TpDailyTaskEnum;
+import dev.frostguard.api.domain.AreaData;
 import dev.frostguard.api.domain.ImageSearchResultData;
+import dev.frostguard.api.domain.RawImageData;
 import dev.frostguard.api.domain.PointData;
 import dev.frostguard.api.domain.AccountDescriptor;
 import dev.frostguard.data.entity.DailyTask;
@@ -17,13 +19,23 @@ import dev.frostguard.engine.schedule.LaunchPoint;
 import dev.frostguard.engine.helper.DeploymentHelper;
 import dev.frostguard.api.domain.MarchSlotState;
 import dev.frostguard.engine.helper.TemplateSearchHelper.SearchConfig;
+import dev.frostguard.engine.nav.HorizontalStripSeeker;
 import dev.frostguard.engine.nav.SearchConfigConstants;
+import dev.frostguard.engine.nav.WorldSearchStrip;
+import dev.frostguard.tasks.diagnostics.TaskControlSignals;
+import dev.frostguard.tasks.diagnostics.TaskDiagnosticSnapshots;
 import dev.frostguard.engine.service.StatisticsService;
 import dev.frostguard.engine.service.TaskManagementService;
 
 public class BeastSlayRoutine extends DelayedTask {
 
 	private static final int DEFAULT_STAMINA_RESERVE = 130;
+	private static final SearchConfig BEAST_TAB_SEARCH = SearchConfig.builder()
+			.withArea(WorldSearchStrip.AREA).withMaxAttempts(2).withDelay(200L).build();
+	// The beast popup opens above or below the target, so Attack can sit anywhere in this column.
+	static final AreaData ATTACK_AREA = AreaData.of(200, 300, 520, 1250);
+	private static final SearchConfig ATTACK_SEARCH = SearchConfig.builder()
+			.withArea(ATTACK_AREA).withMaxAttempts(2).withDelay(300L).build();
 
 	private final DailyTaskRepository iDailyTaskRepository = DailyTaskRepository.getRepository();
 	private final TaskManagementService taskManagementService = TaskManagementService.shared();
@@ -94,13 +106,13 @@ public class BeastSlayRoutine extends DelayedTask {
 			tapInside(new PointData(25, 850), new PointData(67, 898));
 			sleepTask(1500);
 
-			// Select the "Beasts" tab by template, swiping the tab row until found.
-			// Mirrors PolarTerrorHuntingRoutine.openUpPolarsMenu so an inserted event
-			// tab (e.g. "Berserk Cryptid") can no longer shift the blind tap onto the
-			// wrong creature. If the tab can't be located, skip rather than mis-attack.
-			if (!selectBeastTab()) {
-				logWarning("Could not locate the Beasts tab (an event may have changed the search menu). "
-						+ "Skipping attack to avoid hitting the wrong creature. Retrying in 5 min.");
+			String tabFailure = selectBeastTab();
+			if (tabFailure != null) {
+				String snapshot = TaskDiagnosticSnapshots.capture(
+						emuManager, EMULATOR_NUMBER, "beasthunting", tabFailure, profile);
+				logWarning("Could not select the Beasts tab (" + tabFailure + "). "
+						+ "Skipping attack to avoid hitting the wrong creature. Retrying in 5 min. " + snapshot);
+				navigationHelper.ensureCorrectScreenLocation(LaunchPoint.WORLD);
 				updateReschedule(LocalDateTime.now().plusMinutes(5));
 				break;
 			}
@@ -115,18 +127,7 @@ public class BeastSlayRoutine extends DelayedTask {
 			tapInside(new PointData(301, 1200), new PointData(412, 1229));
 			sleepTask(6000);
 
-			// click attack - search for the attack button template
-
-			tapInside(new PointData(270, 600), new PointData(460, 630));
-			sleepTask(6000);
-			
-			ImageSearchResultData attackBtn = templateSearchHelper.locatePattern(
-					TemplatesEnum.GAME_HOME_SHORTCUTS_ATTACK, SearchConfig.builder().build());
-			if (attackBtn != null && attackBtn.isFound()) {
-				tapInside(attackBtn);
-			}
-			
-			sleepTask(3000);
+			openAttackFormation();
 
 
 			try {
@@ -198,6 +199,7 @@ public class BeastSlayRoutine extends DelayedTask {
 						+ ", attacks done: " + attacksDone);
 
 			} catch (Exception e) {
+				TaskControlSignals.rethrowControlSignal(e);
 				logError("Failed during beast attack: " + e.getMessage());
 				// Conservative fallback reschedule
 				updateReschedule(LocalDateTime.now().plusMinutes(5));
@@ -215,30 +217,87 @@ public class BeastSlayRoutine extends DelayedTask {
 	}
 
 	/**
-	 * Selects the "Beasts" tab in the creature search menu by locating its icon
-	 * and swiping the tab row until it is found. Mirrors the robust approach of
-	 * {@link PolarTerrorHuntingRoutine#openUpPolarsMenu}, so an inserted event tab
-	 * (e.g. "Berserk Cryptid" during a Cryptid event) can no longer shift a blind
-	 * tap onto the wrong creature.
-	 *
-	 * @return {@code true} once the Beasts tab has been tapped; {@code false} if the
-	 *         icon could not be located after several swipes.
+	 * Finds the Beasts tab on the search strip and confirms the selection
+	 * brackets surround it. Returns null once selected, otherwise the failure.
 	 */
-	private boolean selectBeastTab() {
-		ImageSearchResultData beastTab = templateSearchHelper.locatePattern(
-				TemplatesEnum.BEAST_SEARCH_ICON, SearchConfigConstants.SINGLE_WITH_RETRIES);
-		for (int i = 0; i < 4 && (beastTab == null || !beastTab.isFound()); i++) {
-			swipe(new PointData(40, 913), new PointData(678, 913));
-			sleepTask(500);
-			beastTab = templateSearchHelper.locatePattern(
-					TemplatesEnum.BEAST_SEARCH_ICON, SearchConfigConstants.SINGLE_WITH_RETRIES);
+	private String selectBeastTab() {
+		ImageSearchResultData beastTab = HorizontalStripSeeker.seek(
+				new HorizontalStripSeeker.Host() {
+					@Override
+					public RawImageData captureStrip() {
+						return emuManager.captureScreen(EMULATOR_NUMBER);
+					}
+
+					@Override
+					public void swipe(PointData from, PointData to, int durationMs) {
+						BeastSlayRoutine.this.swipe(from, to, durationMs);
+					}
+
+					@Override
+					public void settle(long settleMs) {
+						sleepTask(settleMs);
+					}
+
+					@Override
+					public void debug(String message) {
+						logDebug(message);
+					}
+				},
+				WorldSearchStrip.SEEK,
+				"Beasts search tab",
+				() -> templateSearchHelper.locatePattern(TemplatesEnum.BEAST_SEARCH_ICON, BEAST_TAB_SEARCH));
+		if (!beastTab.isFound()) {
+			return "beast-tab-missing";
 		}
-		if (beastTab == null || !beastTab.isFound()) {
-			return false;
+
+		boolean selected = WorldSearchStrip.select(new WorldSearchStrip.SelectionHost() {
+			@Override
+			public void tap(ImageSearchResultData tab) {
+				tapInside(tab);
+			}
+
+			@Override
+			public void settle(long millis) {
+				sleepTask(millis);
+			}
+
+			@Override
+			public RawImageData capture() {
+				return emuManager.captureScreen(EMULATOR_NUMBER);
+			}
+
+			@Override
+			public ImageSearchResultData locate(RawImageData frame) {
+				return emuManager.locatePattern(EMULATOR_NUMBER, frame, TemplatesEnum.BEAST_SEARCH_ICON,
+						WorldSearchStrip.AREA.topLeft(), WorldSearchStrip.AREA.bottomRight(), 90);
+			}
+
+			@Override
+			public void info(String message) {
+				logInfo(message);
+			}
+		}, beastTab, "Beasts");
+		return selected ? null : "beast-tab-unselected";
+	}
+
+	private void openAttackFormation() {
+		ImageSearchResultData attack = templateSearchHelper.locatePattern(
+				TemplatesEnum.GAME_HOME_SHORTCUTS_ATTACK, ATTACK_SEARCH);
+		if (attack.isFound()) {
+			tapInside(attack);
+		} else {
+			logInfo("Attack button not recognized after the beast search; tapping its usual position.");
+			tapInside(new PointData(270, 600), new PointData(460, 630));
 		}
-		tapInside(beastTab);
-		sleepTask(1000);
-		return true;
+		sleepTask(3000);
+
+		ImageSearchResultData remaining = templateSearchHelper.locatePattern(
+				TemplatesEnum.GAME_HOME_SHORTCUTS_ATTACK, ATTACK_SEARCH);
+		if (remaining.isFound()) {
+			logInfo("Attack button is still visible at " + remaining.getPoint() + "; tapping it once more.");
+			tapInside(remaining);
+			sleepTask(3000);
+		}
 	}
 
 	/**

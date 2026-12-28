@@ -137,6 +137,53 @@ class SidebarNavigatorFrameTest {
         }
     }
 
+    @Test
+    void findsTheArenaRowWithEachIconDesign() throws IOException {
+        for (String path : new String[] {
+                "/navigation/sidebar-arena-20261228/cannon.png",
+                "/navigation/sidebar-arena-20261228/sword.png",
+                "/navigation/sidebar-update-20260817/daily-top.png" }) {
+            byte[] frame = resource(path);
+            ImageSearchResultData icon = SidebarNavigator.locateRowIcon(SidebarDestination.ARENA, matcher(frame));
+
+            assertTrue(icon.isFound(), path);
+            assertEquals(46, icon.getPoint().getX(), 2, path);
+            assertEquals(373, icon.getPoint().getY(), 2, path);
+            assertRowAction(frame, SidebarDestination.ARENA, SidebarRowAction.GO);
+        }
+    }
+
+    @Test
+    void anchorsTheArenaRowFromItsTitleWhenTheIconIsUnknown() throws IOException {
+        FurnacePanelDetector.Matcher real = matcher(resource("/navigation/sidebar-arena-20261228/cannon.png"));
+        ImageSearchResultData icon = SidebarNavigator.locateRowIcon(SidebarDestination.ARENA,
+                (template, area, threshold) -> template == TemplatesEnum.SIDEBAR_DAILY_ARENA_TITLE
+                        ? real.locate(template, area, threshold)
+                        : ImageSearchResultData.miss());
+
+        assertTrue(icon.isFound());
+        assertEquals(46, icon.getPoint().getX());
+        assertEquals(373, icon.getPoint().getY(), 2);
+    }
+
+    @Test
+    void doesNotFindArenaOnOtherSidebarRows() throws IOException {
+        for (String path : new String[] {
+                "/navigation/sidebar-update-20260817/daily-middle.png",
+                "/navigation/sidebar-update-20260817/daily-bottom.png",
+                "/navigation/sidebar-update-20260912/daily-crystal-laboratory.png",
+                "/navigation/sidebar-update-20260817/city.png" }) {
+            ImageSearchResultData icon = SidebarNavigator.locateRowIcon(
+                    SidebarDestination.ARENA, matcher(resource(path)));
+            assertFalse(icon.isFound(), () -> "Arena false positive in " + path + ": " + icon);
+        }
+    }
+
+    private static FurnacePanelDetector.Matcher matcher(byte[] frame) {
+        return (template, area, threshold) -> OpenCvPatternLocator.locatePattern(
+                frame, template, area.topLeft(), area.bottomRight(), threshold);
+    }
+
     private void assertDestination(byte[] frame, TemplatesEnum template, int expectedX, int expectedY) {
         ImageSearchResultData hit = locate(frame, template, CommonGameAreas.SIDEBAR_ROW_ICON_COLUMN);
 
@@ -146,7 +193,7 @@ class SidebarNavigatorFrameTest {
     }
 
     private void assertRowAction(byte[] frame, SidebarDestination destination, SidebarRowAction action) {
-        ImageSearchResultData icon = locate(frame, destination.rowIcon(), CommonGameAreas.SIDEBAR_ROW_ICON_COLUMN);
+        ImageSearchResultData icon = SidebarNavigator.locateRowIcon(destination, matcher(frame));
         assertTrue(icon.isFound(), () -> "Missing row icon for " + destination);
         AreaData rowActionArea = SidebarNavigator.rowActionAreaFor(icon);
         boolean found = false;

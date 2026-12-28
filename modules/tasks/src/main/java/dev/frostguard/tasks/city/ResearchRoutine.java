@@ -113,6 +113,10 @@ private static final int COMPLETED_RESEARCH_RETRY_SECONDS = 10;
 
 private static final int RESEARCH_TIMER_RETRY_MINUTES = 1;
 
+private static final int QUEUE_READ_ATTEMPTS = 3;
+
+private static final int QUEUE_READ_RETRY_MILLIS = 400;
+
 private static final int INSUFFICIENT_RESOURCES_RETRY_MINUTES = 60;
 
 public ResearchRoutine(AccountDescriptor profile, TpDailyTaskEnum tpTask) {
@@ -157,41 +161,38 @@ public ResearchRoutine(AccountDescriptor profile, TpDailyTaskEnum tpTask) {
 
         logDebug(routineLogResearchLine("Inspecting research queue status via OCR..."));
         try {
-            String queueStatus = emuManager.readText(
-                    EMULATOR_NUMBER,
-                    new PointData(164, 811),
-                    new PointData(303, 841)).trim();
-
-            logInfo(routineLogResearchLine("Research queue OCR status: '" + queueStatus + "'"));
-
-            if (!queueStatus.toLowerCase().contains("idle")) {
-
-
-                logInfo(routineLogResearchLine("Research queue is busy. Attempting to read remaining time..."));
-                Duration busyTime = durationHelper.attemptRecognition(
-                        new PointData(164, 811),
-                        new PointData(303, 841),
-                        5,
-                        300,
-                        null,
-                        GameTimeUtils::isAcceptedFormat,
-                        GameTimeUtils::parseDuration);
-
-                if (busyTime != null) {
-                    Duration recheckDelay = ResearchTimerPolicy.recheckDelay(busyTime);
+            ResearchSidebarQueue.Reading queue = readQueue();
+            logInfo(routineLogResearchLine("Research queue status: " + queue.state() + " ('" + queue.text() + "')"));
+            switch (queue.state()) {
+                case RUNNING -> {
+                    Duration recheckDelay = ResearchTimerPolicy.recheckDelay(queue.remaining());
                     LocalDateTime rescheduleTime = LocalDateTime.now().plus(recheckDelay);
                     logInfo(routineLogResearchLine("Research busy for "
-                            + GameTimeUtils.formatDuration(busyTime)
+                            + GameTimeUtils.formatDuration(queue.remaining())
                             + ". Planning next run at half time in "
                             + GameTimeUtils.formatDuration(recheckDelay)
                             + " (" + rescheduleTime + ")."));
                     this.reschedule(rescheduleTime);
-                } else {
-                    scheduleUnknownQueueRetry("remaining time OCR returned no valid duration");
+                    return;
                 }
-                return;
+                case UPGRADING -> {
+                    LocalDateTime rescheduleTime = LocalDateTime.now()
+                            .plus(ResearchTimerPolicy.upgradeRecheckDelay(queue.remaining()));
+                    String basis = queue.remaining() == null
+                            ? "upgrade countdown unreadable, using the fallback delay"
+                            : "upgrade has " + GameTimeUtils.formatDuration(queue.remaining()) + " left";
+                    logInfo(routineLogResearchLine("Research Center is upgrading; " + basis
+                            + ". Next check at " + rescheduleTime + "."));
+                    this.reschedule(rescheduleTime);
+                    return;
+                }
+                case UNKNOWN -> {
+                    scheduleUnknownQueueRetry("no idle, upgrading, or complete countdown was read");
+                    return;
+                }
+                case IDLE -> { }
             }
-        } catch (IOException | OcrException | RuntimeException e) {
+        } catch (RuntimeException e) {
             CityUpgradeFlow.rethrowControlSignal(e);
             scheduleUnknownQueueRetry("queue status OCR failed: " + e.getClass().getSimpleName());
             return;
@@ -261,6 +262,23 @@ public ResearchRoutine(AccountDescriptor profile, TpDailyTaskEnum tpTask) {
                 }
 
         this.reschedule(LocalDateTime.now().plusMinutes(RESEARCH_TIMER_RETRY_MINUTES));
+    }
+
+    private ResearchSidebarQueue.Reading readQueue() {
+        ResearchSidebarQueue.Reading queue = ResearchSidebarQueue.read(emuManager.captureScreen(EMULATOR_NUMBER));
+        for (int attempt = 1; attempt < QUEUE_READ_ATTEMPTS && needsAnotherRead(queue); attempt++) {
+            sleepTask(QUEUE_READ_RETRY_MILLIS);
+            ResearchSidebarQueue.Reading next = ResearchSidebarQueue.read(emuManager.captureScreen(EMULATOR_NUMBER));
+            if (next.state() != ResearchSidebarQueue.State.UNKNOWN) {
+                queue = next;
+            }
+        }
+        return queue;
+    }
+
+    private static boolean needsAnotherRead(ResearchSidebarQueue.Reading queue) {
+        return queue.state() == ResearchSidebarQueue.State.UNKNOWN
+                || (queue.state() == ResearchSidebarQueue.State.UPGRADING && queue.remaining() == null);
     }
 
     private void scheduleUnknownQueueRetry(String reason) {

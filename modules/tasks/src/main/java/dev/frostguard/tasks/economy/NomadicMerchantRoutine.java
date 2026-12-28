@@ -13,16 +13,25 @@ import dev.frostguard.engine.schedule.DelayedTask;
 import dev.frostguard.engine.schedule.LaunchPoint;
 import dev.frostguard.engine.nav.SearchConfigConstants;
 import dev.frostguard.engine.nav.ShopTab;
+import dev.frostguard.engine.helper.SettledFrameScope;
 import dev.frostguard.engine.helper.TemplateSearchHelper;
 import dev.frostguard.engine.error.ADBConnectionException;
 import dev.frostguard.tasks.diagnostics.TaskDiagnosticSnapshots;
 
 import java.time.LocalDateTime;
+import java.util.HashSet;
+import java.util.Set;
 
 public class NomadicMerchantRoutine extends DelayedTask {
 
     /** VIP + refresh loops regularly exceeded 2 minutes overnight. */
     private static final long MAX_TASK_EXECUTION_MS = 4 * 60 * 1000L;
+    /** A full shop cycle is often 60-100 purchases, so a productive visit may run longer. */
+    static final long EXTENDED_TASK_EXECUTION_MS = 8 * 60 * 1000L;
+    static final long PROGRESS_WINDOW_MS = 30 * 1000L;
+    static final int MAX_GRID_RECOVERIES = 3;
+    /** Empty strip below the cards; tapping it dismisses an item tooltip. */
+    static final PointData TOOLTIP_DISMISS = new PointData(360, 1080);
     private static final long RESET_SETTLE_DELAY_MINUTES = 1L;
     private static final int MAX_FAILED_TIMEOUTS = 4;
     /**
@@ -31,9 +40,8 @@ public class NomadicMerchantRoutine extends DelayedTask {
      * covering the card, not a completed claim.
      */
     static final long RESOURCE_CONFIRM_MIN_SETTLE_MS = 2500L;
-    static final long RESOURCE_CONFIRM_WINDOW_MS = 4000L;
-    private static final long RESOURCE_CONFIRM_POLL_MS = 400L;
-    static final long REFRESH_ACTION_SETTLE_MS = 500L;
+    /** Cards are still changing 500ms after a refresh, and a gem price can be missed. */
+    static final long REFRESH_ACTION_SETTLE_MS = 1500L;
     /** Neighbor card centers on the 720-wide shop sit well beyond this radius. */
     static final int SAME_OFFER_RADIUS_PX = 24;
     private static final int OFFER_SEARCH_REACH_PX = 80;
@@ -55,6 +63,10 @@ public class NomadicMerchantRoutine extends DelayedTask {
     private LocalDateTime retryDeferredUntil;
     private int offerActionsThisCycle;
     private int freeRefreshActionsThisCycle;
+    /** Slots whose purchase opened a dialog; skipped until the next refresh. */
+    private final Set<Integer> blockedSlots = new HashSet<>();
+    private int gridRecoveries;
+    private RawImageData scanFrame;
 
     public NomadicMerchantRoutine(AccountDescriptor profile, TpDailyTaskEnum tpDailyTask) {
         super(profile, tpDailyTask);
@@ -84,6 +96,9 @@ public class NomadicMerchantRoutine extends DelayedTask {
         retrySnapshotType = null;
         retryReason = null;
         rescheduleReason = null;
+        blockedSlots.clear();
+        gridRecoveries = 0;
+        scanFrame = null;
         logInfo("Resuming Nomadic Merchant from " + progress + ".");
 
         int vipPointsPurchasedCount = 0;
@@ -91,6 +106,7 @@ public class NomadicMerchantRoutine extends DelayedTask {
         int nextResourceSlot = 0;
         VisitResults visitResults = new VisitResults();
         long executionDeadlineMs = executionDeadlineMs();
+        long lastProgressMs = 0L;
         boolean complete = false;
         boolean timedOut = false;
         RuntimeException visitFailure = null;
@@ -99,25 +115,38 @@ public class NomadicMerchantRoutine extends DelayedTask {
             if (!navigateToNomadicMerchantShop()) {
                 markUnconfirmed("shop-navigation", "Nomadic Merchant shop navigation was not verified");
             } else {
+                int previousSlot = -1;
                 while (!complete) {
                     phase = NomadicMerchantPhase.SEARCHING_RESOURCES;
+                    if (!ensureClearGrid(previousSlot)) {
+                        break;
+                    }
+                    previousSlot = -1;
+                    int confirmedBefore = visitResults.freeResourcesClaimedCount();
                     int resourceSlot = claimResourceOffer(nextResourceSlot, visitResults);
+                    if (visitResults.freeResourcesClaimedCount() > confirmedBefore) {
+                        lastProgressMs = System.currentTimeMillis();
+                    }
                     if (resourceSlot >= 0) {
-                        if (isTimedOut(executionDeadlineMs)) {
+                        if (isTimedOut(executionDeadlineMs, lastProgressMs)) {
                             timedOut = true;
                             break;
                         }
+                        previousSlot = resourceSlot;
                         nextResourceSlot = (resourceSlot + 1) % NomadicMerchantDecisions.SLOT_COUNT;
                         continue;
                     }
 
                     ImageSearchResultData vipOffer = findVipOffer();
                     if (vipOffer.isFound()) {
-                        if (isTimedOut(executionDeadlineMs)) {
+                        if (isTimedOut(executionDeadlineMs, lastProgressMs)) {
                             timedOut = true;
                             break;
                         }
                         int vipBought = buyVip(vipOffer);
+                        if (vipBought > 0) {
+                            lastProgressMs = System.currentTimeMillis();
+                        }
                         visitResults.recordOfferActionDispatched();
                         vipPointsPurchasedCount += Math.max(vipBought, 0);
                         if (vipBought < 0) {
@@ -129,11 +158,16 @@ public class NomadicMerchantRoutine extends DelayedTask {
                     }
 
                     ImageSearchResultData freeRefresh = findFreeRefresh();
-                    if (isTimedOut(executionDeadlineMs)) {
+                    if (isTimedOut(executionDeadlineMs, lastProgressMs)) {
                         timedOut = true;
                         break;
                     }
                     if (!freeRefresh.isFound()) {
+                        if (!blockedSlots.isEmpty()) {
+                            markUnconfirmed("grid-blocked", "Nomadic Merchant offers in slots " + blockedSlots
+                                    + " opened a dialog and were left unbought");
+                            break;
+                        }
                         complete = true;
                         continue;
                     }
@@ -144,6 +178,8 @@ public class NomadicMerchantRoutine extends DelayedTask {
                     }
                     if (refreshed > 0) {
                         nextResourceSlot = 0;
+                        blockedSlots.clear();
+                        lastProgressMs = System.currentTimeMillis();
                     }
                 }
                 if (timedOut) {
@@ -168,10 +204,75 @@ public class NomadicMerchantRoutine extends DelayedTask {
         return System.currentTimeMillis() + MAX_TASK_EXECUTION_MS;
     }
 
+    /**
+     * Pins a frame showing the uncovered grid for the scan that follows. A popup
+     * is dismissed without confirming it; a slot that opened a dialog is skipped.
+     */
+    private boolean ensureClearGrid(int previousSlot) {
+        RawImageData frame = scanFrame();
+        NomadicMerchantGrid.View view = gridView(frame);
+        if (view != NomadicMerchantGrid.View.CLEAR) {
+            sleepTask(1000);
+            frame = scanFrame();
+            view = gridView(frame);
+        }
+        if (view == NomadicMerchantGrid.View.CLEAR) {
+            scanFrame = frame;
+            return true;
+        }
+        if (gridRecoveries >= MAX_GRID_RECOVERIES) {
+            markUnconfirmed("grid-blocked", "Nomadic Merchant grid stayed blocked (" + view + ")");
+            return false;
+        }
+        gridRecoveries++;
+        String snapshot = gridRecoveries == 1 ? captureGridSnapshot(frame) : "";
+        if (view == NomadicMerchantGrid.View.COVERED) {
+            logInfo("Nomadic Merchant grid is covered; dismissing the overlay. " + snapshot);
+            tapNear(TOOLTIP_DISMISS);
+        } else {
+            logInfo("A dialog or another screen replaced the Nomadic Merchant grid; going back. " + snapshot);
+            if (previousSlot >= 0) {
+                blockedSlots.add(previousSlot);
+            }
+            pressBack();
+        }
+        sleepTask(1000);
+        frame = scanFrame();
+        if (gridView(frame) != NomadicMerchantGrid.View.CLEAR) {
+            logInfo("Nomadic Merchant grid is still not clear; reopening the shop.");
+            if (!navigateToNomadicMerchantShop()) {
+                markUnconfirmed("shop-navigation", "Nomadic Merchant shop could not be reopened");
+                return false;
+            }
+            frame = scanFrame();
+            if (gridView(frame) != NomadicMerchantGrid.View.CLEAR) {
+                markUnconfirmed("grid-blocked", "Nomadic Merchant grid was not clear after reopening the shop");
+                return false;
+            }
+        }
+        scanFrame = frame;
+        return true;
+    }
+
+    RawImageData scanFrame() {
+        return SettledFrameScope.currentOrCapture(emuManager, EMULATOR_NUMBER);
+    }
+
+    NomadicMerchantGrid.View gridView(RawImageData frame) {
+        return NomadicMerchantGrid.view(frame);
+    }
+
+    private String captureGridSnapshot(RawImageData frame) {
+        return frame == null ? "" : TaskDiagnosticSnapshots.capture(frame, "nomadicmerchant", "grid-blocked", profile);
+    }
+
     int findResourceOffer(int nextResourceSlot) {
         logDebug("Scanning Nomadic Merchant cards for resource-priced offers.");
         for (int offset = 0; offset < NomadicMerchantDecisions.SLOT_COUNT; offset++) {
             int slot = (nextResourceSlot + offset) % NomadicMerchantDecisions.SLOT_COUNT;
+            if (blockedSlots.contains(slot)) {
+                continue;
+            }
             boolean gemOnPrice = foundInSlot(TemplatesEnum.NOMADIC_MERCHANT_GEM_PRICE,
                     NomadicMerchantDecisions.priceTopLeft(slot),
                     NomadicMerchantDecisions.priceBottomRight(slot),
@@ -202,12 +303,13 @@ public class NomadicMerchantRoutine extends DelayedTask {
         } else {
             visitResults.recordUnconfirmedResourceClaim();
             logInfo("Resource claim in slot " + slot
-                    + " was not confirmed after another screenshot. Rescanning without assuming the offer changed.");
+                    + " was not confirmed. Rescanning without assuming the offer changed.");
         }
     }
 
     boolean collectOffer(int slot) {
-        RawImageData before = emuManager.captureScreen(EMULATOR_NUMBER);
+        RawImageData before = scanFrame != null ? scanFrame : emuManager.captureScreen(EMULATOR_NUMBER);
+        scanFrame = null;
         tapNear(NomadicMerchantDecisions.priceTap(slot));
         phase = NomadicMerchantPhase.WAITING_CLAIM_ANIMATION;
         return confirmSlotChanged(slot, before);
@@ -281,10 +383,17 @@ public class NomadicMerchantRoutine extends DelayedTask {
         logInfo("Found VIP points. Purchasing with gems.");
         tapNear(new PointData(vipResult.getPoint().getX(), vipResult.getPoint().getY() + VIP_PURCHASE_OFFSET_Y));
         sleepTask(1000);
+        // Both fixed controls sit on a card's product icon once the dialog is gone.
+        if (!vipDialogOpen()) {
+            logInfo("VIP purchase dialog did not open; no purchase control was tapped.");
+            return -1;
+        }
         tapNear(VIP_BUY_WITH_GEMS);
         sleepTask(1000);
-        tapNear(VIP_CONFIRM);
-        sleepTask(1000);
+        if (vipDialogOpen()) {
+            tapNear(VIP_CONFIRM);
+            sleepTask(1000);
+        }
 
         if (sameOffer(vipResult.getPoint(),
                 locateOffer(TemplatesEnum.NOMADIC_MERCHANT_VIP, vipResult.getPoint()))) {
@@ -292,6 +401,10 @@ public class NomadicMerchantRoutine extends DelayedTask {
         }
         logInfo("VIP action dispatched. Rescanning the full shop for replacement items.");
         return 1;
+    }
+
+    private boolean vipDialogOpen() {
+        return gridView(scanFrame()) == NomadicMerchantGrid.View.ELSEWHERE;
     }
 
     private ImageSearchResultData findFreeRefresh() {
@@ -464,8 +577,17 @@ public class NomadicMerchantRoutine extends DelayedTask {
         return NomadicMerchantRescheduleReason.NO_COLLECT_ERROR;
     }
 
-    private static boolean isTimedOut(long executionDeadlineMs) {
-        return System.currentTimeMillis() >= executionDeadlineMs;
+    private static boolean isTimedOut(long executionDeadlineMs, long lastProgressMs) {
+        return isTimedOut(System.currentTimeMillis(), executionDeadlineMs, lastProgressMs);
+    }
+
+    /** Past the normal limit, a visit continues only while it keeps making confirmed progress. */
+    static boolean isTimedOut(long nowMs, long executionDeadlineMs, long lastProgressMs) {
+        if (nowMs < executionDeadlineMs) {
+            return false;
+        }
+        long hardDeadlineMs = executionDeadlineMs + EXTENDED_TASK_EXECUTION_MS - MAX_TASK_EXECUTION_MS;
+        return nowMs >= hardDeadlineMs || lastProgressMs == 0L || nowMs - lastProgressMs > PROGRESS_WINDOW_MS;
     }
 
     boolean navigateToNomadicMerchantShop() {
@@ -512,46 +634,25 @@ public class NomadicMerchantRoutine extends DelayedTask {
         return dx * dx + dy * dy <= radius * radius;
     }
 
-    /** A miss during the reward flyout is not a completed claim. */
-    static boolean resourceClaimConfirmed(boolean offerStillPresent, long elapsedMs) {
-        return !offerStillPresent && elapsedMs >= RESOURCE_CONFIRM_MIN_SETTLE_MS;
-    }
-
     private boolean confirmSlotChanged(int slot, RawImageData before) {
-        long started = System.currentTimeMillis();
-        while (true) {
-            long elapsed = System.currentTimeMillis() - started;
-            long remainingToWindow = RESOURCE_CONFIRM_WINDOW_MS - elapsed;
-            if (remainingToWindow <= 0) {
-                return slotReplaced(slot, before);
-            }
-            long pause = RESOURCE_CONFIRM_POLL_MS;
-            long remainingToSettle = RESOURCE_CONFIRM_MIN_SETTLE_MS - elapsed;
-            if (remainingToSettle > 0) {
-                pause = Math.max(pause, remainingToSettle);
-            }
-            sleepTask(Math.min(pause, remainingToWindow));
-            elapsed = System.currentTimeMillis() - started;
-            boolean replaced = slotReplaced(slot, before);
-            if (resourceClaimConfirmed(!replaced, elapsed)) {
-                return true;
-            }
-            if (!replaced && elapsed >= RESOURCE_CONFIRM_WINDOW_MS) {
-                logInfo("Resource claim is still settling. Taking another screenshot.");
-                sleepTask(2000);
-                return slotReplaced(slot, before);
-            }
-        }
+        // Confirmation is informative only, so one settled look is enough.
+        sleepTask(RESOURCE_CONFIRM_MIN_SETTLE_MS);
+        RawImageData after = scanFrame();
+        return gridView(after) == NomadicMerchantGrid.View.CLEAR && slotReplaced(slot, before, after);
     }
 
-    private boolean slotReplaced(int slot, RawImageData before) {
-        RawImageData after = emuManager.captureScreen(EMULATOR_NUMBER);
-        double delta = NomadicMerchantDecisions.meanChannelDelta(
+    static boolean slotReplaced(int slot, RawImageData before, RawImageData after) {
+        double product = NomadicMerchantDecisions.meanChannelDelta(
                 before, after,
                 NomadicMerchantDecisions.productTopLeft(slot),
                 NomadicMerchantDecisions.productBottomRight(slot),
                 8);
-        return NomadicMerchantDecisions.slotChanged(delta);
+        double price = NomadicMerchantDecisions.meanChannelDelta(
+                before, after,
+                NomadicMerchantDecisions.priceTopLeft(slot),
+                NomadicMerchantDecisions.priceBottomRight(slot),
+                4);
+        return NomadicMerchantDecisions.slotChanged(product) || NomadicMerchantDecisions.slotChanged(price);
     }
 
     private ImageSearchResultData locateOffer(TemplatesEnum template, PointData center) {

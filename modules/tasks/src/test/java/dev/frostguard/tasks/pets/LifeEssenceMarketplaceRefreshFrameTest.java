@@ -23,10 +23,8 @@ import dev.frostguard.api.configs.TemplatesEnum;
 import dev.frostguard.api.domain.ImageSearchResultData;
 import dev.frostguard.api.domain.PointData;
 import dev.frostguard.api.domain.RawImageData;
-import dev.frostguard.engine.nav.CommonOCRSettings;
+import dev.frostguard.tasks.pets.LifeEssenceMarketplace.Layout;
 import dev.frostguard.vision.match.OpenCvPatternLocator;
-import dev.frostguard.vision.ocr.OcrEngine;
-import dev.frostguard.vision.ocr.OcrException;
 
 /**
  * Live Life Essence weekly-scroll miss from 2026-12-18 05:07 UTC. The week's free scroll
@@ -53,13 +51,31 @@ class LifeEssenceMarketplaceRefreshFrameTest {
     }
 
     @Test
-    void refreshBandReadsTheWeeklyBannerBelowTheSubShopTabs() throws IOException, OcrException {
-        String text = OcrEngine.recognizeText(rgbaFrame(bytes(FRAME)),
-                LifeEssenceRoutine.MARKETPLACE_REFRESH_AREA.topLeft(),
-                LifeEssenceRoutine.MARKETPLACE_REFRESH_AREA.bottomRight(),
-                CommonOCRSettings.MARKETPLACE_REFRESH_SETTINGS).trim();
+    void refreshBandReadsTheWeeklyBannerBelowTheSubShopTabs() throws IOException {
+        assertBanner(FRAME, Layout.LIFE_ESSENCE_SHOP, "2026-12-18T05:07:35Z");
+        assertBanner("/island/marketplace-life-essence-shop-five-days-20261215.png",
+                Layout.LIFE_ESSENCE_SHOP, "2026-12-15T02:46:49Z");
+        assertBanner("/island/marketplace-life-essence-shop-final-day-20261220.png",
+                Layout.LIFE_ESSENCE_SHOP, "2026-12-20T20:24:54Z");
+    }
 
-        assertTrue(LifeEssenceRoutine.marketplaceShowsWeeklyRefresh(text), () -> "read '" + text + "'");
+    @Test
+    void marketplaceWithoutSubTabsIsReadAsASingleShop() throws IOException {
+        assertBanner("/island/marketplace-single-shop-final-day-20261227.png",
+                Layout.SINGLE_SHOP, "2026-12-27T21:46:45Z");
+        assertBanner("/island/marketplace-single-shop-one-day-20261226.png",
+                Layout.SINGLE_SHOP, "2026-12-26T20:21:14Z");
+    }
+
+    private static void assertBanner(String path, Layout expected, String capturedAt) throws IOException {
+        Layout layout = LifeEssenceMarketplace.layout(image(path));
+        assertEquals(expected, layout, path);
+
+        LifeEssenceMarketplace.RefreshBanner banner =
+                LifeEssenceMarketplace.readRefreshBanner(rgbaFrame(bytes(path)), layout);
+        ZonedDateTime now = ZonedDateTime.parse(capturedAt);
+        assertTrue(banner.countsToWeeklyReset(now), () -> path + " read " + banner);
+        assertFalse(banner.countsToWeeklyReset(now.plusHours(2)), () -> path + " accepted a stale countdown");
     }
 
     @Test
@@ -85,16 +101,25 @@ class LifeEssenceMarketplaceRefreshFrameTest {
 
         assertEquals(0, LifeEssenceMarketplace.selectedPixels(frame));
         assertFalse(LifeEssenceMarketplace.lifeEssenceShopSelected(frame));
+        assertEquals(Layout.OTHER_SUB_TAB, LifeEssenceMarketplace.layout(frame));
     }
 
     @Test
-    void markOfRevivalShopHasNoWeeklyBannerToMistakeForAClaimedWeek() throws IOException, OcrException {
-        String text = OcrEngine.recognizeText(rgbaFrame(bytes(REVIVAL_FRAME)),
-                LifeEssenceRoutine.MARKETPLACE_REFRESH_AREA.topLeft(),
-                LifeEssenceRoutine.MARKETPLACE_REFRESH_AREA.bottomRight(),
-                CommonOCRSettings.MARKETPLACE_REFRESH_SETTINGS).trim();
+    void snowyWorldViewIsNotTakenForTheSelectedSubTab() throws IOException {
+        BufferedImage frame = image("/island/marketplace-not-open-world-20261215.png");
 
-        assertFalse(LifeEssenceRoutine.marketplaceShowsWeeklyRefresh(text), () -> "read '" + text + "'");
+        assertTrue(LifeEssenceMarketplace.lifeEssenceShopSelected(frame));
+        assertEquals(Layout.UNKNOWN, LifeEssenceMarketplace.layout(frame));
+    }
+
+    @Test
+    void markOfRevivalShopHasNoWeeklyBannerToMistakeForAClaimedWeek() throws IOException {
+        ZonedDateTime now = ZonedDateTime.parse("2026-12-18T20:00:00Z");
+        for (Layout layout : Layout.values()) {
+            LifeEssenceMarketplace.RefreshBanner banner =
+                    LifeEssenceMarketplace.readRefreshBanner(rgbaFrame(bytes(REVIVAL_FRAME)), layout);
+            assertFalse(banner.countsToWeeklyReset(now), () -> layout + " read " + banner);
+        }
     }
 
     @Test

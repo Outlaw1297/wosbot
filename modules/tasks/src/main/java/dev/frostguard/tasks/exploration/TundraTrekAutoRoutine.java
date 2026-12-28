@@ -13,7 +13,11 @@ import dev.frostguard.engine.nav.SidebarRowLookup;
 import dev.frostguard.engine.schedule.DelayedTask;
 import dev.frostguard.engine.schedule.LaunchPoint;
 import dev.frostguard.engine.nav.SearchConfigConstants;
+import dev.frostguard.api.domain.AreaData;
+import dev.frostguard.api.domain.RawImageData;
+import dev.frostguard.tasks.diagnostics.TaskControlSignals;
 import dev.frostguard.tasks.diagnostics.TaskDiagnosticSnapshots;
+import dev.frostguard.vision.convert.ImageConverter;
 
 import java.time.LocalDateTime;
 import java.time.Duration;
@@ -38,6 +42,7 @@ public class TundraTrekAutoRoutine extends DelayedTask {
     private enum TrekStart {
         IDLE,
         AUTO,
+        LOCKED,
         NONE
     }
 
@@ -123,6 +128,15 @@ public class TundraTrekAutoRoutine extends DelayedTask {
                 handleAutomationCompletion();
                 return;
             }
+            if (start == TrekStart.LOCKED) {
+                LocalDateTime retryAt = TundraTrekSchedule.controlsUnavailablePark(LocalDateTime.now());
+                logInfo("Trek automation is not available on this account yet. Next check at "
+                        + retryAt.format(DATETIME_FORMATTER) + ".");
+                pressBack();
+                sleepTask(500);
+                reschedule(retryAt);
+                return;
+            }
 
             LocalDateTime retryAt = TundraTrekSchedule.controlsUnavailablePark(LocalDateTime.now());
             String snapshot = TaskDiagnosticSnapshots.capture(
@@ -134,6 +148,7 @@ public class TundraTrekAutoRoutine extends DelayedTask {
         } catch (StopExecutionException ex) {
             throw ex;
         } catch (Exception e) {
+            TaskControlSignals.rethrowControlSignal(e);
             logError("Unexpected error during TundraTrekAuto task: " + e.getMessage(), e);
             holdForRetry(Duration.ofHours(1), "Unexpected error");
         }
@@ -203,8 +218,22 @@ public class TundraTrekAutoRoutine extends DelayedTask {
      */
     private TrekStart startTrekMode() {
         dismissCompletedIdleSummary();
+        RawImageData frame = emuManager.captureScreen(EMULATOR_NUMBER);
+        TundraTrekControls.Locks locks = frame == null ? new TundraTrekControls.Locks(false, false, false)
+                : TundraTrekControls.locks((template, area) -> emuManager.locatePattern(EMULATOR_NUMBER, frame,
+                        template, area.topLeft(), area.bottomRight(), TundraTrekControls.THRESHOLD));
+        if (locks.blocksAll()) {
+            logInfo("Idle and Auto both show a lock.");
+            return TrekStart.LOCKED;
+        }
+        if (locks.idle() && locks.eventOpen()) {
+            logInfo("Idle is locked and an open trek event covers Auto.");
+            return TrekStart.LOCKED;
+        }
         logInfo("Choosing Idle when it is available, otherwise Auto");
-        if (labelReads(IDLE_LABEL_TOP_LEFT, IDLE_LABEL_BOTTOM_RIGHT, "idle")) {
+        if (locks.idle()) {
+            logInfo("Idle is locked on this account. Trying Auto.");
+        } else if (labelReads(IDLE_LABEL_TOP_LEFT, IDLE_LABEL_BOTTOM_RIGHT, "idle")) {
             if (startIdleTrek()) {
                 return TrekStart.IDLE;
             }
@@ -216,6 +245,10 @@ public class TundraTrekAutoRoutine extends DelayedTask {
             logInfo("Idle did not start. Trying Auto.");
         } else {
             logInfo("Idle label was not on the trek screen. Trying Auto.");
+        }
+        if (locks.auto()) {
+            logInfo("Auto is locked on this account.");
+            return TrekStart.NONE;
         }
         if (labelReads(AUTO_LABEL_TOP_LEFT, AUTO_LABEL_BOTTOM_RIGHT, "auto")
                 && startAutoTrek()) {
@@ -240,12 +273,11 @@ public class TundraTrekAutoRoutine extends DelayedTask {
         logInfo("Selecting Idle");
         tapNear(IDLE_LABEL);
         sleepTask(1_000);
-        boolean dialogOpen = idleDialogVisible();
-        Integer selected = readConfirmCount();
-        if (!dialogOpen && selected == null) {
+        if (!idleDialogVisible()) {
             logInfo("Idle did not open a confirm dialog.");
             return false;
         }
+        Integer selected = readConfirmCount();
         if (selected == null) {
             selected = readTrekCounterOnce();
             logInfo("Idle dialog is open. The button count was not read. Using the trek counter "
@@ -274,9 +306,13 @@ public class TundraTrekAutoRoutine extends DelayedTask {
         logInfo("Selecting Auto");
         tapNear(AUTO_LABEL);
         sleepTask(1_000);
+        if (!autoDialogVisible()) {
+            logInfo("Auto did not open a confirm dialog.");
+            return false;
+        }
         Integer selected = readConfirmCount();
         if (selected == null) {
-            logInfo("Auto did not open a confirm dialog.");
+            logInfo("Auto confirm count was not read.");
             return false;
         }
         logInfo("Auto Trek dialog is open for " + selected + " treks. Checking Auto-manage, then the blue button.");
@@ -289,6 +325,25 @@ public class TundraTrekAutoRoutine extends DelayedTask {
         }
         logInfo("Auto Trek stayed on the trek screen.");
         return true;
+    }
+
+    private boolean autoDialogVisible() {
+        RawImageData frame = emuManager.captureScreen(EMULATOR_NUMBER);
+        if (frame == null || !TundraTrekControls.hasConfirmFill(ImageConverter.toBufferedImage(frame))) {
+            logInfo("Auto dialog has no blue confirm button.");
+            return false;
+        }
+        for (TemplatesEnum checkbox : new TemplatesEnum[] {
+                TemplatesEnum.TUNDRA_TREK_CHECK_ACTIVE, TemplatesEnum.TUNDRA_TREK_CHECK_INACTIVE }) {
+            if (emuManager.locatePattern(EMULATOR_NUMBER, frame, checkbox, 80).isFound()) {
+                return true;
+            }
+        }
+        AreaData area = TundraTrekControls.AUTO_DIALOG_TEXT;
+        String text = readRegion(area.topLeft(), area.bottomRight());
+        boolean open = TundraTrekControls.isAutoDialogText(text);
+        logInfo("Auto dialog OCR '" + text + "' open=" + open);
+        return open;
     }
 
     private boolean labelReads(PointData topLeft, PointData bottomRight, String expected) {
@@ -432,6 +487,8 @@ public class TundraTrekAutoRoutine extends DelayedTask {
             return;
         }
 
+        String snapshot = TaskDiagnosticSnapshots.capture(
+                emuManager, EMULATOR_NUMBER, "tundratrek", "auto-timeout", profile);
         // Handle timeout scenarios
         if (!outcome.anyParsed) {
             logInfo("Timeout: No valid OCR readings for " + NO_PARSE_TIMEOUT.toMinutes() + " minutes");
@@ -445,7 +502,7 @@ public class TundraTrekAutoRoutine extends DelayedTask {
         }
 
         sleepTask(500);
-        holdForRetry(Duration.ofMinutes(10), "Timeout during automation");
+        holdForRetry(Duration.ofMinutes(10), "Timeout during automation; " + snapshot);
     }
 
     /**
@@ -539,6 +596,7 @@ public class TundraTrekAutoRoutine extends DelayedTask {
                     return remaining;
                 }
             } catch (Exception e) {
+                TaskControlSignals.rethrowControlSignal(e);
                 if (attempt < 3) {
                     logDebug("OCR exception at offset (" + dx + "," + dy + "): " + e.getMessage());
                 }
@@ -575,6 +633,7 @@ public class TundraTrekAutoRoutine extends DelayedTask {
                     return remaining;
                 }
             } catch (Exception ignored) {
+                TaskControlSignals.rethrowControlSignal(ignored);
             }
         }
 

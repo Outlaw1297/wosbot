@@ -5,6 +5,7 @@ import java.time.Duration;
 final class ResearchTimerPolicy {
 
     private static final Duration MINIMUM_RECHECK_DELAY = Duration.ofMinutes(1);
+    static final Duration UPGRADE_FALLBACK_DELAY = Duration.ofMinutes(30);
 
     private ResearchTimerPolicy() {
     }
@@ -18,5 +19,10 @@ final class ResearchTimerPolicy {
         return halfTime.compareTo(MINIMUM_RECHECK_DELAY) < 0
                 ? MINIMUM_RECHECK_DELAY
                 : halfTime;
+    }
+
+    /** Research cannot start while the Research Center is being upgraded. */
+    static Duration upgradeRecheckDelay(Duration upgradeRemaining) {
+        return upgradeRemaining == null ? UPGRADE_FALLBACK_DELAY : recheckDelay(upgradeRemaining);
     }
 }

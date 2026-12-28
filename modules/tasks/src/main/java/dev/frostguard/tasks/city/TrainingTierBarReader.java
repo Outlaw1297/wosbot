@@ -101,6 +101,17 @@ final class TrainingTierBarReader {
      */
     static Reading read(List<TemplatesEnum> tierTemplates,
                         Function<TemplatesEnum, ImageSearchResultData> bestMatchOnFrame) {
+        return read(tierTemplates, bestMatchOnFrame, null);
+    }
+
+    /**
+     * @param greyMatchInSlot greyscale match of a template inside one card slot, or {@code null} to skip it.
+     *                        Locked T12 scores about 88 in colour, right at the identity limit, and about 98
+     *                        in greyscale.
+     */
+    static Reading read(List<TemplatesEnum> tierTemplates,
+                        Function<TemplatesEnum, ImageSearchResultData> bestMatchOnFrame,
+                        SlotMatcher greyMatchInSlot) {
         List<Candidate> candidates = new ArrayList<>();
         for (TemplatesEnum template : tierTemplates) {
             ImageSearchResultData match = bestMatchOnFrame.apply(template);
@@ -129,6 +140,9 @@ final class TrainingTierBarReader {
             }
         }
         cards.sort(Comparator.comparingInt(Card::tier).reversed());
+        if (greyMatchInSlot != null) {
+            addLockedHigherCards(cards, tierTemplates, greyMatchInSlot);
+        }
 
         int highestX = cards.getFirst().x();
         int unidentifiedHigher = Math.max(0, (MAX_TAPPABLE_X - highestX) / CARD_PITCH_PX);
@@ -139,6 +153,36 @@ final class TrainingTierBarReader {
             return Reading.EMPTY;
         }
         return new Reading(tappable, unidentifiedHigher, rejected);
+    }
+
+    interface SlotMatcher {
+        ImageSearchResultData match(TemplatesEnum template, PointData topLeft, PointData bottomRight);
+    }
+
+    private static void addLockedHigherCards(List<Card> cards, List<TemplatesEnum> tierTemplates,
+                                             SlotMatcher greyMatchInSlot) {
+        while (true) {
+            Card highest = cards.getFirst();
+            int slotX = highest.x() + CARD_PITCH_PX;
+            if (slotX > MAX_TAPPABLE_X) {
+                return;
+            }
+            TemplatesEnum next = tierTemplates.stream()
+                    .filter(template -> tierOf(template) == highest.tier() + 1)
+                    .findFirst()
+                    .orElse(null);
+            if (next == null) {
+                return;
+            }
+            ImageSearchResultData match = greyMatchInSlot.match(next,
+                    new PointData(Math.max(BAR_TOP_LEFT.getX(), slotX - CARD_PITCH_PX / 2), BAR_TOP_LEFT.getY()),
+                    new PointData(Math.min(BAR_BOTTOM_RIGHT.getX(), slotX + CARD_PITCH_PX / 2), BAR_BOTTOM_RIGHT.getY()));
+            if (match == null || match.getPoint() == null || match.getMatchScore() < ANCHOR_SCORE
+                    || Math.abs(match.getPoint().getX() - slotX) > POSITION_TOLERANCE_PX) {
+                return;
+            }
+            cards.addFirst(new Card(highest.tier() + 1, next, match));
+        }
     }
 
     static int tierOf(TemplatesEnum template) {

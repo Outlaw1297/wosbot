@@ -48,6 +48,9 @@ finished: a blue Execute All is tapped, and a missing or non-blue Execute All
 is processed one marker at a time for accounts that do not have the button.
 Green Claim All is collected before that manual path. Completed pins still
 match mission templates; tapping them only opens Rewards and never shows View.
+When Claim All is still green after its tap, it is tapped once more before
+completed markers are collected individually. Only a Claim All that remains
+green after that fallback is a warning.
 
 Hero's Journey polls for the shared Exploration victory or defeat templates
 after Fight. Live logs show the result settling several seconds after Fight,

@@ -39,6 +39,7 @@ import dev.frostguard.api.domain.RawImageData;
 import dev.frostguard.api.runtime.WorkspacePaths;
 import dev.frostguard.engine.helper.MarchSlotAvailabilityEstimator;
 import dev.frostguard.engine.nav.HorizontalStripSeeker;
+import dev.frostguard.engine.nav.WorldSearchStrip;
 import dev.frostguard.engine.schedule.DelayedTask;
 import dev.frostguard.engine.schedule.GatherQueuePolicy;
 import dev.frostguard.engine.schedule.LaunchPoint;
@@ -92,17 +93,6 @@ public class GatherRoutine extends DelayedTask {
     // PointData Constants (UI)
     private static final PointData SEARCH_BTN_TL = new PointData(25, 850);
     private static final PointData SEARCH_BTN_BR = new PointData(67, 898);
-    // Resource-type strip ignores Instant default swipes; seek like Events/Deals.
-    static final AreaData RES_TAB_STRIP_AREA = AreaData.of(1, 838, 715, 982);
-    static final PointData RES_TAB_LEFT_FROM = new PointData(300, 913);
-    static final PointData RES_TAB_LEFT_TO = new PointData(420, 913);
-    static final PointData RES_TAB_RIGHT_FROM = new PointData(520, 913);
-    static final PointData RES_TAB_RIGHT_TO = new PointData(400, 913);
-    // Shared with Events/Deals. A long 250ms pull skipped tabs; 120px over 700ms does not.
-    static final int RES_TAB_SWIPE_DURATION_MS = 700;
-    static final long RES_TAB_SETTLE_MS = 700L;
-    static final int RES_TAB_EDGE_STABLE_CONFIRMATIONS = 2;
-    static final int RES_TAB_MAX_SWIPES_PER_DIRECTION = 12;
     private static final PointData LEVEL_DISPLAY_TL = new PointData(78, 991);
     private static final PointData LEVEL_DISPLAY_BR = new PointData(474, 1028);
     private static final PointData LEVEL_SLIDER_START = new PointData(435, 1052);
@@ -727,8 +717,9 @@ public class GatherRoutine extends DelayedTask {
         tapInside(SEARCH_BTN_TL, SEARCH_BTN_BR);
         sleepTask(2000);
         // Rewind left once so later right-seek does not miss tiles that opened mid-strip.
-        swipe(RES_TAB_LEFT_FROM, RES_TAB_LEFT_TO, RES_TAB_SWIPE_DURATION_MS);
-        sleepTask(RES_TAB_SETTLE_MS);
+        HorizontalStripSeeker.Config strip = WorldSearchStrip.SEEK;
+        swipe(strip.leftFrom(), strip.leftTo(), strip.durationMs());
+        sleepTask(strip.settleMs());
         return true;
     }
 
@@ -743,19 +734,9 @@ public class GatherRoutine extends DelayedTask {
     }
 
     private ImageSearchResultData seekResourceTile(TemplatesEnum tileTemplate) {
-        HorizontalStripSeeker.Config config = new HorizontalStripSeeker.Config(
-                RES_TAB_STRIP_AREA,
-                RES_TAB_LEFT_FROM,
-                RES_TAB_LEFT_TO,
-                RES_TAB_RIGHT_FROM,
-                RES_TAB_RIGHT_TO,
-                RES_TAB_SWIPE_DURATION_MS,
-                RES_TAB_SETTLE_MS,
-                RES_TAB_EDGE_STABLE_CONFIRMATIONS,
-                RES_TAB_MAX_SWIPES_PER_DIRECTION);
         return HorizontalStripSeeker.seek(
                 resourceStripHost(),
-                config,
+                WorldSearchStrip.SEEK,
                 "Gather resource tab",
                 () -> templateSearchHelper.locatePattern(tileTemplate, SearchConfig.builder().build()));
     }
@@ -943,7 +924,7 @@ public class GatherRoutine extends DelayedTask {
     }
 
     private void resetLevelToOne() {
-        swipe(LEVEL_SLIDER_START, LEVEL_SLIDER_END, RES_TAB_SWIPE_DURATION_MS);
+        swipe(LEVEL_SLIDER_START, LEVEL_SLIDER_END, WorldSearchStrip.SEEK.durationMs());
         sleepTask(300);
     }
 

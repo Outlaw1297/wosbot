@@ -17,6 +17,12 @@ thin arrow at `x=6..16, y=546..554`. This stays clear of the absolute display ed
 MuMu can discard a tap. An expanded World Marching panel can still cover Quick Access and
 that handle, so every left-side button checks the Marching header caret first.
 Search, missions, and the sidebar handle all fail while that list is expanded.
+The city Overview panel (Schedule / Resource Production) leaves the top bar
+visible, so the Home anchor still matches while it covers the city. It has been
+seen opening while Frostguard sent no input. Home and World checks, and a
+sidebar open that finds no root anchor, close it through its X button. The
+sidebar trigger also closes it before and after each tap, and one covered tap
+is not counted against the trigger limit.
 An expanded list can sit above the original header box. The older caret
 template misses that bar, so the left strip is also searched for the current caret and
 only a detected caret is tapped. A side button is not used while that caret is still visible. A trigger tap is allowed only while a Home or World anchor is present.
@@ -24,7 +30,9 @@ After the initial 400 ms settle, the navigator polls fresh frames for up to
 roughly two seconds because live logs show that a successful tap can temporarily classify as
 closed or unknown. If no section appears and a fresh Home or World anchor still proves the root
 screen, the trigger is retried once; the second attempt is terminal. Section changes use the
-same bounded polling but never repeat the tab tap from an unknown state. Scrolls and close taps
+same bounded polling but never repeat the tab tap from an unknown state. When a
+section change leaves a verified root screen with the sidebar closed, the
+sidebar is reopened once. Scrolls and close taps
 likewise require the expected panel state. The retry decision uses one captured frame for both
 the selected-section check and the Home or World anchor check. If that frame already shows the
 panel, no second trigger is sent.
@@ -53,6 +61,8 @@ looks through the list, and checks it again before a row is used. The box is lef
 that is visible only while the box is clear stays absent. The checkbox is recognized only after
 the list has stopped at the bottom, where that footer rests.
 The scan is bounded, and a destination action must close the sidebar to confirm the transition.
+When the same section is still open and a fresh frame shows the same row with a Go
+action, that Go action is tapped once more; live logs showed occasional dropped taps.
 Lighthouse Intel is the exception: after its Daily row is validated, navigation closes the sidebar
 and uses the shared Wilderness Intel shortcut opener, which confirms the Intel screen rather than
 treating a closed sidebar as transition evidence. Other destinations retain their direct row-action

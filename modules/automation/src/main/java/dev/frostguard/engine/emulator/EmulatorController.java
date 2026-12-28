@@ -240,12 +240,15 @@ public class EmulatorController {
         Objects.requireNonNull(startup, "startup");
         boolean addedStarting = deviceIndex != null && !deviceIndex.isBlank()
                 && startingDevices.add(deviceIndex);
+        if (addedStarting && backend != null) {
+            backend.setStartupInProgress(deviceIndex, true);
+        }
         if (!isStaggeredStartupEnabled()) {
             try {
                 return startup.getAsBoolean();
             } finally {
                 if (addedStarting) {
-                    startingDevices.remove(deviceIndex);
+                    finishStartup(deviceIndex);
                 }
             }
         }
@@ -259,10 +262,17 @@ public class EmulatorController {
             return ready;
         } finally {
             if (addedStarting) {
-                startingDevices.remove(deviceIndex);
+                finishStartup(deviceIndex);
             }
             emulatorLaunchLock.unlock();
             LOG.info("{} staggered startup end (dev {})", label(deviceIndex), deviceIndex);
+        }
+    }
+
+    private void finishStartup(String deviceIndex) {
+        startingDevices.remove(deviceIndex);
+        if (backend != null) {
+            backend.setStartupInProgress(deviceIndex, false);
         }
     }
 

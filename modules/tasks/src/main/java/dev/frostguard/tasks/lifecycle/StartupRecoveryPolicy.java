@@ -21,6 +21,10 @@ final class StartupRecoveryPolicy {
     /** The second launch follows a forced close of the instance's process. */
     static final int MAX_EMULATOR_LAUNCHES = 2;
     static final Duration EMULATOR_START_COOLDOWN = Duration.ofMinutes(15);
+    /** ADB can answer before the package manager lists installed apps on a fresh boot. */
+    static final int GAME_INSTALL_CHECKS = 7;
+    static final long GAME_INSTALL_RECHECK_MS = 5_000;
+    static final Duration GAME_MISSING_COOLDOWN = Duration.ofMinutes(15);
     /** Game relaunches per Initialize when the game has left the screen during startup. */
     static final int MAX_GAME_RELAUNCHES = 2;
 

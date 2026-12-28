@@ -6,6 +6,8 @@ import dev.frostguard.api.configs.TemplatesEnum;
 import dev.frostguard.api.configs.TpDailyTaskEnum;
 import dev.frostguard.api.domain.*;
 import dev.frostguard.engine.config.PriorityConfigResolver;
+import dev.frostguard.engine.helper.NavigationHelper;
+import dev.frostguard.engine.helper.SettledFrameScope;
 import dev.frostguard.engine.helper.TemplateSearchHelper.SearchConfig;
 import dev.frostguard.engine.schedule.DelayedTask;
 import dev.frostguard.engine.schedule.LaunchPoint;
@@ -18,10 +20,6 @@ import java.util.regex.Pattern;
 import static dev.frostguard.api.configs.TemplatesEnum.*;
 
 public class AllianceShopRoutine extends DelayedTask {
-
-private static final PointData ALLIANCE_BUTTON_TOP_LEFT_VALUE = new PointData(493, 1187);
-
-private static final PointData ALLIANCE_BUTTON_BOTTOM_RIGHT_VALUE = new PointData(561, 1240);
 
 private static final PointData SHOP_DETAILS_TOP_LEFT_VALUE = new PointData(580, 30);
 
@@ -71,11 +69,7 @@ private static final int QUANTITY_WIDTH_VALUE = 100;
 
 private static final int QUANTITY_HEIGHT_VALUE = 35;
 
-private static final int THRESHOLD_SHOP_BUTTON_VALUE = 90;
-
 private static final int DISCOUNT_TOLERANCE_VALUE = 4;
-
-private static final int RETRIES_SHOP_BUTTON_VALUE = 5;
 
 private static final int RETRIES_SOLD_OUT_VALUE = 1;
 
@@ -103,6 +97,8 @@ private boolean expertUnlocked;
 
 private boolean anyPriorityIdentified;
 
+private int gridShift;
+
 public AllianceShopRoutine(AccountDescriptor profile, TpDailyTaskEnum tpDailyTask) {
         super(profile, tpDailyTask);
         this.recurring = false;
@@ -113,7 +109,6 @@ public AllianceShopRoutine(AccountDescriptor profile, TpDailyTaskEnum tpDailyTas
         hydrateConfiguration();
 
         if (!reachShopAndReadCoins()) {
-            logWarning(routineLogAllianceShopLine("Could not navigate to shop or read coins. Task ending."));
             setRecurring(false);
             return;
         }
@@ -171,6 +166,9 @@ private enum BuyResult {
 
 
         NOT_IN_TAB,
+
+
+        CARD_UNREAD,
 
 
         ERROR
@@ -285,25 +283,25 @@ private PriceCheck validateItemPriceFlow(int cardIndex, AllianceShopItemEnum sho
         Integer itemPrice = scanItemPrice(cardIndex, shopItem);
 
         if (itemPrice == null) {
-            return new PriceCheck(BuyResult.ERROR, 0, 0);
+            return new PriceCheck(BuyResult.CARD_UNREAD, 0, 0);
         }
 
         if (!meetsDiscountThresholdFlow(shopItem, itemPrice)) {
             return new PriceCheck(BuyResult.INSUFFICIENT_DISCOUNT, itemPrice, 0);
         }
 
-        Integer availableQty = scanAvailableQuantity(cardIndex, shopItem);
+        Integer availableQty = scanAvailableQuantity(cardIndex);
         if (availableQty == null) {
             logWarning(routineLogAllianceShopLine("Available quantity is unknown for " + shopItem.getDisplayName()
                     + "; skipping purchase. "
                     + TaskDiagnosticSnapshots.capture(emuManager, EMULATOR_NUMBER, "allianceshop", "quantity-ocr", profile)));
-            return new PriceCheck(BuyResult.ERROR, itemPrice, 0);
+            return new PriceCheck(BuyResult.CARD_UNREAD, itemPrice, 0);
         }
 
         return new PriceCheck(BuyResult.PURCHASED, itemPrice, availableQty);
     }
 
-private Integer scanAvailableQuantity(int cardIndex, AllianceShopItemEnum shopItem) {
+private Integer scanAvailableQuantity(int cardIndex) {
         AreaData quantityArea = resolveQuantityArea(cardIndex);
 
         Integer availableQuantity = integerHelper.attemptAgreedRecognition(
@@ -320,40 +318,31 @@ private Integer scanAvailableQuantity(int cardIndex, AllianceShopItemEnum shopIt
                 text -> RegexNumberParser.extractByPattern(text, Pattern.compile(".*?(\\d+).*")),
                 quantity -> quantity > 0);
 
-        if (availableQuantity == null) {
-            logWarning(routineLogAllianceShopLine("Could not read available quantity for item: "
-                    + shopItem.getDisplayName() + "."));
-        }
-
         return availableQuantity;
     }
 
 private boolean reachShopAndReadCoins() {
         logDebug(routineLogAllianceShopLine("Moving to Alliance Shop..."));
 
-        tapInside(ALLIANCE_BUTTON_TOP_LEFT_VALUE, ALLIANCE_BUTTON_BOTTOM_RIGHT_VALUE);
-        sleepTask(3000);
-
-
-        ImageSearchResultData shopButton = templateSearchHelper.locatePattern(
-                TemplatesEnum.ALLIANCE_SHOP_BUTTON,
-                SearchConfig.builder()
-                        .withThreshold(THRESHOLD_SHOP_BUTTON_VALUE)
-                        .withMaxAttempts(RETRIES_SHOP_BUTTON_VALUE)
-                        .build());
-
-        if (!shopButton.isFound()) {
-            logWarning(routineLogAllianceShopLine("Could not find Alliance Shop button"));
-            return false;
+        // Shared navigation waits without running the Alliance Help injection,
+        // which otherwise tapped through to Alliance Tech on the hub.
+        if (!navigationHelper.navigateToAllianceMenu(NavigationHelper.AllianceMenu.SHOP)) {
+            logInfo(routineLogAllianceShopLine("Alliance Shop button was not found; retrying from the home screen."));
+            navigationHelper.ensureCorrectScreenLocation(LaunchPoint.ANY);
+            if (!navigationHelper.navigateToAllianceMenu(NavigationHelper.AllianceMenu.SHOP)) {
+                logWarning(routineLogAllianceShopLine("Could not find Alliance Shop button. Task ending. "
+                        + TaskDiagnosticSnapshots.capture(emuManager, EMULATOR_NUMBER, "allianceshop", "shop-button-missing", profile)));
+                return false;
+            }
         }
 
-        logDebug(routineLogAllianceShopLine("Shop button detected at: " + shopButton.getPoint()));
-        tapInside(shopButton.getPoint(), shopButton.getPoint(), 1, 1000);
-
         currentCoins = readCoinsFromShopDetails();
+        if (currentCoins == null) {
+            logInfo(routineLogAllianceShopLine("Alliance coins were unreadable; reopening the coin details."));
+            currentCoins = readCoinsFromShopDetails(true);
+        }
 
         if (currentCoins == null) {
-            logWarning(routineLogAllianceShopLine("Could not read current alliance coins."));
             return false;
         }
 
@@ -389,6 +378,10 @@ private boolean managePurchaseOutcome(
                 logInfo(routineLogAllianceShopLine(shopItem.getDisplayName()
                         + " is not on the " + tab + " tab. Continuing."));
                 break;
+            case CARD_UNREAD:
+                logInfo(routineLogAllianceShopLine("Skipping " + shopItem.getDisplayName() + " in " + tab
+                        + " tab because its card could not be read. Continuing."));
+                break;
             case ERROR:
             default:
                 logWarning(routineLogAllianceShopLine("Unexpected error while attempting to purchase " +
@@ -422,6 +415,7 @@ private void hydrateConfiguration() {
 
         this.expertUnlocked = false;
         this.anyPriorityIdentified = false;
+        this.gridShift = 0;
 
         logDebug(routineLogAllianceShopLine(String.format(
                 "Configuration loaded - Min coins: %d, Min discount: %d%%",
@@ -508,9 +502,17 @@ static boolean coinsConfirmPurchase(Integer observedCoins, int expectedCoins) {
     }
 
 private Integer readCoinsFromShopDetails() {
+        return readCoinsFromShopDetails(false);
+    }
+
+private Integer readCoinsFromShopDetails(boolean reportFailure) {
         logDebug(routineLogAllianceShopLine("Entering shop details to read coins..."));
         tapInside(SHOP_DETAILS_TOP_LEFT_VALUE, SHOP_DETAILS_BOTTOM_RIGHT_VALUE, 1, 1000);
         Integer coins = scanCurrentCoins();
+        if (coins == null && reportFailure) {
+            logWarning(routineLogAllianceShopLine("Could not read current alliance coins. Task ending. "
+                    + TaskDiagnosticSnapshots.capture(emuManager, EMULATOR_NUMBER, "allianceshop", "coins-unread", profile)));
+        }
         tapInside(CLOSE_TOP_LEFT_VALUE, CLOSE_BOTTOM_RIGHT_VALUE, 3, 200);
         return coins;
     }
@@ -560,7 +562,11 @@ private void switchToTabFlow(AllianceShopItemEnum.Availability tab) {
             }
         }
         sleepTask(1500);
-
+        gridShift = AllianceShopPriceReader.gridShift(
+                SettledFrameScope.currentOrCapture(emuManager, EMULATOR_NUMBER), expertUnlocked);
+        if (gridShift != 0) {
+            logDebug(routineLogAllianceShopLine("Shop grid is shifted " + gridShift + " px on the " + tab + " tab."));
+        }
     }
 
 private Integer seekForItemCard(
@@ -604,7 +610,8 @@ private boolean vipDenominationConfirmed(int cardIndex, AllianceShopItemEnum ite
     }
 
 private Integer scanVipDenomination(int cardIndex) {
-        AreaData denominationArea = AllianceShopCardLocator.vipDenominationArea(cardIndex, expertUnlocked);
+        AreaData denominationArea = AllianceShopCardLocator.shifted(
+                AllianceShopCardLocator.vipDenominationArea(cardIndex, expertUnlocked), gridShift);
 
         boolean hundred = vipLabelPresent(ALLIANCE_SHOP_100_VIP_XP, denominationArea);
         boolean ten = !hundred && vipLabelPresent(ALLIANCE_SHOP_10_VIP_XP, denominationArea);
@@ -623,11 +630,11 @@ private boolean vipLabelPresent(TemplatesEnum label, AreaData denominationArea) 
     }
 
 private AreaData resolveItemArea(int cardNumber) {
-        return AllianceShopCardLocator.itemArea(cardNumber, expertUnlocked);
+        return AllianceShopCardLocator.shifted(AllianceShopCardLocator.itemArea(cardNumber, expertUnlocked), gridShift);
     }
 
 private AreaData resolveCardArea(int cardNumber, int offsetX, int offsetY, int width, int height) {
-        return AllianceShopCardLocator.cardArea(cardNumber, expertUnlocked, offsetX, offsetY, width, height);
+        return AllianceShopCardLocator.cardArea(cardNumber, expertUnlocked, offsetX, offsetY + gridShift, width, height);
     }
 
 private boolean performPurchase(
@@ -727,19 +734,15 @@ private void chooseQuantity(int qty) {
     }
 
 private Integer scanItemPrice(int cardIndex, AllianceShopItemEnum shopItem) {
-        AreaData priceArea = resolvePriceArea(cardIndex);
+        AreaData card = resolveItemArea(cardIndex);
 
-        Integer itemPrice = integerHelper.attemptAgreedRecognition(
-                priceArea,
-                AGREED_CARD_READS_VALUE,
-                AGREED_CARD_READ_PAUSE_MS,
-
-                OcrSettingsData.assembler()
-                        .charWhitelist("0123456789")
-                        .build(),
-                text -> RegexNumberParser.conformsTo(text, Pattern.compile(".*?(\\d+).*")),
-                text -> RegexNumberParser.extractByPattern(text, Pattern.compile(".*?(\\d+).*")),
-                price -> isPlausiblePrice(shopItem.getBasePrice(), price));
+        Integer itemPrice = AllianceShopPriceReader.agreed(attempt -> {
+            if (attempt > 0) {
+                sleepTask(AGREED_CARD_READ_PAUSE_MS);
+            }
+            RawImageData frame = SettledFrameScope.currentOrCapture(emuManager, EMULATOR_NUMBER);
+            return AllianceShopPriceReader.read(frame, card);
+        }, AGREED_CARD_READS_VALUE, price -> isPlausiblePrice(shopItem.getBasePrice(), price));
 
         if (itemPrice == null) {
             logWarning(routineLogAllianceShopLine("Could not read a stable, plausible price for item: "

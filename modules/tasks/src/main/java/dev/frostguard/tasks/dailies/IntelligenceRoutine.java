@@ -21,6 +21,7 @@ import dev.frostguard.engine.schedule.TaskQueue;
 import dev.frostguard.engine.service.StaminaService;
 import dev.frostguard.engine.service.StatisticsService;
 import dev.frostguard.engine.service.TaskManagementService;
+import dev.frostguard.tasks.diagnostics.TaskControlSignals;
 import dev.frostguard.tasks.diagnostics.TaskDiagnosticSnapshots;
 import dev.frostguard.tasks.lifecycle.FormationConfirmationDialog;
 import dev.frostguard.tasks.lifecycle.TrekExitHintClassifier;
@@ -824,23 +825,41 @@ private int countPixels(BufferedImage image, AreaData area, IntPredicate matcher
 	}
 
 private int redeemAllCompletedMissions(ImageSearchResultData claimAll) {
-		List<ImageSearchResultData> completed = templateSearchHelper.locateAllPatterns(
-				TemplatesEnum.INTEL_COMPLETED, searchConfigMultiple);
-		logInfo(routineLogIntelligenceLine("Intel Claim All detected. Collecting "
-				+ Math.max(1, completed.size()) + " completed mission(s) with one action."));
-		tapInside(claimAll);
-		sleepTask(1_500);
-		tapInside(new PointData(700, 1270), new PointData(710, 1280), 6, 250);
-		sleepTask(1_000);
+		return IntelClaimAll.collect(new IntelClaimAll.Host() {
+			@Override
+			public int completedMarkers() {
+				return templateSearchHelper.locateAllPatterns(
+						TemplatesEnum.INTEL_COMPLETED, searchConfigMultiple).size();
+			}
 
-		if (!claimAllIsActive()) {
-			logInfo(routineLogIntelligenceLine("Intel Claim All is no longer active."));
-			return Math.max(1, completed.size());
-		}
+			@Override
+			public void tapClaimAll() {
+				tapInside(claimAll);
+				sleepTask(1_500);
+				tapInside(new PointData(700, 1270), new PointData(710, 1280), 6, 250);
+				sleepTask(1_000);
+			}
 
-		logWarning(routineLogIntelligenceLine(
-				"Intel Claim All stayed green after the tap. Falling back to individual completed markers."));
-		return redeemCompletedMissionsIndividually();
+			@Override
+			public boolean claimAllActive() {
+				return claimAllIsActive();
+			}
+
+			@Override
+			public int claimIndividually() {
+				return redeemCompletedMissionsIndividually();
+			}
+
+			@Override
+			public void info(String message) {
+				logInfo(routineLogIntelligenceLine(message));
+			}
+
+			@Override
+			public void warn(String message) {
+				logWarning(routineLogIntelligenceLine(message));
+			}
+		});
 	}
 
 private int redeemCompletedMissionsIndividually() {
@@ -917,6 +936,7 @@ private void refreshStaminaAfterIntel() {
 			navigationHelper.ensureCorrectScreenLocation(LaunchPoint.HOME);
 			staminaHelper.updateStaminaFromHud();
 		} catch (RuntimeException ex) {
+			TaskControlSignals.rethrowControlSignal(ex);
 			logInfo(routineLogIntelligenceLine(
 					"Stamina could not be reread after Intel: " + ex.getMessage()));
 		}

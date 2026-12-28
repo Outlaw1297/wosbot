@@ -104,6 +104,8 @@ public class TaskQueue {
     private volatile boolean    forceInitialInitialize = true;
     private volatile boolean    idleWakeInitializationPending = false;
     private volatile boolean    idleWakeInitializationForceNow = false;
+    // Set when the lease is released: the emulator was closed or handed to another profile.
+    private volatile boolean    startupRequiredAfterRelease = false;
     private volatile boolean    shuttingDown = false;
     private volatile boolean    stoppedCleanly = false;
     private volatile boolean    reportedTurnWait = false;
@@ -400,6 +402,7 @@ public class TaskQueue {
         profileCooldownStatus = null;
         idleWakeInitializationPending = false;
         idleWakeInitializationForceNow = false;
+        startupRequiredAfterRelease = false;
         statusModel.setRunning(true);
         executor.start(this::mainLoop, "TaskQueue-" + profile.getName());
     }
@@ -558,10 +561,26 @@ public class TaskQueue {
 
         DelayedTask chosen = selectNextTask();
 
+        if (chosen != null && needsStartupAfterRelease(chosen)) {
+            enqueue(chosen);
+            emitInfoTask(chosen, "Running Initialize before " + chosen.getTaskName()
+                    + " because this profile released its emulator.");
+            idleWakeInitializationPending = true;
+            idleWakeInitializationForceNow = true;
+            runIdleWakeInitialization();
+            if (!statusModel.getLoopState().isExecutedTask() && !statusModel.isPaused()) {
+                finishIdleSchedulerTick();
+            }
+            return;
+        }
+
         if (chosen != null) {
             statusModel.getLoopState().setExecutedTask(executeTask(chosen));
+            if (startsEmulator(chosen) && !requiresSlotAcquisition(sessionOrigin) && !statusModel.isPaused()) {
+                startupRequiredAfterRelease = false;
+            }
             clearIdleHold();
-        } else if (!statusModel.isPaused()) {
+        } else if (!statusModel.isPaused() && !startupRequiredAfterRelease) {
             tryIdleInjection();
         }
 
@@ -635,6 +654,7 @@ public class TaskQueue {
         boolean initialized = executeTask(initialize);
         statusModel.getLoopState().setExecutedTask(initialized);
         if (initialized) {
+            startupRequiredAfterRelease = false;
             idleWakeInitializationPending = false;
             idleWakeInitializationForceNow = false;
             clearIdleHold();
@@ -645,6 +665,27 @@ public class TaskQueue {
             }
         }
         return false;
+    }
+
+    /**
+     * Every path that gives up the lease closes the emulator or hands it to a sibling, so
+     * the next work on a new lease starts with Initialize. On 21-27 Dec 2026 the idle
+     * requeue path ran 21 normal tasks on a stopped emulator.
+     */
+    private boolean needsStartupAfterRelease(DelayedTask chosen) {
+        if (!startupRequiredAfterRelease || startsEmulator(chosen)
+                || BearTrapProtectionPolicy.evaluateTask(profile, chosen.getTpTask()).blocked()) {
+            return false;
+        }
+        return !skipTutorialEnabled();
+    }
+
+    private boolean skipTutorialEnabled() {
+        return Boolean.TRUE.equals(profile.getConfig(ConfigurationKeyEnum.SKIP_TUTORIAL_ENABLED_BOOL, Boolean.class));
+    }
+
+    private static boolean startsEmulator(DelayedTask task) {
+        return task.getTpTask() == TpDailyTaskEnum.INITIALIZE || task.getTpTask() == TpDailyTaskEnum.SKIP_TUTORIAL;
     }
 
     private synchronized boolean hasDeferredIdleWakeInitialize() {
@@ -1082,7 +1123,9 @@ public class TaskQueue {
 
     private boolean shouldRunInitialize() {
         // Changed by pernerch | Date: 2026-07-04 | Why: keep first Initialize mandatory, then fall back to previous worth-check behavior.
-        return forceInitialInitialize || isInitializeWorthRunning();
+        return forceInitialInitialize
+                || (startupRequiredAfterRelease && !skipTutorialEnabled())
+                || isInitializeWorthRunning();
     }
 
     private TaskStateData recordPreExecution(DelayedTask task) {
@@ -1325,6 +1368,7 @@ public class TaskQueue {
     final void releaseActiveSlotLease() {
         releaseEmulatorSlotLease();
         sessionOrigin = null;
+        startupRequiredAfterRelease = true;
     }
 
     static void applyProfileCooldown(DelayedTask task, TaskQueueStatusData status, LocalDateTime retryAt) {
@@ -1921,6 +1965,7 @@ public class TaskQueue {
             deviceBridge.reserveHandoff(emulator, peerId);
             releaseEmulatorSlotLeaseWithoutCooldown();
             sessionOrigin = null;
+            startupRequiredAfterRelease = true;
         } catch (Exception ex) {
             deviceBridge.clearHandoffReservation(emulator);
             emitWarn("Slot handover warning: " + ex.getMessage());

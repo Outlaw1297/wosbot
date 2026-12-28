@@ -10,6 +10,7 @@ final class CityUpgradeFlow {
         CONTROL_NOT_RECOGNIZED,
         RESOURCES_NOT_OBTAINED,
         CONFIRMATION_NOT_FOUND,
+        PREREQUISITE_UNMET,
         HOME_TRANSITION_NOT_CONFIRMED
     }
 

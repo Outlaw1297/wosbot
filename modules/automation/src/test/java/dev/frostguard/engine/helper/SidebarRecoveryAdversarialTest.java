@@ -4,12 +4,17 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import java.awt.image.BufferedImage;
+import java.io.IOException;
+import java.io.InputStream;
 import java.lang.reflect.Constructor;
 import java.lang.reflect.Field;
 import java.util.ArrayDeque;
 import java.util.Optional;
 import java.util.Queue;
 import java.util.concurrent.atomic.AtomicInteger;
+
+import javax.imageio.ImageIO;
 
 import org.junit.jupiter.api.Test;
 
@@ -281,6 +286,106 @@ class SidebarRecoveryAdversarialTest {
 
         assertTrue(rig.nav.openSection(SidebarSection.DAILY));
         assertEquals(1, rig.taps.get(), "A section switch must tap the requested tab once");
+    }
+
+    @Test
+    void retriesAnUnchangedGoActionOnceWhenTheSidebarStaysOpen() throws Exception {
+        Rig rig = new Rig();
+        rig.backend.current = fixture("sidebar-research-center-stayed-open-20261227");
+        AtomicInteger goTaps = new AtomicInteger();
+        put(rig.nav, "taps", new TapInteractionService(point -> {
+            if (goTaps.incrementAndGet() == 2) {
+                rig.backend.current = frame(false);
+            }
+        }, null, millis -> {}));
+
+        assertTrue(rig.nav.navigateTo(SidebarDestination.RESEARCH_CENTER));
+        assertEquals(2, goTaps.get());
+    }
+
+    @Test
+    void givesUpAfterOneGoRetry() throws Exception {
+        Rig rig = new Rig();
+        rig.backend.current = fixture("sidebar-research-center-stayed-open-20261227");
+
+        assertFalse(rig.nav.navigateTo(SidebarDestination.RESEARCH_CENTER));
+        assertEquals(2, rig.taps.get());
+    }
+
+    @Test
+    void doesNotRetryGoWhenTheRowMoved() throws Exception {
+        Rig rig = new Rig();
+        BufferedImage source = fixtureImage("sidebar-research-center-stayed-open-20261227");
+        BufferedImage moved = fixtureImage("sidebar-research-center-stayed-open-20261227");
+        moved.getGraphics().drawImage(source.getSubimage(0, 340, 445, 540), 0, 320, null);
+        RawImageData movedFrame = raw(moved);
+        rig.backend.current = fixture("sidebar-research-center-stayed-open-20261227");
+        AtomicInteger goTaps = new AtomicInteger();
+        put(rig.nav, "taps", new TapInteractionService(point -> {
+            goTaps.incrementAndGet();
+            rig.backend.current = movedFrame;
+        }, null, millis -> {}));
+
+        assertFalse(rig.nav.navigateTo(SidebarDestination.RESEARCH_CENTER));
+        assertEquals(1, goTaps.get());
+    }
+
+    @Test
+    void reopensTheSidebarOnceWhenItClosesDuringASectionChange() throws Exception {
+        Rig rig = new Rig();
+        put(rig.nav, "screenStates", (SidebarNavigator.ScreenStateReader) () ->
+                new SidebarNavigator.ScreenState(rig.nav.selectedSection(), true));
+        rig.backend.current = sectionFrame(SidebarSection.DAILY);
+        AtomicInteger taps = new AtomicInteger();
+        put(rig.nav, "taps", new TapInteractionService(point -> {
+            int tap = taps.incrementAndGet();
+            rig.backend.current = tap == 1 ? frame(false) : sectionFrame(SidebarSection.CITY);
+        }, null, millis -> {}));
+
+        assertTrue(rig.nav.openSection(SidebarSection.CITY));
+        assertEquals(2, taps.get());
+    }
+
+    @Test
+    void doesNotReopenTheSidebarTwice() throws Exception {
+        Rig rig = new Rig();
+        put(rig.nav, "screenStates", (SidebarNavigator.ScreenStateReader) () ->
+                new SidebarNavigator.ScreenState(rig.nav.selectedSection(), true));
+        rig.backend.current = sectionFrame(SidebarSection.DAILY);
+        AtomicInteger taps = new AtomicInteger();
+        put(rig.nav, "taps", new TapInteractionService(point -> {
+            int tap = taps.incrementAndGet();
+            rig.backend.current = tap == 2 ? sectionFrame(SidebarSection.DAILY) : frame(false);
+        }, null, millis -> {}));
+
+        assertFalse(rig.nav.openSection(SidebarSection.CITY));
+        assertEquals(3, taps.get());
+    }
+
+    private static RawImageData fixture(String name) throws IOException {
+        return raw(fixtureImage(name));
+    }
+
+    private static BufferedImage fixtureImage(String name) throws IOException {
+        try (InputStream stream = SidebarRecoveryAdversarialTest.class
+                .getResourceAsStream("/navigation/" + name + ".png")) {
+            return ImageIO.read(stream);
+        }
+    }
+
+    private static RawImageData raw(BufferedImage image) {
+        byte[] rgba = new byte[image.getWidth() * image.getHeight() * 4];
+        int offset = 0;
+        for (int y = 0; y < image.getHeight(); y++) {
+            for (int x = 0; x < image.getWidth(); x++) {
+                int rgb = image.getRGB(x, y);
+                rgba[offset++] = (byte) (rgb >> 16);
+                rgba[offset++] = (byte) (rgb >> 8);
+                rgba[offset++] = (byte) rgb;
+                rgba[offset++] = (byte) 0xFF;
+            }
+        }
+        return RawImageData.capture(rgba, image.getWidth(), image.getHeight(), 32);
     }
 
     @Test

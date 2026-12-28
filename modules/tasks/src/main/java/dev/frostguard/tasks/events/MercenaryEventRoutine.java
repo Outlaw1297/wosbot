@@ -75,10 +75,10 @@ public class MercenaryEventRoutine extends DelayedTask {
                 handleMercenaryEvent();
                 return;
             }
-            if (opened == EventMenuOpenResult.TAB_ABSENT) {
+            if (opened != EventMenuOpenResult.PANEL_CLOSED) {
+                respondToMenu(opened);
                 sleepTask(300);
                 pressBack();
-                respondToMenu(EventMenuOpenResult.TAB_ABSENT);
                 return;
             }
             logDebug("Navigation to Mercenary event failed, attempt " + (attempt + 1));
@@ -259,7 +259,7 @@ public class MercenaryEventRoutine extends DelayedTask {
         EventMenuOpenResult opened = navigationHelper.openEventMenu(EventMenu.MERCENARY);
 
         if (opened != EventMenuOpenResult.REACHED) {
-            if (opened != EventMenuOpenResult.TAB_ABSENT) {
+            if (opened == EventMenuOpenResult.PANEL_CLOSED) {
                 logWarning("Failed to navigate to Mercenary event");
             }
             return opened;
@@ -279,6 +279,15 @@ public class MercenaryEventRoutine extends DelayedTask {
             logWarning("Events panel did not open. Retrying at " + stamp(retryAt) + "; "
                     + diagnosticSnapshot("event-panel") + ".");
             reschedule(retryAt);
+            return;
+        }
+
+        if (opened == EventMenuOpenResult.SEARCH_INCOMPLETE) {
+            EventMenuRetryState.Choice choice = menuRetry.choose(LocalDateTime.now(), GameTimeUtils.dailyResetTime());
+            logWarning("Events strip search for Mercenary was incomplete. "
+                    + (choice.resting() ? "Next visit at " : "Retrying at ")
+                    + stamp(choice.at()) + "; " + diagnosticSnapshot("event-navigation") + ".");
+            reschedule(choice.at());
             return;
         }
 

@@ -8,8 +8,10 @@ import dev.frostguard.api.domain.AreaData;
 import dev.frostguard.api.domain.ImageSearchResultData;
 import dev.frostguard.api.domain.PointData;
 import dev.frostguard.api.domain.OcrSettingsData;
+import dev.frostguard.api.domain.RawImageData;
 import dev.frostguard.engine.helper.NavigationHelper;
 import dev.frostguard.engine.helper.TemplateSearchHelper.SearchConfig;
+import dev.frostguard.engine.nav.LeftMenuTextSettings;
 import dev.frostguard.engine.nav.SearchConfigConstants;
 import dev.frostguard.engine.schedule.DelayedTask;
 import dev.frostguard.engine.schedule.LaunchPoint;
@@ -35,19 +37,7 @@ private static final AreaData COIN_COUNT_OCR_AREA_VALUE = new AreaData(
 			new PointData(272, 257),
 			new PointData(443, 285));
 
-private static final PointData TREE_RESET_SWIPE_START_VALUE = new PointData(360, 600);
-
-private static final PointData TREE_RESET_SWIPE_END_VALUE = new PointData(360, 984);
-
-private static final PointData TREE_SCROLL_SWIPE_START_VALUE = new PointData(360, 900);
-
-private static final PointData TREE_SCROLL_SWIPE_END_VALUE = new PointData(360, 540);
-
-private static final int TREE_RESET_SWIPE_COUNT_VALUE = 5;
-
-private static final int TREE_SCROLL_ATTEMPT_COUNT_VALUE = 5;
-
-private static final long TREE_SCROLL_SETTLE_MILLIS_VALUE = 500;
+private static final long CATEGORY_SETTLE_MILLIS_VALUE = 500;
 
 private static final int DONATION_TAP_COUNT_VALUE = 25;
 
@@ -87,14 +77,23 @@ public AllianceTechRoutine(AccountDescriptor profile, TpDailyTaskEnum tpDailyTas
 			return;
 		}
 
-		if (!locateDonationButton()) {
+		AllianceTechTreeScan.Result search = locateDonationButton();
+		if (!search.recommendation().isFound()) {
+			if (!search.complete()) {
+				LocalDateTime retryAt = AllianceTechSchedule.incompleteScanRetry(LocalDateTime.now());
+				String snapshot = TaskDiagnosticSnapshots.capture(
+						emuManager, EMULATOR_NUMBER, "alliancetech", "scan-incomplete", profile);
+				logWarning(routineLogAllianceTechLine(
+						"Tech tree scan did not cover every tree. Next check at "
+								+ retryAt.format(DATETIME_FORMATTER)
+								+ (snapshot.isBlank() ? "" : "; " + snapshot) + "."));
+				reschedule(retryAt);
+				return;
+			}
 			LocalDateTime retryAt = AllianceTechSchedule.thumbsAbsentPark(LocalDateTime.now());
-			String snapshot = TaskDiagnosticSnapshots.capture(
-					emuManager, EMULATOR_NUMBER, "alliancetech", "thumbs-absent", profile);
-			logWarning(routineLogAllianceTechLine(
-					"Thumbs-up donation button not found after scanning all Tech trees. Next check at "
-							+ retryAt.format(DATETIME_FORMATTER)
-							+ (snapshot.isBlank() ? "" : "; " + snapshot) + "."));
+			logInfo(routineLogAllianceTechLine(
+					"No recommended Tech node was found in any Tech tree. Next check at "
+							+ retryAt.format(DATETIME_FORMATTER) + "."));
 			reschedule(retryAt);
 			return;
 		}
@@ -177,75 +176,82 @@ private void performDonationsFlow() {
 		logInfo(routineLogAllianceTechLine("Donations completed finished cleanly"));
 	}
 
-private boolean locateDonationButton() {
+private AllianceTechTreeScan.Result locateDonationButton() {
 		logDebug(routineLogAllianceTechLine("Scanning for thumbs-up donation button"));
 
 		ImageSearchResultData thumbsUpResult = findThumbsUp(SearchConfigConstants.SINGLE_WITH_RETRIES);
+		AllianceTechTreeScan.Result search = new AllianceTechTreeScan.Result(thumbsUpResult, true);
 
 		if (!thumbsUpResult.isFound()) {
 			logInfo(routineLogAllianceTechLine(
 					"Thumbs-up marker is not visible at the opened position. Searching all Tech trees."));
-			thumbsUpResult = searchTechTrees();
+			search = searchTechTrees();
 		}
 
-		if (thumbsUpResult.isFound()) {
+		if (search.recommendation().isFound()) {
 			logInfo(routineLogAllianceTechLine("Thumbs-up donation button detected. Proceeding with donations."));
-			tapInside(thumbsUpResult);
+			tapInside(search.recommendation());
 			sleepTask(500);
-
-			return true;
 		}
 
-		return false;
+		return search;
 	}
 
-private ImageSearchResultData searchTechTrees() {
-		ImageSearchResultData lastResult = null;
+private AllianceTechTreeScan.Result searchTechTrees() {
+		boolean complete = true;
 		for (TechCategory category : TechCategory.values()) {
 			checkPreemption();
 			selectTechCategory(category);
-			lastResult = findThumbsUp(SearchConfigConstants.QUICK_SEARCH);
-			if (lastResult.isFound()) {
+			ImageSearchResultData remembered = findThumbsUp(SearchConfigConstants.QUICK_SEARCH);
+			if (remembered.isFound()) {
 				logInfo(routineLogAllianceTechLine("Found the thumbs-up marker at the remembered '"
 						+ category.label + "' tree position."));
-				return lastResult;
+				return new AllianceTechTreeScan.Result(remembered, true);
 			}
 
 			logInfo(routineLogAllianceTechLine("Searching the '" + category.label + "' Tech tree."));
-			resetTreeToTop();
+			AllianceTechTreeScan.Result scan = AllianceTechTreeScan.scan(treeScanHost(), category.label);
+			if (scan.recommendation().isFound()) {
+				return scan;
+			}
+			complete &= scan.complete();
+		}
+		return new AllianceTechTreeScan.Result(ImageSearchResultData.miss(), complete);
+	}
 
-			for (int viewport = 0; viewport <= TREE_SCROLL_ATTEMPT_COUNT_VALUE; viewport++) {
-				checkPreemption();
-				lastResult = findThumbsUp(SearchConfigConstants.QUICK_SEARCH);
-				if (lastResult.isFound()) {
-					logInfo(routineLogAllianceTechLine("Found the thumbs-up marker in '"
-							+ category.label + "' at viewport " + (viewport + 1) + "."));
-					return lastResult;
-				}
-
-				if (viewport < TREE_SCROLL_ATTEMPT_COUNT_VALUE) {
-					swipe(TREE_SCROLL_SWIPE_START_VALUE, TREE_SCROLL_SWIPE_END_VALUE);
-					sleepTask(TREE_SCROLL_SETTLE_MILLIS_VALUE);
-				}
+private AllianceTechTreeScan.Host treeScanHost() {
+		return new AllianceTechTreeScan.Host() {
+			@Override
+			public RawImageData capture() {
+				return emuManager.captureScreen(EMULATOR_NUMBER);
 			}
 
-			logDebug(routineLogAllianceTechLine(
-					"No thumbs-up marker found in the bounded '" + category.label + "' tree scan."));
-		}
-		return lastResult;
+			@Override
+			public void swipe(PointData from, PointData to, int durationMs) {
+				AllianceTechRoutine.this.swipe(from, to, durationMs);
+			}
+
+			@Override
+			public void settle(long millis) {
+				sleepTask(millis);
+			}
+
+			@Override
+			public ImageSearchResultData findRecommendation() {
+				checkPreemption();
+				return findThumbsUp(SearchConfigConstants.QUICK_SEARCH);
+			}
+
+			@Override
+			public void debug(String message) {
+				logDebug(routineLogAllianceTechLine(message));
+			}
+		};
 	}
 
 private void selectTechCategory(TechCategory category) {
 		tapInside(category.tabArea.topLeft(), category.tabArea.bottomRight());
-		sleepTask(TREE_SCROLL_SETTLE_MILLIS_VALUE);
-	}
-
-private void resetTreeToTop() {
-		for (int swipeAttempt = 0; swipeAttempt < TREE_RESET_SWIPE_COUNT_VALUE; swipeAttempt++) {
-			checkPreemption();
-			swipe(TREE_RESET_SWIPE_START_VALUE, TREE_RESET_SWIPE_END_VALUE);
-			sleepTask(TREE_SCROLL_SETTLE_MILLIS_VALUE);
-		}
+		sleepTask(CATEGORY_SETTLE_MILLIS_VALUE);
 	}
 
 private ImageSearchResultData findThumbsUp(SearchConfig searchConfig) {
@@ -312,15 +318,33 @@ private void reachCoinsDisplay() {
 private boolean reachTechMenu() {
 		logDebug(routineLogAllianceTechLine("Moving to Alliance Tech menu"));
 
-		boolean success = navigationHelper.navigateToAllianceMenu(NavigationHelper.AllianceMenu.TECH);
-
-		if (success) {
-			logDebug(routineLogAllianceTechLine("Successfully navigated to Alliance Tech menu"));
-		} else {
-			logError(routineLogAllianceTechLine("Could not navigate to Alliance Tech menu"));
+		if (!navigationHelper.navigateToAllianceMenu(NavigationHelper.AllianceMenu.TECH)) {
+			return false;
 		}
+		if (isTechScreenOpen()) {
+			logDebug(routineLogAllianceTechLine("Successfully navigated to Alliance Tech menu"));
+			return true;
+		}
+		ImageSearchResultData techButton = templateSearchHelper.locatePattern(
+				TemplatesEnum.ALLIANCE_TECH_BUTTON,
+				SearchConfig.builder().withMaxAttempts(2).withDelay(300L).withThreshold(75).build());
+		if (!techButton.isFound()) {
+			return false;
+		}
+		logInfo(routineLogAllianceTechLine("Tech screen did not open; tapping Tech once more."));
+		tapInside(techButton);
+		sleepTask(1500);
+		return isTechScreenOpen();
+	}
 
-		return success;
+private boolean isTechScreenOpen() {
+		return stringHelper.attemptRecognition(
+				AllianceTechTreeScan.TITLE,
+				2,
+				500L,
+				LeftMenuTextSettings.WHITE_SETTINGS,
+				AllianceTechTreeScan::isTechTitle,
+				String::trim) != null;
 	}
 
 private void queueNextRun() {

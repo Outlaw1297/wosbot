@@ -46,4 +46,13 @@ class CityUpgradeScheduleTest {
     void resourceShortfallParksForSixHours() {
         assertEquals(NOW.plusHours(6), CityUpgradeSchedule.resourceShortfallPark(NOW));
     }
+
+    @Test
+    void anUnmetPrerequisiteWaitsTwoHoursUnlessAConstructionSlotFreesSooner() {
+        LocalDateTime retry = CityUpgradeSchedule.prerequisiteRetry(NOW);
+
+        assertEquals(NOW.plusHours(2), retry);
+        assertEquals(NOW.plusMinutes(20),
+                CityUpgradeSchedule.earliest(retry, CityUpgradeSchedule.constructionRetry(NOW, 20)));
+    }
 }

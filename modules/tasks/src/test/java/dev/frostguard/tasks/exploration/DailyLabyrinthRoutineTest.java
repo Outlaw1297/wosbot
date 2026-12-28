@@ -2,12 +2,16 @@ package dev.frostguard.tasks.exploration;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+
+import java.util.List;
 
 import org.junit.jupiter.api.Test;
 
 import dev.frostguard.api.configs.TpDailyTaskEnum;
 import dev.frostguard.api.domain.AccountDescriptor;
+import dev.frostguard.api.domain.PointData;
 
 class DailyLabyrinthRoutineTest {
 
@@ -35,7 +39,29 @@ class DailyLabyrinthRoutineTest {
         assertEquals(1, routine.waitNotes);
     }
 
+    @Test
+    void failedChallengeIsNotRepeatedWithinTheSameVisit() {
+        StageProbe routine = new StageProbe();
+        routine.visibleOnAttempt = Integer.MAX_VALUE;
+        routine.failChallenge = true;
+
+        assertFalse(routine.waitForOpenedStage());
+
+        assertEquals(1, routine.attempts);
+        assertEquals(0, routine.slept);
+    }
+
+    @Test
+    void overviewWithOnlyVisitedAreasHasNoNextTarget() {
+        PointData visited = new PointData(461, 336);
+        PointData other = new PointData(303, 1065);
+
+        assertNull(DailyLabyrinthRoutine.unvisited(List.of(new PointData(462, 337)), List.of(visited)));
+        assertEquals(other, DailyLabyrinthRoutine.unvisited(List.of(visited, other), List.of(visited)));
+    }
+
     private static final class StageProbe extends DailyLabyrinthRoutine {
+        private boolean failChallenge;
         private int visibleOnAttempt = 1;
         private int attempts;
         private int slept;
@@ -49,6 +75,9 @@ class DailyLabyrinthRoutineTest {
         @Override
         boolean stageControlsVisible() {
             attempts++;
+            if (failChallenge) {
+                challengeAttempted = true;
+            }
             return attempts >= visibleOnAttempt;
         }
 

@@ -335,6 +335,19 @@ public class BankRoutine extends DelayedTask {
 
 		ImageSearchResultData depositResult = searchForDepositOption(config);
 
+		if (!depositResult.isFound()) {
+			if (config == DepositConfig.ONE_DAY
+					&& BankLockedDeposit.isLocked(emuManager.captureScreen(EMULATOR_NUMBER))) {
+				config = DepositConfig.fromDuration(BankLockedDeposit.FALLBACK_DAYS);
+				logInfo("1-day deposit is locked on this account (Unlock button shown); using the "
+						+ config.displayName + " deposit instead.");
+			} else {
+				// The Bank page can still be settling right after a withdrawal.
+				sleepTask(1000);
+			}
+			depositResult = searchForDepositOption(config);
+		}
+
 		if (depositResult.isFound()) {
 			executeDepositCreation(config, depositResult);
 		} else {
@@ -447,8 +460,7 @@ public class BankRoutine extends DelayedTask {
 	 * @param config Deposit configuration that was searched for
 	 */
 	private void handleDepositNotFound(DepositConfig config) {
-		logWarning(config.displayName + " deposit option not available");
-		rescheduleForRetry("Deposit option not found");
+		rescheduleForRetry(config.displayName + " deposit option not found");
 	}
 
 	// ===============================
@@ -599,7 +611,7 @@ public class BankRoutine extends DelayedTask {
 	 * <li>Search area coordinates for the deposit button</li>
 	 * </ul>
 	 */
-	private enum DepositConfig {
+	enum DepositConfig {
 		/** 1-day deposit (top-left position) */
 		ONE_DAY(
 				1,

@@ -38,10 +38,7 @@ import java.util.stream.Stream;
 public final class DiagnosticSnapshotStore {
 
     public static final int MAX_RETAINED_CAPTURES_PER_ACTIVITY = 50;
-    /** Temporary overnight Heal step-trace quota; remove when heal-trace captures are retired. */
-    public static final int MAX_RETAINED_HEAL_TRACE_CAPTURES = 100;
     static final String DESKTOP_ACTIVITY = "desktop";
-    static final String HEAL_TRACE_ACTIVITY = "healtrace";
     /** Used when the caller has no account context. */
     public static final String SHARED_PROFILE = "shared";
 
@@ -205,7 +202,7 @@ public final class DiagnosticSnapshotStore {
                 moveIntoPlace(partial, target);
                 partial = null;
                 try {
-                    pruneActivity(leafDirectory, retentionLimit(activityKey));
+                    pruneActivity(leafDirectory, MAX_RETAINED_CAPTURES_PER_ACTIVITY);
                 } catch (IOException retentionFailure) {
                     // The saved capture stays referenceable when retention cannot run.
                 }
@@ -354,7 +351,7 @@ public final class DiagnosticSnapshotStore {
         }
         for (String activity : touched) {
             Path shared = snapshotRoot.resolve(activity).resolve(SHARED_PROFILE);
-            pruneActivity(shared, retentionLimit(activity));
+            pruneActivity(shared, MAX_RETAINED_CAPTURES_PER_ACTIVITY);
         }
     }
 
@@ -378,12 +375,6 @@ public final class DiagnosticSnapshotStore {
         for (Path file : rootPngs) {
             moveIntoPlace(file, reserve(shared, file.getFileName().toString()));
         }
-    }
-
-    static int retentionLimit(String activityKey) {
-        return HEAL_TRACE_ACTIVITY.equals(activityKey)
-                ? MAX_RETAINED_HEAL_TRACE_CAPTURES
-                : MAX_RETAINED_CAPTURES_PER_ACTIVITY;
     }
 
     private static void pruneActivity(Path directory, int retain) throws IOException {

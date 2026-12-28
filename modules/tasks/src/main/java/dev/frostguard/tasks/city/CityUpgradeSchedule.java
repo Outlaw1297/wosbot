@@ -8,6 +8,9 @@ final class CityUpgradeSchedule {
     /** Owned items cannot cover Obtain more; wait for gather/missions instead of gem spend. */
     static final int RESOURCE_SHORTFALL_PARK_HOURS = 6;
 
+    /** A missing building prerequisite rarely changes within minutes. */
+    static final int PREREQUISITE_RETRY_HOURS = 2;
+
     private CityUpgradeSchedule() {
     }
 
@@ -22,5 +25,9 @@ final class CityUpgradeSchedule {
 
     static LocalDateTime resourceShortfallPark(LocalDateTime now) {
         return now.plusHours(RESOURCE_SHORTFALL_PARK_HOURS);
+    }
+
+    static LocalDateTime prerequisiteRetry(LocalDateTime now) {
+        return now.plusHours(PREREQUISITE_RETRY_HOURS);
     }
 }

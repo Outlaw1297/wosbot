@@ -3,6 +3,12 @@
 `ArenaRoutine` automates challenge attacks only. It does not open, replace, or
 otherwise manage the Arena defense formation after the one-time season tutorial.
 
+Arena is opened from its Daily sidebar row. The row icon has had three designs:
+a blue disc, a grey sword, and since the 28 December 2026 reset a grey cannon.
+All three are matched. If none matches, the row's `Arena` title anchors the row
+instead; that title scored at least 99 on every saved Arena row and at most 68
+elsewhere. Fixtures: `modules/automation/src/test/resources/navigation/sidebar-arena-20261228/`.
+
 Before searching for Challenge, the visit clears season-intro overlays: Skip in
 `(537, 44)`–`(715, 140)` (same ROI as Skip Tutorial), the Def. Lineup tutorial
 hand in the lower-right ranking chrome, a second Skip on Defensive Formation

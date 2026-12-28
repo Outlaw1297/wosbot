@@ -3,23 +3,16 @@ package dev.frostguard.tasks.heroes;
 import java.time.LocalDateTime;
 
 /**
- * Picks the next Hero Recruitment check. A missing read on one chest must not
- * replace a validated timer from the other with a one-minute retry.
+ * Picks the next Hero Recruitment check. A missing read is an unknown outcome,
+ * so it is retried no later than the fallback even when the other timer is known.
  */
 final class HeroRecruitmentNextRun {
     private HeroRecruitmentNextRun() {
     }
 
     static LocalDateTime choose(LocalDateTime advanced, LocalDateTime epic, LocalDateTime fallback) {
-        if (advanced == null && epic == null) {
-            return fallback;
-        }
-        if (advanced == null) {
-            return epic;
-        }
-        if (epic == null) {
-            return advanced;
-        }
-        return advanced.isBefore(epic) ? advanced : epic;
+        LocalDateTime first = advanced == null ? fallback : advanced;
+        LocalDateTime second = epic == null ? fallback : epic;
+        return first.isBefore(second) ? first : second;
     }
 }

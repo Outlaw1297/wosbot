@@ -8,7 +8,6 @@ import dev.frostguard.api.domain.AccountDescriptor;
 import dev.frostguard.api.domain.AreaData;
 import dev.frostguard.api.domain.PointData;
 import dev.frostguard.engine.nav.CommonOCRSettings;
-import dev.frostguard.engine.nav.SidebarDestination;
 import dev.frostguard.engine.schedule.DelayedTask;
 import dev.frostguard.engine.schedule.LaunchPoint;
 import dev.frostguard.tasks.diagnostics.TaskDiagnosticSnapshots;
@@ -52,7 +51,7 @@ public class EnlistmentRoutine extends DelayedTask {
     }
 
     private MilitaryBuildingSchedule.VisitOutcome visitEnlistmentOffice() {
-        if (!navigationHelper.navigateToSidebarDestination(SidebarDestination.RESEARCH_CENTER)) {
+        if (!navigationHelper.centerOnResearchCenter()) {
             logWarning("Enlistment could not reach Research Center.");
             capture("research-center-miss");
             return MilitaryBuildingSchedule.VisitOutcome.UNKNOWN;
