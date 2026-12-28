@@ -13,6 +13,7 @@ import dev.frostguard.api.domain.PointData;
 import dev.frostguard.api.domain.RawImageData;
 import dev.frostguard.data.entity.DailyTask;
 import dev.frostguard.data.repository.DailyTaskRepository;
+import dev.frostguard.engine.emulator.ProfileRosterCache;
 import dev.frostguard.engine.helper.MarchSlotAvailabilityEstimator;
 import dev.frostguard.engine.helper.StaminaTopUpResult;
 import dev.frostguard.engine.nav.CommonGameAreas;
@@ -34,7 +35,6 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
-import java.util.concurrent.CopyOnWriteArrayList;
 
 public class PolarTerrorHuntingRoutine extends DelayedTask {
 
@@ -87,7 +87,7 @@ private final DailyTaskRepository iDailyTaskRepository = DailyTaskRepository.get
 
 private final TaskManagementService taskManagementService = TaskManagementService.shared();
 
-private static final Map<Long, List<LocalDateTime>> activeDeployments = new ConcurrentHashMap<>();
+private static final Map<Long, PolarRallyTracker> rallyTrackers = new ConcurrentHashMap<>();
 
 private int polarTerrorLevel;
 
@@ -176,14 +176,27 @@ private record RallyLaunchResult(RallyLaunchOutcome outcome, String detail) {
                 useStaminaItems,
                 staminaItemReserve)));
 
-        int deployedCount = resolveActiveDeploymentsCount(profile.getId());
+        PolarRallyTracker rallies = rallyTracker();
+        int deployedCount;
 
-        while (deployedCount < maxMarches) {
+        // The queue is read even when the predictions say every rally is still out: those that filled
+        // early are already home and their marches are free.
+        do {
 
             if (!staminaCouldSupportRally())
                 return;
 
             List<MarchSlotState> marchQueue = marchHelper.readMarchQueue();
+            int predictedCount = rallies.activeCount(LocalDateTime.now());
+            deployedCount = rallies.reconcile(marchQueue, LocalDateTime.now());
+            if (deployedCount < predictedCount) {
+                logInfo(routineLogPolarTerrorHuntingLine(String.format(
+                        "March queue shows at most %d of %d predicted rallies still out; the others returned early.",
+                        deployedCount, predictedCount)));
+            }
+            if (deployedCount >= maxMarches)
+                break;
+
             if (marchQueue.stream().noneMatch(MarchSlotState::isIdle)) {
                 LocalDateTime retryAt = resolveNoSlotRetry(marchQueue);
                 logInfo(routineLogPolarTerrorHuntingLine(String.format(
@@ -296,12 +309,13 @@ private record RallyLaunchResult(RallyLaunchOutcome outcome, String detail) {
             logInfo(routineLogPolarTerrorHuntingLine("Rally #" + deployedCount + " deployed finished cleanly. Current stamina: "
                     + staminaHelper.getCurrentStamina()));
             sleepTask(1500);
-        }
+        } while (deployedCount < maxMarches);
 
-        LocalDateTime nextRun = resolveEarliestReturn(profile.getId());
+        LocalDateTime nextRun = rallies.earliestReturn(LocalDateTime.now());
         if (nextRun == null || nextRun.isBefore(LocalDateTime.now())) {
             nextRun = LocalDateTime.now().plusMinutes(15);
         }
+        nextRun = rallies.nextCheckAt(nextRun, isOnlyEnabledProfile(), LocalDateTime.now());
 
         // Waking when the march returns but the next rally is still unaffordable burns a profile
         // switch for nothing. Items can close that gap on the spot, regeneration cannot.
@@ -321,7 +335,7 @@ private record RallyLaunchResult(RallyLaunchOutcome outcome, String detail) {
 
         reschedule(nextRun);
         logInfo(routineLogPolarTerrorHuntingLine(String.format(
-                "Successfully deployed all %d configured rallies. Planning next run at %s.",
+                "All %d configured rallies are out. Planning next run at %s.",
                 maxMarches,
                 GameTimeUtils.formatCountdown(nextRun))));
     }
@@ -345,29 +359,14 @@ private String routineLogPolarTerrorHuntingLine(String note) {
         return "PolarTerrorHuntingRoutine | " + note;
     }
 
-private static int resolveActiveDeploymentsCount(long profileId) {
-        List<LocalDateTime> deployments = activeDeployments.get(profileId);
-        if (deployments == null)
-            return 0;
-
-        deployments.removeIf(time -> LocalDateTime.now().isAfter(time));
-        return deployments.size();
+private PolarRallyTracker rallyTracker() {
+        return rallyTrackers.computeIfAbsent(profile.getId(), id -> new PolarRallyTracker());
     }
 
-// Earliest future return among this profile's active rallies; that is the soonest a march slot frees
-// up and the routine can redeploy. Null when nothing is deployed.
-private static LocalDateTime resolveEarliestReturn(long profileId) {
-        List<LocalDateTime> deployments = activeDeployments.get(profileId);
-        if (deployments == null)
-            return null;
-
-        deployments.removeIf(time -> LocalDateTime.now().isAfter(time));
-        return deployments.stream().min(LocalDateTime::compareTo).orElse(null);
-    }
-
-private static void registerDeploymentFlow(long profileId, LocalDateTime returnTime) {
-        activeDeployments.computeIfAbsent(profileId, k -> new CopyOnWriteArrayList<>())
-                .add(returnTime);
+private boolean isOnlyEnabledProfile() {
+        return ProfileRosterCache.accounts().stream()
+                .filter(other -> Boolean.TRUE.equals(other.getEnabled()))
+                .allMatch(other -> profile.getId().equals(other.getId()));
     }
 
 private RallyLaunchResult launchSingleRallyFlow(int polarLevel, boolean useFlag, int flagNumber,
@@ -516,7 +515,7 @@ private RallyLaunchResult launchSingleRallyFlow(int polarLevel, boolean useFlag,
         if (travelTimeSeconds > 0) {
             long returnTimeSeconds = rallySetTimeSeconds + travelTimeSeconds * 2 + RALLY_RETURN_SAFETY_SECONDS;
             LocalDateTime returnTime = LocalDateTime.now().plusSeconds(returnTimeSeconds);
-            registerDeploymentFlow(profile.getId(), returnTime);
+            rallyTracker().recordLaunch(returnTime);
             logInfo(routineLogPolarTerrorHuntingLine(String.format(
                     "Rally scheduled: returnAt=%s setSeconds=%d travelSeconds=%d staminaCost=%d",
                     GameTimeUtils.formatCountdown(returnTime),
@@ -526,7 +525,7 @@ private RallyLaunchResult launchSingleRallyFlow(int polarLevel, boolean useFlag,
         } else {
             logWarning(routineLogPolarTerrorHuntingLine("Could not parse travel time via OCR. Holding slot for "
                     + UNKNOWN_TRAVEL_HOLD_MINUTES + " minutes."));
-            registerDeploymentFlow(profile.getId(), LocalDateTime.now().plusMinutes(UNKNOWN_TRAVEL_HOLD_MINUTES));
+            rallyTracker().recordLaunch(LocalDateTime.now().plusMinutes(UNKNOWN_TRAVEL_HOLD_MINUTES));
         }
 
         return ok("Rally deployed and World anchor verified");
@@ -550,11 +549,11 @@ private void leaveSameTargetDialog() {
     }
 
 // Picks the next useful wake-up when every march slot is busy. Rallies this routine launched itself
-// carry exact return times; the panel contributes exact returning countdowns or conservative recheck
+// carry a latest return time; the panel contributes exact returning countdowns or conservative recheck
 // hints for gather, rally, attack, and stationed rows.
 private LocalDateTime resolveNoSlotRetry(List<MarchSlotState> marchQueue) {
         LocalDateTime now = LocalDateTime.now();
-        LocalDateTime earliest = resolveEarliestReturn(profile.getId());
+        LocalDateTime earliest = rallyTracker().earliestReturn(now);
 
         LocalDateTime panelEstimate = MarchSlotAvailabilityEstimator
                 .estimateEarliestCheckAt(marchQueue, now, MARCH_SLOT_ESTIMATE_SETTINGS)
@@ -570,6 +569,7 @@ private LocalDateTime resolveNoSlotRetry(List<MarchSlotState> marchQueue) {
             earliest = now.plusMinutes(STATIONED_MARCH_RETRY_MINUTES);
         }
 
+        earliest = rallyTracker().nextCheckAt(earliest, isOnlyEnabledProfile(), now);
         LocalDateTime floor = now.plusSeconds(MIN_RETRY_SECONDS);
         return earliest.isBefore(floor) ? floor : earliest;
     }
