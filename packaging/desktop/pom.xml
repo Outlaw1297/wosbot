@@ -264,6 +264,10 @@
                                             <arg value="${frostguard.windows.launcher-version}" />
                                             <arg value="--vendor" />
                                             <arg value="Frostguard" />
+                                            <!-- Part of the pinned launcher bytes. The jpackage default uses the
+                                                 week year, which already changes in the last days of December. -->
+                                            <arg value="--copyright" />
+                                            <arg value="Copyright (C) 2026" />
                                             <arg value="--description" />
                                             <arg value="${frostguard.product.description}" />
                                             <arg value="--icon" />
