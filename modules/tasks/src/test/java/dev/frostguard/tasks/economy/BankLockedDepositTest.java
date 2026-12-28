@@ -35,6 +35,15 @@ class BankLockedDepositTest {
     }
 
     @Test
+    void acceptsAnUnlockLabelWhoseLWasMisread() {
+        assertTrue(BankLockedDeposit.isUnlockLabel("Unlock"));
+        assertTrue(BankLockedDeposit.isUnlockLabel("Uniock"));
+        assertTrue(BankLockedDeposit.isUnlockLabel("Un1ock"));
+        assertFalse(BankLockedDeposit.isUnlockLabel("Lock"));
+        assertFalse(BankLockedDeposit.isUnlockLabel("Unock"));
+    }
+
+    @Test
     void fallsBackToTheSevenDayDepositOnTheLockedFrame() throws IOException {
         try {
             OpenCvPatternLocator.loadNativeLibrary();
