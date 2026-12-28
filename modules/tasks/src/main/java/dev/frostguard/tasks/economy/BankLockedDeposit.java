@@ -2,6 +2,7 @@ package dev.frostguard.tasks.economy;
 
 import java.awt.image.BufferedImage;
 import java.util.Locale;
+import java.util.regex.Pattern;
 
 import dev.frostguard.api.domain.AreaData;
 import dev.frostguard.api.domain.RawImageData;
@@ -21,6 +22,8 @@ final class BankLockedDeposit {
     /** Saved locked frames have about 9,000 orange pixels in the button. */
     static final int MIN_ORANGE_PIXELS = 5000;
     static final int FALLBACK_DAYS = 7;
+    /** OCR can read the lowercase l as i or 1; "Uniock" was seen with the Linux Tesseract build. */
+    private static final Pattern UNLOCK_TEXT = Pattern.compile("un[li1]ock");
 
     private BankLockedDeposit() {
     }
@@ -47,7 +50,7 @@ final class BankLockedDeposit {
     }
 
     static boolean isUnlockLabel(String text) {
-        return text != null && text.toLowerCase(Locale.ROOT).replaceAll("[^a-z]", "").contains("unlock");
+        return text != null && UNLOCK_TEXT.matcher(text.toLowerCase(Locale.ROOT).replaceAll("[^a-z0-9]", "")).find();
     }
 
     static int orangePixels(BufferedImage image) {
