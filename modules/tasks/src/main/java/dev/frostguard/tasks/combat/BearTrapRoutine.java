@@ -42,6 +42,7 @@ import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.ScheduledFuture;
 import java.util.concurrent.TimeUnit;
 import java.util.List;
+import java.util.Optional;
 import static dev.frostguard.api.configs.ConfigurationKeyEnum.*;
 import static dev.frostguard.api.configs.TemplatesEnum.*;
 
@@ -345,27 +346,47 @@ public BearTrapRoutine(AccountDescriptor profile, TpDailyTaskEnum tpTask) {
         int emptyChecks = 0;
         int joined = 0;
         boolean called = false;
+        boolean waiting = false;
 
         while (utcNow().isBefore(trapEnd)) {
             checkPreemption();
-            Duration untilEnd = Duration.between(utcNow(), trapEnd);
+            Duration untilOwnRally = BearTrapTurns.untilOwnRallyBack(profile);
+            if (callOwnRally && BearTrapTurnPolicy.approachTrap(
+                    untilOwnRally, Duration.between(utcNow(), trapEnd))) {
+                logInfo(routineLogBearTrapLine("Own rally is back in " + untilOwnRally.toSeconds()
+                        + "s. Waiting at the trap to call the next one."));
+                atTrap = atTrap || reachBearTrap(trapNumber);
+                sleepTask(BearTrapTurns.untilOwnRallyBack(profile).toMillis());
+            }
             boolean rallyPending = callOwnRally && rallyAttempts < BearTrapTurnPolicy.MAX_RALLY_ATTEMPTS
-                    && untilEnd.toSeconds() > OWN_RALLY_MIN_REMAINING_SECONDS_VALUE
+                    && BearTrapTurnPolicy.canCallAfter(Duration.ZERO, Duration.between(utcNow(), trapEnd))
                     && !BearTrapTurns.ownRallyOut(profile);
             if (rallyPending) {
                 rallyAttempts++;
                 atTrap = atTrap || reachBearTrap(trapNumber);
                 called = atTrap && callRallyThisTurn();
                 rallyPending = !called && rallyAttempts < BearTrapTurnPolicy.MAX_RALLY_ATTEMPTS;
-                atTrap = called;
             }
+            // Checking the rally list leaves the trap, so the next call has to move back to it.
+            atTrap = false;
 
             BearTrapTurnPolicy.JoinResult join = handleJoinRallies2();
             joined += join == BearTrapTurnPolicy.JoinResult.JOINED ? 1 : 0;
             emptyChecks = join == BearTrapTurnPolicy.JoinResult.NOTHING_OPEN ? emptyChecks + 1 : 0;
 
-            if (BearTrapTurnPolicy.handOver(BearTrapTurns.peerReady(profile), Duration.between(started, utcNow()),
-                    Duration.between(utcNow(), trapEnd), rallyPending, join, emptyChecks)) {
+            Optional<Duration> untilPeerCanCall = BearTrapTurns.untilPeerCanCall(profile);
+            Duration onTurn = Duration.between(started, utcNow());
+            Duration untilEnd = Duration.between(utcNow(), trapEnd);
+            boolean wasWaiting = waiting;
+            untilOwnRally = BearTrapTurns.untilOwnRallyBack(profile);
+            waiting = callOwnRally && BearTrapTurnPolicy.waitForOwnRally(
+                    untilOwnRally, untilPeerCanCall, onTurn, untilEnd);
+            if (waiting && !wasWaiting) {
+                logInfo(routineLogBearTrapLine("Keeping the turn: own rally is back in "
+                        + untilOwnRally.toSeconds() + "s, sooner than a switch there and back."));
+            }
+            if (!waiting && BearTrapTurnPolicy.handOver(BearTrapTurns.peerReady(profile), onTurn,
+                    untilEnd, rallyPending, untilPeerCanCall, join, emptyChecks)) {
                 logInfo(routineLogBearTrapLine("Turn finished after "
                         + Duration.between(started, utcNow()).toSeconds() + "s: called own rally=" + called
                         + ", join attempts sent=" + joined + ", last check=" + join + "."));

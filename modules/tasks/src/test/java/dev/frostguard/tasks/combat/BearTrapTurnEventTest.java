@@ -15,6 +15,7 @@ import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -38,6 +39,8 @@ class BearTrapTurnEventTest {
     private static final int JOIN_SECONDS = 10;
     private static final int MARCH_SECONDS = 30;
     private static final int MARCHES = 4;
+    private static final int FIRST_MARCH = 18;
+    private static final int SECOND_MARCH = 22;
 
     private final Instant activation = Instant.parse("2026-12-27T04:00:00Z");
     private final Instant end = activation.plusSeconds(1800);
@@ -86,16 +89,136 @@ class BearTrapTurnEventTest {
     void handsOverOnlyWhenTheNextAccountCanStillUseTheTime() {
         Duration early = Duration.ofSeconds(20);
         Duration plenty = Duration.ofMinutes(10);
-        assertTrue(BearTrapTurnPolicy.handOver(true, early, plenty, false, JoinResult.NO_FREE_MARCH, 0));
-        assertTrue(BearTrapTurnPolicy.handOver(true, early, plenty, false, JoinResult.NOTHING_OPEN, 2));
+        assertTrue(BearTrapTurnPolicy.handOver(true, early, plenty, false, Optional.empty(), JoinResult.NO_FREE_MARCH, 0));
+        assertTrue(BearTrapTurnPolicy.handOver(true, early, plenty, false, Optional.empty(), JoinResult.NOTHING_OPEN, 2));
         assertTrue(BearTrapTurnPolicy.handOver(
-                true, BearTrapTurnPolicy.FULL_TURN, plenty, true, JoinResult.JOINED, 0));
-        assertFalse(BearTrapTurnPolicy.handOver(true, early, plenty, false, JoinResult.NOTHING_OPEN, 1));
-        assertFalse(BearTrapTurnPolicy.handOver(true, early, plenty, true, JoinResult.NO_FREE_MARCH, 0));
-        assertFalse(BearTrapTurnPolicy.handOver(true, early, plenty, false, JoinResult.JOINED, 0));
-        assertFalse(BearTrapTurnPolicy.handOver(false, plenty, plenty, false, JoinResult.NO_FREE_MARCH, 5));
+                true, BearTrapTurnPolicy.FULL_TURN, plenty, true, Optional.empty(), JoinResult.JOINED, 0));
+        assertFalse(BearTrapTurnPolicy.handOver(true, early, plenty, false, Optional.empty(), JoinResult.NOTHING_OPEN, 1));
+        assertFalse(BearTrapTurnPolicy.handOver(true, early, plenty, true, Optional.empty(), JoinResult.NO_FREE_MARCH, 0));
+        assertFalse(BearTrapTurnPolicy.handOver(true, early, plenty, false, Optional.empty(), JoinResult.JOINED, 0));
+        assertFalse(BearTrapTurnPolicy.handOver(false, plenty, plenty, false, Optional.empty(), JoinResult.NO_FREE_MARCH, 5));
         assertFalse(BearTrapTurnPolicy.handOver(
-                true, plenty, Duration.ofSeconds(89), false, JoinResult.NO_FREE_MARCH, 5));
+                true, plenty, Duration.ofSeconds(89), false, Optional.empty(), JoinResult.NO_FREE_MARCH, 5));
+    }
+
+    /**
+     * The trap of 2026-12-28, where only these two accounts called rallies. Step times come from its
+     * log; that run called four each, 6:15 to 6:36 apart.
+     */
+    @Test
+    void callsTheNextRallyWhenTheLastOneIsHome() {
+        Map<Long, List<Instant>> calls = playWithOnlyEachOther();
+
+        List<Instant> firstCalls = calls.get(2L);
+        List<Instant> secondCalls = calls.get(3L);
+        assertEquals(5, firstCalls.size(), () -> "first " + firstCalls);
+        assertEquals(4, secondCalls.size(), () -> "second " + secondCalls);
+        for (List<Instant> own : calls.values()) {
+            for (int i = 1; i < own.size(); i++) {
+                long gap = Duration.between(own.get(i - 1), own.get(i)).toSeconds();
+                assertTrue(gap <= 370, () -> "gap " + gap + " in " + own);
+            }
+        }
+        assertFalse(firstCalls.get(4).plusSeconds(300 + FIRST_MARCH).isAfter(end), "the fifth still hits");
+        assertTrue(joins.get(2L) >= 4, () -> "joins " + joins);
+        assertTrue(joins.get(3L) >= 4, () -> "joins " + joins);
+    }
+
+    @Test
+    void waitsForItsOwnRallyOnlyWhenLeavingWouldBringItBackTooLate() {
+        Duration early = Duration.ofSeconds(10);
+        Duration plenty = Duration.ofMinutes(15);
+        Optional<Duration> laterPeer = Optional.of(Duration.ofSeconds(200));
+        Optional<Duration> duePeer = Optional.of(Duration.ZERO);
+
+        assertTrue(BearTrapTurnPolicy.waitForOwnRally(Duration.ofSeconds(80), laterPeer, early, plenty));
+        assertTrue(BearTrapTurnPolicy.waitForOwnRally(Duration.ofSeconds(80), Optional.empty(), early, plenty));
+        assertTrue(BearTrapTurnPolicy.waitForOwnRally(Duration.ofSeconds(30), duePeer, early, plenty));
+        assertFalse(BearTrapTurnPolicy.waitForOwnRally(Duration.ofSeconds(80), duePeer, early, plenty),
+                "the other account can call first");
+        assertFalse(BearTrapTurnPolicy.waitForOwnRally(Duration.ofSeconds(120), laterPeer, early, plenty),
+                "there is time to switch there and back");
+        assertFalse(BearTrapTurnPolicy.waitForOwnRally(Duration.ZERO, laterPeer, early, plenty));
+        assertFalse(BearTrapTurnPolicy.waitForOwnRally(
+                Duration.ofSeconds(80), laterPeer, Duration.ofSeconds(90), plenty), "the turn would run out");
+        assertFalse(BearTrapTurnPolicy.waitForOwnRally(
+                Duration.ofSeconds(80), laterPeer, early, Duration.ofSeconds(400)), "no later call reaches the trap");
+    }
+
+    @Test
+    void leavesAfterOneEmptyCheckWhenTheOtherAccountCanCall() {
+        Duration early = Duration.ofSeconds(10);
+        Duration plenty = Duration.ofMinutes(15);
+        Optional<Duration> due = Optional.of(Duration.ofSeconds(20));
+        assertTrue(BearTrapTurnPolicy.handOver(true, early, plenty, false, due, JoinResult.NOTHING_OPEN, 1));
+        assertFalse(BearTrapTurnPolicy.handOver(true, early, plenty, false, due, JoinResult.JOINED, 0));
+        assertFalse(BearTrapTurnPolicy.handOver(
+                true, early, plenty, false, Optional.of(Duration.ofSeconds(60)), JoinResult.NOTHING_OPEN, 1));
+        assertFalse(BearTrapTurnPolicy.handOver(true, early, Duration.ofSeconds(380), false, due,
+                JoinResult.NOTHING_OPEN, 1), "too late for the other account to call");
+    }
+
+    private Map<Long, List<Instant>> playWithOnlyEachOther() {
+        Map<Long, List<Instant>> calls = new HashMap<>(Map.of(2L, new ArrayList<>(), 3L, new ArrayList<>()));
+        Map<Long, Instant> lastJoined = new HashMap<>();
+        for (AccountDescriptor account : List.of(second, first)) {
+            BearTrapTurns.prepared(account);
+        }
+        clock.pass(Duration.between(clock.instant(), activation).toSeconds());
+        signedIn = first.getId();
+        boolean atTrap = true;
+        while (clock.instant().isBefore(end)) {
+            AccountDescriptor account = BearTrapTurns.holdsTurn(first) ? first : second;
+            assertTrue(BearTrapTurns.holdsTurn(account));
+            if (!account.getId().equals(signedIn)) {
+                clock.pass(42);
+                signedIn = account.getId();
+            }
+            BearTrapTurns.begin(account);
+            Instant started = clock.instant();
+            int empty = 0;
+            while (clock.instant().isBefore(end)) {
+                assertTrue(BearTrapTurns.holdsTurn(account), "a wait must not outlast the turn limit");
+                if (BearTrapTurnPolicy.approachTrap(BearTrapTurns.untilOwnRallyBack(account), untilEnd())) {
+                    clock.pass(atTrap ? 0 : 14);
+                    atTrap = true;
+                    clock.pass(BearTrapTurns.untilOwnRallyBack(account).toSeconds());
+                }
+                if (BearTrapTurnPolicy.canCallAfter(Duration.ZERO, untilEnd())
+                        && !BearTrapTurns.ownRallyOut(account)) {
+                    clock.pass(atTrap ? 7 : 21);
+                    long march = account == first ? FIRST_MARCH : SECOND_MARCH;
+                    BearTrapTurns.rallyOut(account, BearTrapTurnPolicy.rallySeconds(march));
+                    calls.get(account.getId()).add(clock.instant());
+                }
+                atTrap = false;
+                List<Instant> others = calls.get(account == first ? 3L : 2L);
+                Instant open = others.isEmpty() ? null : others.get(others.size() - 1);
+                JoinResult join = open != null && clock.instant().isBefore(open.plusSeconds(290))
+                        && !open.equals(lastJoined.put(account.getId(), open))
+                        ? JoinResult.JOINED : JoinResult.NOTHING_OPEN;
+                clock.pass(join == JoinResult.JOINED ? 11 : 5);
+                empty = join == JoinResult.JOINED ? 0 : empty + 1;
+                if (join == JoinResult.JOINED) {
+                    joins.merge(account.getId(), 1, Integer::sum);
+                }
+                Duration onTurn = Duration.between(started, clock.instant());
+                Optional<Duration> peer = BearTrapTurns.untilPeerCanCall(account);
+                if (!BearTrapTurnPolicy.waitForOwnRally(
+                        BearTrapTurns.untilOwnRallyBack(account), peer, onTurn, untilEnd())
+                        && BearTrapTurnPolicy.handOver(BearTrapTurns.peerReady(account), onTurn, untilEnd(),
+                                false, peer, join, empty)) {
+                    BearTrapTurns.finish(account);
+                    break;
+                }
+                clock.pass(1);
+            }
+        }
+        return calls;
+    }
+
+    private Duration untilEnd() {
+        return Duration.between(clock.instant(), end);
     }
 
     private void playEvent(long brokenAccount) {
@@ -149,7 +272,7 @@ class BearTrapTurnEventTest {
             }
             if (BearTrapTurnPolicy.handOver(BearTrapTurns.peerReady(account),
                     Duration.between(started, clock.instant()), Duration.between(clock.instant(), end),
-                    false, join, empty)) {
+                    false, BearTrapTurns.untilPeerCanCall(account), join, empty)) {
                 BearTrapTurns.finish(account);
                 return;
             }
@@ -171,6 +294,7 @@ class BearTrapTurnEventTest {
         AccountDescriptor account = new AccountDescriptor(id, "Account " + id, "1", true, priority, 30L);
         account.setConfig(ConfigurationKeyEnum.BEAR_TRAP_EVENT_BOOL, true);
         account.setConfig(ConfigurationKeyEnum.BEAR_TRAP_TAKE_TURNS_BOOL, true);
+        account.setConfig(ConfigurationKeyEnum.BEAR_TRAP_CALL_RALLY_BOOL, true);
         account.setConfig(ConfigurationKeyEnum.BEAR_TRAP_SCHEDULE_DATETIME_STRING,
                 DateTimeFormatter.ofPattern("dd-MM-yyyy HH:mm")
                         .format(LocalDateTime.ofInstant(activation, ZoneOffset.UTC)));

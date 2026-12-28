@@ -4,6 +4,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import java.time.Duration;
 import java.time.Instant;
 import java.util.List;
 import java.util.Optional;
@@ -69,8 +70,8 @@ class BearTrapTurnOrderTest {
     void aTurnThatStopsReportingIsTakenAway() {
         holder(BOTH, ACTIVATION);
         play(FIRST, ACTIVATION);
-        assertEquals(Optional.of(FIRST), holder(BOTH, ACTIVATION.plusSeconds(150)));
-        assertEquals(Optional.of(SECOND), holder(BOTH, ACTIVATION.plusSeconds(151)));
+        assertEquals(Optional.of(FIRST), holder(BOTH, ACTIVATION.plusSeconds(210)));
+        assertEquals(Optional.of(SECOND), holder(BOTH, ACTIVATION.plusSeconds(211)));
         assertTrue(order.wasPassedOver(FIRST));
     }
 
@@ -89,7 +90,7 @@ class BearTrapTurnOrderTest {
     void waitingForTheTrapToOpenDoesNotUseUpTheTurn() {
         holder(BOTH, PREPARATION);
         play(FIRST, PREPARATION.plusSeconds(60));
-        assertEquals(Optional.of(FIRST), holder(BOTH, ACTIVATION.plusSeconds(149)));
+        assertEquals(Optional.of(FIRST), holder(BOTH, ACTIVATION.plusSeconds(209)));
     }
 
     @Test
@@ -101,6 +102,9 @@ class BearTrapTurnOrderTest {
 
         assertTrue(order.ownRallyOut(FIRST, ACTIVATION.plusSeconds(359)));
         assertFalse(order.ownRallyOut(FIRST, ACTIVATION.plusSeconds(360)));
+        assertEquals(Duration.ofSeconds(60), order.untilRallyBack(FIRST, ACTIVATION.plusSeconds(300)));
+        assertEquals(Duration.ZERO, order.untilRallyBack(FIRST, ACTIVATION.plusSeconds(400)));
+        assertEquals(Duration.ZERO, order.untilRallyBack(SECOND, ACTIVATION.plusSeconds(100)));
         assertFalse(order.ownRallyOut(SECOND, ACTIVATION.plusSeconds(100)));
     }
 
