@@ -42,6 +42,16 @@ blue sample, or a sample that shows neither a full blue fill nor a full grey
 fill, is unreadable. The visit rereads that sample and does not tap it, and it
 does not treat the missing fill as a grey Execute All. The cooldown is recorded
 only after a full grey Execute All fill shows that the missions are gone.
+Execute All tapped with too little stamina for its total opens another screen
+over the map, and the covered button then reads neither blue nor grey. On
+2026-12-24 a one-minute retry repeated this 44 times on two accounts; one of
+them dispatched only after stamina had regenerated from 62 to 83. After its own
+tap the visit saves an
+`intel/execute-all-covered` frame, closes the screen with Back, and reads the
+button again: grey continues the visit, still blue waits 60 minutes, unread
+waits 10. Saved frames show the `Obtain more` Chief Stamina dialog as the covering
+screen, but the routine does not identify it, so neither wait is reported as a
+stamina timer.
 Auto-join disable leaves Intel through Back, so the button color is read only
 after Intel is open again. Markers still on that map mean the visit is not
 finished: a blue Execute All is tapped, and a missing or non-blue Execute All
