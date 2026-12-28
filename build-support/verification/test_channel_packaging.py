@@ -169,6 +169,20 @@ class ChannelPackagingTest(unittest.TestCase):
         self.assertIn("${frostguard.windows.launcher-version}", app_image_arguments)
         self.assertIn("${frostguard.windows.app-version}", installer_arguments)
 
+    def test_launcher_copyright_does_not_depend_on_the_build_date(self):
+        root = ET.parse(REPO_ROOT / "packaging/desktop/pom.xml").getroot()
+        image_builds = [
+            values for values in (
+                [arg.get("value") for arg in command.findall("m:arg", NS)]
+                for command in root.iter(f"{{{NS['m']}}}exec")
+            ) if "--main-jar" in values
+        ]
+        self.assertEqual(1, len(image_builds))
+        values = image_builds[0]
+        self.assertIn("--copyright", values)
+        # This text is part of the pinned launcher SHA-256.
+        self.assertEqual("Copyright (C) 2026", values[values.index("--copyright") + 1])
+
     def test_installer_exposes_only_product_shortcuts_and_guards_running_apps(self):
         watcher = (REPO_ROOT / "packaging/desktop/src/main/windows/"
                    "Frostguard-Watcher.properties").read_text(encoding="utf-8")
