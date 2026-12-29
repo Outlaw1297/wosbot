@@ -35,6 +35,7 @@ import java.time.*;
 import java.time.format.DateTimeFormatter;
 import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
@@ -161,6 +162,9 @@ private boolean usePets;
 private boolean recallTroops;
 
 private static final int TURN_RETRY_SECONDS = 5;
+private static final int FORMATION_BACK_STEPS = 3;
+
+private final BearTrapRefusedRallies refusedRallies = new BearTrapRefusedRallies(Clock.systemUTC());
 
 // Without turns, one marked account joins on a shared emulator and the trap does not switch characters.
 private BearTrapJoinPriority.Decision joinDecision = new BearTrapJoinPriority.Decision(
@@ -377,7 +381,7 @@ public BearTrapRoutine(AccountDescriptor profile, TpDailyTaskEnum tpTask) {
         long marchSeconds = beginOwnRally();
         if (marchSeconds <= 0) {
             logWarning(routineLogBearTrapLine("Own rally was not started; "
-                    + TaskDiagnosticSnapshots.capture(emuManager, EMULATOR_NUMBER, "beartrap", "own-rally", profile)
+                    + captureFrame("own-rally")
                     + "."));
             navigationHelper.ensureCorrectScreenLocation(LaunchPoint.ANY);
             return false;
@@ -932,16 +936,7 @@ private BearTrapTurnPolicy.JoinResult handleJoinRallies2() {
             int freeMarches = inspectFreeMarches();
 
             if (freeMarches > 0) {
-                ImageSearchResultData warButton = templateSearchHelper.locatePattern(
-                        GAME_HOME_WAR,
-                        SearchConfig.builder()
-                                .withThreshold(90)
-                                .withMaxAttempts(TEMPLATE_SEARCH_RETRIES_VALUE)
-                                .build());
-
-                if (warButton.isFound()) {
-                    logInfo(routineLogBearTrapLine("Entering war section to check for rallies"));
-                    tapInside(warButton);
+                if (openWarScreen()) {
                     return manageJoinRallies()
                             ? BearTrapTurnPolicy.JoinResult.JOINED
                             : BearTrapTurnPolicy.JoinResult.NOTHING_OPEN;
@@ -964,83 +959,195 @@ private BearTrapTurnPolicy.JoinResult handleJoinRallies2() {
         return BearTrapTurnPolicy.JoinResult.NOTHING_OPEN;
     }
 
-/** Returns true when a march was sent to a rally. */
-private boolean manageJoinRallies() {
-        List<ImageSearchResultData> plusCandidates = templateSearchHelper.locateAllPatterns(
-                BEAR_JOIN_PLUS_ICON,
+private boolean openWarScreen() {
+        ImageSearchResultData warButton = templateSearchHelper.locatePattern(
+                GAME_HOME_WAR,
                 SearchConfig.builder()
                         .withThreshold(90)
-                        .withMaxAttempts(2)
-                        .withMaxResults(8)
+                        .withMaxAttempts(TEMPLATE_SEARCH_RETRIES_VALUE)
                         .build());
-
-        BufferedImage warFrame = ImageConverter.toBufferedImage(emuManager.captureScreen(EMULATOR_NUMBER));
-        ImageSearchResultData plusIcon = firstGreenJoinPlus(warFrame, plusCandidates);
-
-        if (plusIcon == null) {
-            logInfo(routineLogBearTrapLine(
-                    "No joinable rallies with an active green '+' button right now (candidates="
-                            + (plusCandidates == null ? 0 : plusCandidates.size()) + ")."));
-            navigationHelper.ensureCorrectScreenLocation(LaunchPoint.ANY);
+        if (!warButton.isFound()) {
             return false;
         }
+        logInfo(routineLogBearTrapLine("Entering war section to check for rallies"));
+        tapInside(warButton);
+        return true;
+    }
 
+/** Returns true when a march was sent to a rally. */
+private boolean manageJoinRallies() {
+        boolean joined = BearTrapJoinScan.joinOne(new BearTrapJoinScan.WarScreen<OpenRally>() {
+            private boolean leftWarScreen;
+
+            @Override
+            public OpenRally nextOpen() {
+                return leftWarScreen && !openWarScreen() ? null : findOpenRally();
+            }
+
+            @Override
+            public boolean openFormation(OpenRally rally) {
+                return openJoinFormation(rally.joinButton());
+            }
+
+            @Override
+            public void refused(OpenRally rally) {
+                refusedRallies.add(rally.warFrame(), rally.joinButton().getPoint());
+            }
+
+            @Override
+            public BearTrapJoinScan.Sent send() {
+                return sendJoinMarch();
+            }
+
+            @Override
+            public void backOut() {
+                leaveFormationScreen();
+                navigationHelper.ensureCorrectScreenLocation(LaunchPoint.ANY);
+                leftWarScreen = true;
+            }
+        });
+        navigationHelper.ensureCorrectScreenLocation(LaunchPoint.ANY);
+        return joined;
+    }
+
+private record OpenRally(ImageSearchResultData joinButton, BufferedImage warFrame) {
+    }
+
+/** Joined rallies stay at the top with a grey '+' until they leave, so the open ones can be further down. */
+private OpenRally findOpenRally() {
+        BufferedImage previous = null;
+        int passed = 0;
+        for (int scrolls = 0; ; scrolls++) {
+            List<ImageSearchResultData> plusCandidates = templateSearchHelper.locateAllPatterns(
+                    BEAR_JOIN_PLUS_ICON,
+                    SearchConfig.builder()
+                            .withThreshold(90)
+                            .withMaxAttempts(scrolls == 0 ? 2 : 1)
+                            .withMaxResults(8)
+                            .build());
+
+            BufferedImage warFrame = ImageConverter.toBufferedImage(emuManager.captureScreen(EMULATOR_NUMBER));
+            for (ImageSearchResultData joinButton : greenJoinPluses(warFrame, plusCandidates)) {
+                if (!refusedRallies.contains(warFrame, joinButton.getPoint())) {
+                    return new OpenRally(joinButton, warFrame);
+                }
+            }
+            passed += plusCandidates == null ? 0 : plusCandidates.size();
+            boolean endOfList = previous != null && !BearTrapJoinScan.listMoved(previous, warFrame);
+            if (passed == 0 || endOfList || scrolls == BearTrapJoinScan.MAX_SCROLLS) {
+                logInfo(routineLogBearTrapLine("No joinable rallies with an active green '+' button right now (joined or refused="
+                        + passed + ", scrolls=" + scrolls + ")."));
+                return null;
+            }
+            previous = warFrame;
+            swipe(BearTrapJoinScan.SCROLL_FROM, BearTrapJoinScan.SCROLL_TO, 600);
+            sleepTask(600);
+        }
+    }
+
+private boolean openJoinFormation(ImageSearchResultData plusIcon) {
         tapInside(plusIcon.getPoint(), plusIcon.getPoint(), 1, 100);
         sleepTask(500);
 
         // Verify the join formation/deploy screen actually opened before tapping any flag.
         // Tapping a flag while still on the War screen hits the rally card or Solo tab.
-        ImageSearchResultData deployBeforeFlag = templateSearchHelper.locatePattern(
-                BEAR_DEPLOY_BUTTON,
-                SearchConfig.builder()
-                        .withThreshold(90)
-                        .withMaxAttempts(2)
-                        .build());
-        if (!deployBeforeFlag.isFound()) {
+        if (!deployVisible(2)) {
             logInfo(routineLogBearTrapLine(
-                    "Join formation screen did not open after tapping '+' (rally may be full, already joined, or marching); skipping."));
-            navigationHelper.ensureCorrectScreenLocation(LaunchPoint.ANY);
+                    "Join formation screen did not open after tapping '+' (rally may be full, already joined, or marching); "
+                            + captureFrame("join-refused") + ". Trying the next rally."));
             return false;
         }
+        return true;
+    }
 
+private BearTrapJoinScan.Sent sendJoinMarch() {
         int selectedFlag = resolveNextJoinFlag();
         logInfo(routineLogBearTrapLine("Joining rally with flag #" + selectedFlag + " (rotation: " + joinFlags + ")"));
 
         if (!marchHelper.selectFlag(selectedFlag)) {
             logWarning(routineLogBearTrapLine(
                     "Configured join formation #" + selectedFlag + " is unavailable; cancelling this join"));
-            pressBack();
-            return false;
+            return BearTrapJoinScan.Sent.FORMATION_UNAVAILABLE;
         }
 
-        ImageSearchResultData deploy = templateSearchHelper.locatePattern(
+        ImageSearchResultData deploy = findDeployButton(TEMPLATE_SEARCH_RETRIES_MAX_VALUE);
+        if (!deploy.isFound()) {
+            logWarning(routineLogBearTrapLine("Deploy button not detected after selecting flag."));
+            return BearTrapJoinScan.Sent.FORMATION_UNAVAILABLE;
+        }
+        return deployAndVerify(deploy, "join-refused")
+                ? BearTrapJoinScan.Sent.LEFT
+                : BearTrapJoinScan.Sent.REFUSED;
+    }
+
+/** Never confirms a warning: a march that arrives late or is cut down is worth less than another rally. */
+private boolean deployAndVerify(ImageSearchResultData deploy, String refusal) {
+        tapInside(deploy);
+        boolean left = BearTrapJoinScan.marchLeft(this::formationOpen, () -> sleepTask(700),
+                () -> logInfo(routineLogBearTrapLine("Formation screen still open after Deploy; "
+                        + captureFrame(refusal) + ".")));
+        if (!left) {
+            logWarning(routineLogBearTrapLine(
+                    "The game did not send the march (rally full, late arrival, or troop limit). Backing out."));
+        }
+        return left;
+    }
+
+/** Closes a warning first and the formation screen after it. */
+private void leaveFormationScreen() {
+        for (int step = 0; step < FORMATION_BACK_STEPS; step++) {
+            if (warningVisible()) {
+                tapInside(BearTrapJoinScan.WARNING_CLOSE);
+            } else if (deployVisible(1)) {
+                pressBack();
+            } else {
+                return;
+            }
+            sleepTask(500);
+        }
+    }
+
+/** A warning blurs the screen below it, so the Deploy button alone does not tell. */
+private boolean formationOpen() {
+        return deployVisible(1) || warningVisible();
+    }
+
+private boolean warningVisible() {
+        return templateSearchHelper.locatePattern(
+                DEPLOY_CONFIRMATION_DIALOG,
+                SearchConfig.builder()
+                        .withThreshold(BearTrapJoinScan.WARNING_THRESHOLD)
+                        .withMaxAttempts(1)
+                        .withArea(BearTrapJoinScan.WARNING_TITLE)
+                        .build()).isFound();
+    }
+
+private boolean deployVisible(int attempts) {
+        return findDeployButton(attempts).isFound();
+    }
+
+private ImageSearchResultData findDeployButton(int attempts) {
+        return templateSearchHelper.locatePattern(
                 BEAR_DEPLOY_BUTTON,
                 SearchConfig.builder()
                         .withThreshold(90)
-                        .withMaxAttempts(TEMPLATE_SEARCH_RETRIES_MAX_VALUE)
+                        .withMaxAttempts(attempts)
                         .build());
-
-        if (!deploy.isFound()) {
-            logWarning(routineLogBearTrapLine("Deploy button not detected after selecting flag."));
-        } else {
-            tapInside(deploy);
-            sleepTask(500);
-        }
-
-        navigationHelper.ensureCorrectScreenLocation(LaunchPoint.ANY);
-        return deploy.isFound();
     }
 
-static ImageSearchResultData firstGreenJoinPlus(BufferedImage frame, List<ImageSearchResultData> candidates) {
+private String captureFrame(String situation) {
+        return TaskDiagnosticSnapshots.capture(emuManager, EMULATOR_NUMBER, "beartrap", situation, profile);
+    }
+
+/** Active join buttons from top to bottom, so that a position means the same rally on the next look. */
+static List<ImageSearchResultData> greenJoinPluses(BufferedImage frame, List<ImageSearchResultData> candidates) {
         if (frame == null || candidates == null) {
-            return null;
+            return List.of();
         }
-        for (ImageSearchResultData candidate : candidates) {
-            if (isGreenJoinPlus(frame, candidate)) {
-                return candidate;
-            }
-        }
-        return null;
+        return candidates.stream()
+                .filter(candidate -> isGreenJoinPlus(frame, candidate))
+                .sorted(Comparator.comparingInt((ImageSearchResultData hit) -> hit.getPoint().getY()))
+                .toList();
     }
 
 static boolean isGreenJoinPlus(BufferedImage frame, ImageSearchResultData hit) {
@@ -1324,12 +1431,7 @@ private long beginOwnRally() {
 
         }
 
-        ImageSearchResultData deploy = templateSearchHelper.locatePattern(
-                BEAR_DEPLOY_BUTTON,
-                SearchConfig.builder()
-                        .withThreshold(90)
-                        .withMaxAttempts(TEMPLATE_SEARCH_RETRIES_MAX_VALUE)
-                        .build());
+        ImageSearchResultData deploy = findDeployButton(TEMPLATE_SEARCH_RETRIES_MAX_VALUE);
 
         if (!deploy.isFound()) {
             logWarning(routineLogBearTrapLine("Deploy button not detected after selecting flag."));
@@ -1337,9 +1439,11 @@ private long beginOwnRally() {
             return 0;
         }
 
-        tapInside(deploy);
-        sleepTask(500);
-
+        if (!deployAndVerify(deploy, "own-rally-refused")) {
+            leaveFormationScreen();
+            ownRallyActive.set(false);
+            return 0;
+        }
 
         logInfo(routineLogBearTrapLine("Rally deployed finished cleanly. March time: " + marchSeconds + " seconds"));
         return marchSeconds;
