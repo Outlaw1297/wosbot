@@ -159,11 +159,20 @@ public class TaskQueue {
 
     /**
      * True when siblings may hand this queue the emulator or wait for its turn. An active queue
-     * whose worker has ended, or whose loop keeps failing, would never give the turn back.
+     * whose worker has ended, or whose loop keeps failing, would never give the turn back. A
+     * paused queue, or one waiting to retry a failed start, cannot use the emulator until its
+     * retry time, and a handoff would cut that wait short.
      */
     boolean canTakeTurn() {
         return isActive() && executor.isAlive()
-                && !SchedulerFailurePolicy.mustYield(consecutiveTickFailures);
+                && !SchedulerFailurePolicy.mustYield(consecutiveTickFailures)
+                && !isPaused() && !waitingToRetryStartup();
+    }
+
+    private boolean waitingToRetryStartup() {
+        return requiresSlotAcquisition(sessionOrigin)
+                && idleWakeInitializationPending && !idleWakeInitializationForceNow
+                && hasDeferredIdleWakeInitialize();
     }
 
     /** True while this profile holds the emulator or still has a task that should run now. */
@@ -768,6 +777,7 @@ public class TaskQueue {
             if (!requiresSlotAcquisition(sessionOrigin)) {
                 releaseSlotAndQuitEmulator();
             }
+            noteFinishedPass();
         }
         return false;
     }
@@ -1333,6 +1343,9 @@ public class TaskQueue {
 
         boolean gameStopped = stopBlockedGameProcess(task);
         boolean slotReleased = releaseBlockedProfileSlot(task);
+        // The failed visit was this profile's turn. Leaving its pass open made finished siblings
+        // wait for a profile that could not start, all night (22 Dec 2026).
+        noteFinishedPass();
         emitInfoTask(task, "Cooldown resources settled: gameStopped=" + gameStopped
                 + ", slotReleased=" + slotReleased
                 + ", retryAt=" + retryAt.format(TS_FMT));
@@ -1502,6 +1515,7 @@ public class TaskQueue {
         applyProfileCooldown(task, statusModel, retryAt);
         boolean gameStopped = stopBlockedGameProcess(task);
         boolean slotReleased = releaseBlockedProfileSlot(task);
+        noteFinishedPass();
         emitInfoTask(task, "Logged-in-elsewhere resources settled: gameStopped=" + gameStopped
                 + ", slotReleased=" + slotReleased
                 + ", retryAt=" + retryAt.format(TS_FMT));

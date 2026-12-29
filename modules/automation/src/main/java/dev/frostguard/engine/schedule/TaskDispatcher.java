@@ -33,6 +33,11 @@ public class TaskDispatcher implements PreemptionListener, StaminaChangeListener
         });
     }
 
+    /** Registers a prepared queue. Package-visible so tests can supply one without an emulator. */
+    void registerQueue(TaskQueue queue) {
+        managedQueues.put(queue.getProfile().getId(), queue);
+    }
+
     public TaskQueue getQueue(Long accountId) {
         return managedQueues.get(accountId);
     }
