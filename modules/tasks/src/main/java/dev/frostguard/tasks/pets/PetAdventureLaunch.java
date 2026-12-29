@@ -16,6 +16,14 @@ final class PetAdventureLaunch {
 
     static final int STAMINA_PER_CHEST = 10;
 
+    /**
+     * The pet picker can finish opening well after the Select Pet tap: saved
+     * misses show a complete Start button on the diagnostic frame.
+     */
+    static final int AFTER_SELECT_CHECKS = 6;
+    static final long AFTER_SELECT_POLL_MS = 400;
+    private static final int SELECT_TAPS = 2;
+
     private static final List<TemplatesEnum> CHEST_PRIORITY = List.of(
             TemplatesEnum.PETS_CHEST_RED,
             TemplatesEnum.PETS_CHEST_PURPLE,
@@ -167,12 +175,9 @@ final class PetAdventureLaunch {
                     "Select control was missing for " + chestTemplate, "select-control");
         }
 
-        host.tap(selectButton);
-        host.sleep(500);
-
-        ImageSearchResultData startButton = host.locate(TemplatesEnum.PETS_CHEST_START);
-        if (startButton != null && startButton.isFound()) {
-            host.tap(startButton);
+        AfterSelect afterSelect = openPetPicker(host, selectButton);
+        if (afterSelect.startButton() != null) {
+            host.tap(afterSelect.startButton());
             host.sleep(1000);
             ImageSearchResultData startStillVisible = host.locate(TemplatesEnum.PETS_CHEST_START);
             if (startStillVisible != null && startStillVisible.isFound()) {
@@ -191,8 +196,7 @@ final class PetAdventureLaunch {
                     "Start tap was sent but the adventure state was not confirmed");
         }
 
-        ImageSearchResultData noAttempts = host.locate(TemplatesEnum.PETS_CHEST_ATTEMPT);
-        if (noAttempts != null && noAttempts.isFound()) {
+        if (afterSelect.noAttempts()) {
             return Result.of(Outcome.NO_ATTEMPTS);
         }
         if (PetAdventureDecisions.insufficientPetPower(host.readPetPowerHint())) {
@@ -201,5 +205,47 @@ final class PetAdventureLaunch {
         }
         return Result.unknown(
                 "neither Start nor No Attempts was detected for " + chestTemplate, "start-status");
+    }
+
+    private record AfterSelect(ImageSearchResultData startButton, boolean noAttempts) {
+        private boolean answered() {
+            return startButton != null || noAttempts;
+        }
+    }
+
+    /**
+     * Taps Select Pet and waits for the picker or the no-attempts message. The
+     * tap is repeated once, and only while the treasure sheet is still open.
+     */
+    private static AfterSelect openPetPicker(Host host, ImageSearchResultData selectButton) {
+        ImageSearchResultData select = selectButton;
+        AfterSelect result = new AfterSelect(null, false);
+        for (int tap = 1; tap <= SELECT_TAPS; tap++) {
+            host.tap(select);
+            result = awaitAfterSelect(host);
+            if (result.answered()) {
+                return result;
+            }
+            select = host.locate(TemplatesEnum.PETS_CHEST_SELECT);
+            if (select == null || !select.isFound()) {
+                return result;
+            }
+        }
+        return result;
+    }
+
+    private static AfterSelect awaitAfterSelect(Host host) {
+        for (int check = 1; check <= AFTER_SELECT_CHECKS; check++) {
+            host.sleep(AFTER_SELECT_POLL_MS);
+            ImageSearchResultData start = host.locate(TemplatesEnum.PETS_CHEST_START);
+            if (start != null && start.isFound()) {
+                return new AfterSelect(start, false);
+            }
+            ImageSearchResultData noAttempts = host.locate(TemplatesEnum.PETS_CHEST_ATTEMPT);
+            if (noAttempts != null && noAttempts.isFound()) {
+                return new AfterSelect(null, true);
+            }
+        }
+        return new AfterSelect(null, false);
     }
 }

@@ -17,6 +17,16 @@ Large pets stand behind that subtitle and drop the template score to 60-80.
 The subtitle is then read as white text, and the full yellow countdown bar
 under the pet confirms the start when the subtitle cannot be read.
 
+The pet picker can finish opening late after Select Pet, and the red
+`Insufficient` attempts message is brief. Poll for both. Tap Select Pet a
+second time only while the treasure sheet is still open. The 2026-12-24 misses
+include frames with a complete Start button, taken just after a single 0.5 s
+look had failed.
+
+The Daily row disappears once nothing is left to do there. A completed sidebar
+scan without it parks two hours, or until the game reset if that is sooner. An
+incomplete scan or a row that does not open still retries after 15 minutes.
+
 If Start disappears and `In Adventure` is missing (for example the stamina
 Obtain more sheet), the visit is unverified: the next run only claims and
 re-reads, and does not tap Start. Daily attempts exhausted uses the game

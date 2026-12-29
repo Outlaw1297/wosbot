@@ -3,6 +3,7 @@ package dev.frostguard.tasks.pets;
 import dev.frostguard.engine.schedule.LaunchPoint;
 import dev.frostguard.tasks.diagnostics.TaskDiagnosticSnapshots;
 import dev.frostguard.engine.nav.SidebarDestination;
+import dev.frostguard.engine.nav.SidebarRowLookup;
 import dev.frostguard.vision.convert.GameTimeUtils;
 import dev.frostguard.api.configs.ConfigurationKeyEnum;
 import dev.frostguard.api.configs.TemplatesEnum;
@@ -46,6 +47,7 @@ import java.util.Set;
  * <ul>
  * <li>After starting chests (attempts remaining): 2 hours (for completion)</li>
  * <li>After exhausting attempts: Next game reset</li>
+ * <li>Pet Adventure row absent from the Daily sidebar: 2 hours, or the game reset if sooner</li>
  * <li>Navigation failure: 15 minutes retry</li>
  * </ul>
  * 
@@ -133,6 +135,9 @@ public class PetAdventureChestRoutine extends DelayedTask {
 			return; // Task will be rescheduled by helper
 		}
 
+		if (parkedForAbsentRow()) {
+			return;
+		}
 		if (!navigateToPetAdventures()) {
 			rescheduleForNavigationRetry();
 			return;
@@ -168,6 +173,28 @@ public class PetAdventureChestRoutine extends DelayedTask {
 	private boolean navigateToPetAdventures() {
 		logDebug("Opening Pet Adventure through the Daily sidebar");
 		return navigationHelper.navigateToSidebarDestination(SidebarDestination.PET_ADVENTURE);
+	}
+
+	/**
+	 * A completed sidebar scan without the row is not a navigation failure: the
+	 * game removes the row once nothing is left to do there. Retrying it every
+	 * 15 minutes relaunched the emulator each time without finding anything.
+	 */
+	private boolean parkedForAbsentRow() {
+		SidebarRowLookup row = navigationHelper.findSidebarDestinationRowWithStatus(
+				SidebarDestination.PET_ADVENTURE);
+		if (row.status() != SidebarRowLookup.Status.DESTINATION_ABSENT) {
+			return false;
+		}
+		LocalDateTime nextCheck = absentRowRecheck(LocalDateTime.now(), GameTimeUtils.dailyResetTime());
+		String snapshot = TaskDiagnosticSnapshots.capture(
+				emuManager, EMULATOR_NUMBER, "petadventurechest", "row-absent", profile);
+		logInfo("Pet Adventure row is absent from the Daily sidebar. Next check at "
+				+ nextCheck.format(DATETIME_FORMATTER)
+				+ (snapshot.isBlank() ? "" : "; " + snapshot) + ".");
+		reschedule(nextCheck);
+		navigationHelper.closeSidebar();
+		return true;
 	}
 
 	// ========================================================================
@@ -498,6 +525,12 @@ public class PetAdventureChestRoutine extends DelayedTask {
 
 	static LocalDateTime unverifiedStartRecheck(LocalDateTime now) {
 		return now.plusHours(CHEST_COMPLETION_HOURS);
+	}
+
+	/** A running adventure may still finish, so the row is checked again before the reset. */
+	static LocalDateTime absentRowRecheck(LocalDateTime now, LocalDateTime nextReset) {
+		LocalDateTime recheck = now.plusHours(CHEST_COMPLETION_HOURS);
+		return nextReset.isBefore(recheck) ? nextReset : recheck;
 	}
 
 	private boolean observeOnlyVisit() {
