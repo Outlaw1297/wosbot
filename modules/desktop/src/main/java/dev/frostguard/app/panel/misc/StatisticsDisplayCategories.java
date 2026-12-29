@@ -22,6 +22,7 @@ final class StatisticsDisplayCategories {
         COUNTER_CATEGORIES.put("Intel Journeys", "Intel & Exploration");
         COUNTER_CATEGORIES.put("Beast Attacks Sent", "Intel & Exploration");
         COUNTER_CATEGORIES.put("Mystery Shop Purchases", "Economy");
+        COUNTER_CATEGORIES.put("Labyrinth Shop Purchases", "Economy");
         COUNTER_CATEGORIES.put("Mystery Shop Free Claims", "Economy");
         COUNTER_CATEGORIES.put("Daily Refreshes Used", "Economy");
         COUNTER_CATEGORIES.put("Alliance Shop Purchases", "Economy");

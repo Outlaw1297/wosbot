@@ -155,6 +155,7 @@ public class TaskGanttOverviewController
         Map.entry("City Upgrade Furnace",           "Furn"),
         Map.entry("City Survivors",                 "Surv"),
         Map.entry("Shop Mystery",                   "Myst"),
+        Map.entry("Shop Labyrinth",                 "LabSh"),
         Map.entry("Chief Order: Rush Job",          "CoRush"),
         Map.entry("Chief Order: Urgent Mobilization", "CoMob"),
         Map.entry("Chief Order: Productivity Day",  "CoProd"),

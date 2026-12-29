@@ -207,6 +207,7 @@ public final class CommonGameAreas {
     private static final int SHOP_TAB_TAP_MARGIN = 10;
     private static final int SHOP_VIEWPORT_WIDTH = 720;
 
+    public static final AreaData SHOP_FOOTER = region(0, 1200, SHOP_VIEWPORT_WIDTH, 1280);
     public static final AreaData SHOP_LEFTMOST_TAB_OCR_AREA =
             region(SHOP_TAB_LEFT, SHOP_TAB_TOP,
                     SHOP_TAB_LEFT + SHOP_TAB_WIDTH, SHOP_TAB_TOP + SHOP_TAB_HEIGHT);

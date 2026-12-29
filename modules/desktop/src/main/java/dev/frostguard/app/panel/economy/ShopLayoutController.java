@@ -14,7 +14,7 @@ public class ShopLayoutController extends AbstractProfileController {
 	@FXML
 	private CheckBox checkBoxNomadicMerchant, checkBoxNomadicMerchantVip,
 			checkBoxBank, checkBoxMysteryShop, checkBoxMysteryShop50DiscountGear,
-			checkBoxMysteryShopShards;
+			checkBoxMysteryShopShards, checkBoxLabyrinthShop;
 
 	@FXML
 	private ComboBox<Integer> comboBoxBankDelay;
@@ -37,7 +37,8 @@ public class ShopLayoutController extends AbstractProfileController {
 			new ShopSwitch(checkBoxBank, ConfigurationKeyEnum.BOOL_BANK),
 			new ShopSwitch(checkBoxMysteryShop, ConfigurationKeyEnum.BOOL_MYSTERY_SHOP),
 			new ShopSwitch(checkBoxMysteryShop50DiscountGear, ConfigurationKeyEnum.BOOL_MYSTERY_SHOP_250_HERO_WIDGET),
-			new ShopSwitch(checkBoxMysteryShopShards, ConfigurationKeyEnum.BOOL_MYSTERY_SHOP_250_SHARD)
+			new ShopSwitch(checkBoxMysteryShopShards, ConfigurationKeyEnum.BOOL_MYSTERY_SHOP_250_SHARD),
+			new ShopSwitch(checkBoxLabyrinthShop, ConfigurationKeyEnum.BOOL_LABYRINTH_SHOP)
 		);
 	}
 

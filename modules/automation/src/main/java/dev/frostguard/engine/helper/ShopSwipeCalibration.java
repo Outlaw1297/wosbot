@@ -112,6 +112,10 @@ final class ShopSwipeCalibration {
             return new Gesture(to, from, durationMs, settleMs);
         }
 
+        Gesture lastingAtLeast(int minimumMs) {
+            return new Gesture(from, to, Math.max(durationMs, minimumMs), settleMs);
+        }
+
         String durationDescription() {
             return durationMs == 0 ? "default" : durationMs + "ms";
         }

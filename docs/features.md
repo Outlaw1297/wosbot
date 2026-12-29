@@ -40,6 +40,7 @@ the release notes for recent changes.
 - Alliance Tech contribution
 - Alliance Gifts and help requests
 - Alliance Shop purchasing priorities
+- Weekly Labyrinth Shop purchases
 - Nomadic Merchant processing
 - Gift Code Hub
 - Time-based and recurring reward collection
