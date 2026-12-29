@@ -40,6 +40,7 @@ import java.util.Map;
 import java.util.function.Consumer;
 import java.util.function.IntPredicate;
 import java.util.List;
+import java.util.Optional;
 
 public class IntelligenceRoutine extends DelayedTask {
 
@@ -100,7 +101,6 @@ private static final int INTEL_EXECUTE_BLUE_MIN_PIXELS = 800;
  */
 private static final int INTEL_EXECUTE_FULL_BUTTON_PIXELS = 8_000;
 private static final int INTEL_EXECUTE_COLOR_SAMPLES = 3;
-private static final int INTEL_CLAIM_GREEN_MIN_PIXELS = 800;
 private static final long INTEL_EXECUTE_ALL_SETTLE_MS = 5_000L;
 private static final int INTEL_BUTTON_LOOP_LIMIT = 6;
 /**
@@ -537,14 +537,15 @@ enum ExecuteAllState {
 private int redeemCompletedMissions() {
 		intelScreenHelper.ensureOnIntelScreen();
 		logInfo(routineLogIntelligenceLine("Scanning for completed missions to claim."));
-		if (!claimAllIsActive()) {
+		BufferedImage frame = captureIntelFrame("claim-all color");
+		AreaData fill = frame == null ? null : IntelClaimButton.activeFill(frame).orElse(null);
+		if (fill == null) {
 			logDebug(routineLogIntelligenceLine(
-					"Claim All is grey, so there is nothing to collect."));
+					"Claim All is not green, so there is nothing to collect."));
 			return 0;
 		}
 		ImageSearchResultData claimAll = locateClaimAllButton();
 		if (!claimAll.isFound()) {
-			AreaData fill = CommonGameAreas.INTEL_CLAIM_BUTTON_FILL;
 			claimAll = new ImageSearchResultData(true, new PointData(
 					(fill.topLeft().getX() + fill.bottomRight().getX()) / 2,
 					(fill.topLeft().getY() + fill.bottomRight().getY()) / 2),
@@ -570,14 +571,10 @@ private ClaimRead readClaimAll() {
 		if (frame == null) {
 			return ClaimRead.UNKNOWN;
 		}
-		int green = countPixels(frame, CommonGameAreas.INTEL_CLAIM_BUTTON_FILL, GameColors::isIntelClaimGreen);
-		int grey = countPixels(frame, CommonGameAreas.INTEL_CLAIM_BUTTON_FILL, GameColors::isIntelExecuteGrey);
+		Optional<AreaData> fill = IntelClaimButton.activeFill(frame);
 		logDebug(routineLogIntelligenceLine(
-				"Intel Claim All colors green=" + green + " grey=" + grey));
-		if (green >= INTEL_CLAIM_GREEN_MIN_PIXELS && green > grey) {
-			return ClaimRead.ACTIVE;
-		}
-		return ClaimRead.INACTIVE;
+				"Intel Claim All green fill: " + fill.map(AreaData::toString).orElse("none")));
+		return fill.isPresent() ? ClaimRead.ACTIVE : ClaimRead.INACTIVE;
 	}
 
 private ImageSearchResultData locateClaimAllButton() {
@@ -854,7 +851,7 @@ private BufferedImage captureIntelFrame(String context) {
 		}
 	}
 
-private int countPixels(BufferedImage image, AreaData area, IntPredicate matcher) {
+static int countPixels(BufferedImage image, AreaData area, IntPredicate matcher) {
 		int count = 0;
 		int x1 = Math.max(0, area.topLeft().getX());
 		int y1 = Math.max(0, area.topLeft().getY());

@@ -11,6 +11,8 @@ import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 
 import dev.frostguard.api.configs.TemplatesEnum;
+import dev.frostguard.api.domain.AreaData;
+import dev.frostguard.api.domain.ImageSearchResultData;
 import dev.frostguard.engine.nav.CommonGameAreas;
 import dev.frostguard.vision.match.OpenCvPatternLocator;
 
@@ -32,6 +34,19 @@ class IntelClaimAllFrameTest {
     }
 
     @Test
+    void theLabelOfTheWideButtonIsFoundInsideTheButton() throws IOException {
+        AreaData fill = CommonGameAreas.INTEL_CLAIM_WIDE_BUTTON_FILL;
+        AreaData search = CommonGameAreas.INTEL_CLAIM_ALL_AREA;
+
+        ImageSearchResultData label = OpenCvPatternLocator.locatePattern(resource("intel-wide-claim-all-20261229.png"),
+                TemplatesEnum.INTEL_CLAIM_ALL, search.topLeft(), search.bottomRight(), 88);
+
+        assertTrue(label.isFound());
+        assertTrue(label.getPoint().getX() > fill.topLeft().getX() && label.getPoint().getX() < fill.bottomRight().getX());
+        assertTrue(label.getPoint().getY() > fill.topLeft().getY() && label.getPoint().getY() < fill.bottomRight().getY());
+    }
+
+    @Test
     void detectsDualBottomButtonsOnModernIntelMap() throws IOException {
         assertTrue(matches(TemplatesEnum.INTEL_CLAIM_ALL_DUAL, "intel-dual-buttons-20261104.png",
                 CommonGameAreas.INTEL_CLAIM_ALL_AREA, 88));
@@ -50,7 +65,7 @@ class IntelClaimAllFrameTest {
     private boolean matches(
             TemplatesEnum template,
             String fixture,
-            dev.frostguard.api.domain.AreaData area,
+            AreaData area,
             double threshold) throws IOException {
         return OpenCvPatternLocator.locatePattern(resource(fixture), template,
                 area.topLeft(), area.bottomRight(), threshold).isFound();

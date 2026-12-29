@@ -62,6 +62,11 @@ When Claim All is still green after its tap, it is tapped once more before
 completed markers are collected individually. Only a Claim All that remains
 green after that fallback is a warning.
 
+Accounts without `Execute All` (seen at furnace 16 on 2026-12-29) show one wide
+`Claim All (n)` in the middle instead. It counts as active only when most of its
+own area is green, because that area overlaps both buttons of the dual layout.
+How it looks with nothing to claim has not been captured.
+
 Hero's Journey polls for the shared Exploration victory or defeat templates
 after Fight. Live logs show the result settling several seconds after Fight,
 so the routine waits four seconds before polling once per second (bounded at

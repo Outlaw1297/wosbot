@@ -132,6 +132,8 @@ public final class CommonGameAreas {
     public static final AreaData INTEL_CLAIM_ALL_AREA                 = region(180, 1050, 710, 1250);
     // The right-hand Claim All fill. Grey means the count is zero and the button stays visible.
     public static final AreaData INTEL_CLAIM_BUTTON_FILL             = region(390, 1140, 660, 1235);
+    // Accounts without Execute All show one wide Claim All in the middle (furnace 16, 2026-12-29).
+    public static final AreaData INTEL_CLAIM_WIDE_BUTTON_FILL        = region(215, 1165, 505, 1240);
 
     // Furnace detail entry, distinct from the final building confirmation dialog.
     // Idle orange-Upgrade layouts put the title near y=706. Busy "Upgrading"
