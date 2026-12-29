@@ -76,6 +76,15 @@ public final class CommonGameAreas {
     // English "Tap anywhere to exit" hints are rendered in this lower strip on result overlays.
     public static final AreaData STARTUP_EXIT_HINT_OCR_AREA = region(0, 1160, 719, 1279);
     public static final AreaData STARTUP_EXIT_HINT_TAP_AREA = region(180, 1160, 540, 1279);
+    /** "Skip" pill on story scenes; it was centred at (631, 95) in every saved frame (720×1280). */
+    public static final AreaData STARTUP_STORY_SKIP_AREA = region(537, 44, 715, 140);
+    // Newest message of a chat-style story scene (720×1280). The bubble area is the part shared by
+    // left- and right-hand speakers; the name plate sits on the speaker's side only.
+    public static final AreaData STARTUP_CHAT_BUBBLE_AREA = region(255, 1022, 600, 1145);
+    public static final AreaData STARTUP_CHAT_BELOW_BUBBLE_AREA = region(255, 1156, 555, 1172);
+    public static final AreaData STARTUP_CHAT_LEFT_NAME_AREA = region(45, 1140, 175, 1170);
+    public static final AreaData STARTUP_CHAT_RIGHT_NAME_AREA = region(565, 1140, 695, 1170);
+    public static final AreaData STARTUP_CHAT_ADVANCE_TAP_AREA = region(280, 1040, 540, 1130);
     /** Frontier / Tundra path signs on the trek hub (720×1280). */
     public static final AreaData STARTUP_TREK_HUB_OCR_AREA = region(80, 320, 640, 720);
     // First-visit Alliance Championship overlay on 720x1280. The white

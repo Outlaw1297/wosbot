@@ -27,6 +27,24 @@ Initialization distinguishes startup blockers before attempting recovery:
   inside the measured area `(540, 20)`–`(719, 280)`. Offer text, artwork, price, and currency are
   not used as evidence. Frostguard taps the matched control rather than sending
   a generic Back action.
+- A story scene (a survivor such as Bill or Sean talking over the city) is
+  skipped at most five times per initialization, only when the `Skip` pill
+  matches inside `(537, 44)`–`(715, 140)`. The scene hides every home anchor,
+  ignores Android Back, and returns on each launch, so an unskipped scene
+  blocked three profiles for seven hours on 22 December 2026. The existing
+  tutorial Skip template scored 99.3–99.8% on all 50 saved scene frames and at
+  most 44% on the other saved startup frames. The Arena of Expedition handler
+  runs first and keeps its own Skip step. What follows a tapped Skip has not
+  been captured yet, so the tap never counts as startup success. Dialogs left
+  to the operator ([event dialogs](event-dialogs.md)) are never skipped.
+- A chat-style story scene (survivors exchanging messages in white bubbles) has
+  no `Skip`, ignores Android Back, and restarts on each launch. It blocked the
+  two profiles sharing an emulator for over three hours on 22 December 2026.
+  Frostguard taps the newest bubble, at most twelve times per initialization and
+  only while a fresh frame shows the bubble plus one blue name plate. That
+  layout matched all 27 scene frames and none of 851 other saved frames; the
+  names and text are not used. The scene had four messages and ended on home
+  with a pointing hand at the Wish Station, which did not block startup.
 - An English Trek result overlay is dismissed at most three times only after OCR
   of the lower `(0, 1160)`–`(719, 1279)` band normalizes to ordered whole words
   `tap` then `exit`; `anywhere` is optional. Frostguard taps the lower-centre
