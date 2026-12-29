@@ -1,6 +1,7 @@
 package dev.frostguard.engine.schedule;
 
 import java.time.Clock;
+import java.time.Duration;
 import java.time.LocalDateTime;
 import java.time.ZoneId;
 import java.util.Comparator;
@@ -110,6 +111,22 @@ public final class BearTrapTurns {
 
     public static boolean ownRallyOut(AccountDescriptor profile) {
         return order(profile).ownRallyOut(profile.getId(), clock.instant());
+    }
+
+    public static Duration untilOwnRallyBack(AccountDescriptor profile) {
+        return order(profile).untilRallyBack(profile.getId(), clock.instant());
+    }
+
+    /** Time until another account can call its next rally, or empty when no other account calls any. */
+    public static Optional<Duration> untilPeerCanCall(AccountDescriptor profile) {
+        BearTrapTurnOrder order = order(profile);
+        List<Long> callers = ids(readyAccounts(profile.getEmulatorNumber()).stream()
+                .filter(account -> flag(account, ConfigurationKeyEnum.BEAR_TRAP_CALL_RALLY_BOOL))
+                .toList());
+        return peers(profile).stream()
+                .filter(callers::contains)
+                .map(other -> order.untilRallyBack(other, clock.instant()))
+                .min(Comparator.naturalOrder());
     }
 
     /** True once per event for an account that took part in it. */

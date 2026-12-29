@@ -18,7 +18,7 @@ final class BearTrapTurnOrder {
     /** Of 202 direct switches measured in December 2026 the slowest took 90 seconds. */
     static final Duration SIGN_IN_LIMIT = Duration.ofSeconds(180);
     /** Upper bound for a turn that no longer reports back; a healthy turn ends itself earlier. */
-    static final Duration TURN_LIMIT = Duration.ofSeconds(150);
+    static final Duration TURN_LIMIT = Duration.ofSeconds(210);
     static final Duration PREPARATION_LIMIT = Duration.ofMinutes(6);
     static final int MAX_MISSED_SIGN_INS = 2;
 
@@ -97,8 +97,13 @@ final class BearTrapTurnOrder {
     }
 
     synchronized boolean ownRallyOut(long account, Instant now) {
+        return !untilRallyBack(account, now).isZero();
+    }
+
+    /** Zero when no rally is known to be out, so the account could call one now. */
+    synchronized Duration untilRallyBack(long account, Instant now) {
         Instant backAt = rallyBackAt.get(account);
-        return backAt != null && now.isBefore(backAt);
+        return backAt != null && now.isBefore(backAt) ? Duration.between(now, backAt) : Duration.ZERO;
     }
 
     /** Reports once whether the account took part, so that its other tasks are resumed once. */

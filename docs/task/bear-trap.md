@@ -20,8 +20,13 @@ preparation until the end.
 - Each account prepares once before the trap opens, highest profile priority
   first. After that they alternate. A visit calls an own rally when the last one
   is back, joins open rallies, and ends when no march is free, two checks find
-  nothing to join, or 90 seconds have passed. There is no switch in the last 90
+  nothing to join, or 90 seconds have passed. One empty check is enough when the
+  other account can call within 45 seconds. There is no switch in the last 90
   seconds.
+- An account keeps its turn when its own rally is home within 110 seconds, about
+  the time to switch there and back, unless the other account can call sooner.
+  It goes to the trap 18 seconds ahead and calls as soon as the rally is home.
+  No own rally is called in the last 345 seconds; it would not reach the trap.
 - Rallies and marches continue in the game while an account is signed out
   (confirmed by the operator on 2026-12-26). The own rally's return time is kept
   in memory between visits. After a restart of the bot it is unknown, and the
@@ -31,13 +36,17 @@ preparation until the end.
   loses its turn after 180 seconds, and the game is closed before the next
   account starts. After two missed sign-ins the account sits out the rest of the
   trap unless it is the only one left. A turn that stops reporting is taken away
-  after 150 seconds.
+  after 210 seconds.
 - Paused accounts and accounts outside their active hours are skipped.
 - The marker that a trap is running cannot start or interrupt a turn. Turns
   follow the configured schedule only.
 
-Unverified: turns have been simulated, not run in a live trap. A failed own
-rally saves a frame under `logs/snapshot/beartrap/`.
+Live on 2026-12-28 (account logs): both accounts recalled, prepared, and
+alternated for the whole trap, each calling four rallies and sending four joins.
+The next call came 6:15 to 6:36 after the last one, although the rally was home
+after 5:41 to 5:49. Waiting for the own rally was added for that; it has been
+simulated with the step times of that log, not run live. A failed own rally
+saves a frame under `logs/snapshot/beartrap/`.
 
 ## Joining
 
