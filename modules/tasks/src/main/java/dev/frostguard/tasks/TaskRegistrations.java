@@ -113,6 +113,7 @@ public class TaskRegistrations {
             case ALLIANCE_CHESTS -> new AllianceChestRoutine(profile, type);
             case ALLIANCE_TRIUMPH -> new TriumphRoutine(profile, type);
             case ALLIANCE_MOBILIZATION -> new AllianceMobilizationRoutine(profile, type);
+            case ALLIANCE_MOBILIZATION_REFRESH -> new SharedMissionRefreshRoutine(profile, type);
             case ALLIANCE_CHAMPIONSHIP -> new AllianceChampionshipRoutine(profile, type);
 
             // Events

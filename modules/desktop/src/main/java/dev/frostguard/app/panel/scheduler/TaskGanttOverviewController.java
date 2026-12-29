@@ -142,6 +142,7 @@ public class TaskGanttOverviewController
         Map.entry("Alliance Chests",                "AlCh"),
         Map.entry("Alliance Triumph",               "AlTri"),
         Map.entry("Alliance Mobilization",          "AlMob"),
+        Map.entry("Alliance Mobilization Refresh",  "AlRef"),
         Map.entry("Alliance Shop",                  "AlShp"),
         Map.entry("Alliance Championship",          "AlChmp"),
         Map.entry("Bear Trap Event",                "Bear"),

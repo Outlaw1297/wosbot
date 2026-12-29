@@ -105,6 +105,47 @@
                     </VBox>
                 </VBox>
 
+                <!-- Shared board, for R4 and R5; independent of the switch above -->
+                <VBox styleClass="content-card">
+                    <HBox alignment="CENTER_LEFT" maxWidth="Infinity" styleClass="header-green">
+                        <CheckBox fx:id="refreshSharedCheck" mnemonicParsing="false"
+                                  style="-fx-font-weight: bold;" text="Refresh Alliance Tasks (R4/R5)" />
+                    </HBox>
+                    <VBox spacing="10" styleClass="task-section-inner">
+                        <Label styleClass="task-card-description"
+                               text="Select the shared tasks to refresh away for the whole alliance. Works without Enable Alliance Mobilization, uses no attempts, and never accepts a task."
+                               wrapText="true" />
+                        <Separator style="-fx-opacity: 0.25;" />
+
+                        <FlowPane hgap="20" vgap="10" alignment="CENTER_LEFT">
+                            <CheckBox fx:id="refreshSpeedupsCheck" mnemonicParsing="false"
+                                      text="All speedups" />
+                            <CheckBox fx:id="refreshGemsCheck" mnemonicParsing="false"
+                                      text="Use gems" />
+                            <CheckBox fx:id="refreshPurchasesCheck" mnemonicParsing="false"
+                                      text="Purchases and packs" />
+                            <CheckBox fx:id="refreshChiefGearCheck" mnemonicParsing="false"
+                                      text="Chief gear and charms" />
+                            <CheckBox fx:id="refreshHeroGearCheck" mnemonicParsing="false"
+                                      text="Hero gear" />
+                            <CheckBox fx:id="refreshHeroShardsCheck" mnemonicParsing="false"
+                                      text="Hero shards" />
+                            <CheckBox fx:id="refreshFireCrystalsCheck" mnemonicParsing="false"
+                                      text="Fire crystals" />
+                            <CheckBox fx:id="refreshPetsCheck" mnemonicParsing="false"
+                                      text="Pets" />
+                            <CheckBox fx:id="refreshTroopTrainingCheck" mnemonicParsing="false"
+                                      text="Troop training" />
+                            <CheckBox fx:id="refreshGatheringCheck" mnemonicParsing="false"
+                                      text="Gathering" />
+                            <CheckBox fx:id="refreshBeastsCheck" mnemonicParsing="false"
+                                      text="Beasts" />
+                            <CheckBox fx:id="refreshPolarTerrorCheck" mnemonicParsing="false"
+                                      text="Polar Terror" />
+                        </FlowPane>
+                    </VBox>
+                </VBox>
+
             </VBox>
         </ScrollPane>
     </center>
