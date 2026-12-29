@@ -26,6 +26,7 @@ final class StatisticsDisplayCategories {
         COUNTER_CATEGORIES.put("Mystery Shop Free Claims", "Economy");
         COUNTER_CATEGORIES.put("Daily Refreshes Used", "Economy");
         COUNTER_CATEGORIES.put("Alliance Shop Purchases", "Economy");
+        COUNTER_CATEGORIES.put("Shared Mobilization Tasks Refreshed", "Utility");
         COUNTER_CATEGORIES.put("Gather Marches Deployed", "Economy");
         COUNTER_CATEGORIES.put("Nomadic Merchant Free Resources Claimed", "Economy");
         COUNTER_CATEGORIES.put("Nomadic Merchant VIP Points Purchased", "Economy");

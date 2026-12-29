@@ -66,6 +66,22 @@ public class MobilizationLayoutController extends AbstractProfileController {
     private CheckBox useGemsBottomCheck;
 
     @FXML
+    private CheckBox refreshSharedCheck;
+    @FXML
+    private CheckBox refreshSpeedupsCheck,
+            refreshGemsCheck,
+            refreshPurchasesCheck,
+            refreshChiefGearCheck,
+            refreshHeroGearCheck,
+            refreshHeroShardsCheck,
+            refreshFireCrystalsCheck,
+            refreshPetsCheck,
+            refreshTroopTrainingCheck,
+            refreshGatheringCheck,
+            refreshBeastsCheck,
+            refreshPolarTerrorCheck;
+
+    @FXML
     private void initialize() {
         checkBoxMappings.put(checkBoxAllianceMobilization, ConfigurationKeyEnum.ALLIANCE_MOBILIZATION_BOOL);
         checkBoxMappings.putAll(mobilizationTaskMappings());
@@ -73,6 +89,12 @@ public class MobilizationLayoutController extends AbstractProfileController {
         textFieldMappings.put(minimumPoints120Field, ConfigurationKeyEnum.ALLIANCE_MOBILIZATION_MINIMUM_POINTS_120_INT);
         comboBoxMappings.put(rewardsPercentageCombo, ConfigurationKeyEnum.ALLIANCE_MOBILIZATION_REWARDS_PERCENTAGE_STRING);
         bindTaskControlsToMasterSwitch();
+        // Added after the binding above: the shared board has its own switch.
+        checkBoxMappings.put(refreshSharedCheck, ConfigurationKeyEnum.MOBILIZATION_REFRESH_SHARED_BOOL);
+        sharedRefreshMappings().forEach((checkBox, key) -> {
+            checkBoxMappings.put(checkBox, key);
+            checkBox.disableProperty().bind(refreshSharedCheck.selectedProperty().not());
+        });
         initializeChangeEvents();
     }
 
@@ -99,6 +121,23 @@ public class MobilizationLayoutController extends AbstractProfileController {
             Map.entry(advancedWildMarksCheck, ConfigurationKeyEnum.ALLIANCE_MOBILIZATION_ADVANCED_WILD_MARKS_BOOL),
             Map.entry(autoAcceptCheck, ConfigurationKeyEnum.ALLIANCE_MOBILIZATION_AUTO_ACCEPT_BOOL),
             Map.entry(useGemsBottomCheck, ConfigurationKeyEnum.ALLIANCE_MOBILIZATION_USE_GEMS_FOR_ACCEPT_BOOL)
+        );
+    }
+
+    private Map<CheckBox, ConfigurationKeyEnum> sharedRefreshMappings() {
+        return Map.ofEntries(
+            Map.entry(refreshSpeedupsCheck, ConfigurationKeyEnum.MOBILIZATION_REFRESH_SPEEDUPS_BOOL),
+            Map.entry(refreshGemsCheck, ConfigurationKeyEnum.MOBILIZATION_REFRESH_GEMS_BOOL),
+            Map.entry(refreshPurchasesCheck, ConfigurationKeyEnum.MOBILIZATION_REFRESH_PURCHASES_BOOL),
+            Map.entry(refreshChiefGearCheck, ConfigurationKeyEnum.MOBILIZATION_REFRESH_CHIEF_GEAR_BOOL),
+            Map.entry(refreshHeroGearCheck, ConfigurationKeyEnum.MOBILIZATION_REFRESH_HERO_GEAR_BOOL),
+            Map.entry(refreshHeroShardsCheck, ConfigurationKeyEnum.MOBILIZATION_REFRESH_HERO_SHARDS_BOOL),
+            Map.entry(refreshFireCrystalsCheck, ConfigurationKeyEnum.MOBILIZATION_REFRESH_FIRE_CRYSTALS_BOOL),
+            Map.entry(refreshPetsCheck, ConfigurationKeyEnum.MOBILIZATION_REFRESH_PETS_BOOL),
+            Map.entry(refreshTroopTrainingCheck, ConfigurationKeyEnum.MOBILIZATION_REFRESH_TROOP_TRAINING_BOOL),
+            Map.entry(refreshGatheringCheck, ConfigurationKeyEnum.MOBILIZATION_REFRESH_GATHERING_BOOL),
+            Map.entry(refreshBeastsCheck, ConfigurationKeyEnum.MOBILIZATION_REFRESH_BEASTS_BOOL),
+            Map.entry(refreshPolarTerrorCheck, ConfigurationKeyEnum.MOBILIZATION_REFRESH_POLAR_TERROR_BOOL)
         );
     }
 

@@ -15,6 +15,7 @@ the release notes for recent changes.
 - Tundra Truck processing
 - Alliance Championship configuration
 - Alliance Mobilization tasks
+- Refreshing unwanted shared Alliance Mobilization tasks (R4 or R5)
 
 ## City progression
 

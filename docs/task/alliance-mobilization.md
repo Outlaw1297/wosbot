@@ -31,3 +31,35 @@ minutes; a slot used up for the day counts down to the daily reset.
 
 After the event, the `Rankings Display` screen has no attempts counter. The
 routine waits for that display to end.
+
+## Shared Tasks (R4 And R5)
+
+"Alliance Mobilization Refresh" is a separate task because it does not depend on
+the character's own attempts. It is off by default and does nothing until task
+groups are selected. Evidence comes from live frames of 2026-12-26.
+
+- The board holds 15 shared tasks in three columns and scrolls below the two
+  personal cards. A task that a member accepted shows a name instead of points,
+  so it is never opened. A rejected slot shows a countdown.
+- Only the popup titled "Open Mission" is shared; personal tasks say "Exclusive
+  Mission". Below R4 the popup has Accept but no "Refresh mission", and Accept
+  then sits in the middle, so buttons are matched and never tapped by position.
+- The description decides the group. Icons are used only to skip a task whose
+  description was already read and kept.
+- Rejecting is free and does not use attempts or vouchers. The confirmation must
+  contain "Reject this mission" and "30mins" and must not mention gems. It is read
+  in full colour, because isolating the text colour hides the highlighted words.
+- A replacement appears after 30 minutes, so the board is read every 31 minutes
+  while the event runs. The replacement can be another unwanted task.
+
+The board is also left alone while the final rankings are shown; the next visit
+follows their countdown.
+
+The wording of chief charm, fire crystal and pet tasks has not been seen; their
+groups use the expected words. An unknown description stays on the board, with
+an `unknown-task` frame in `sharedmissionrefresh`.
+
+The strip walk missed the tab once while the event was running (2026-12-26), so
+this task looks again after five minutes and rests until the daily reset only
+after three misses in a row. Each miss keeps a `tab-not-found` frame. A search
+that stopped early is not a miss: it is retried and never rests until the reset.
