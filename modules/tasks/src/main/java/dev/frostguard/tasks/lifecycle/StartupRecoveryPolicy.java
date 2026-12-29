@@ -11,6 +11,9 @@ final class StartupRecoveryPolicy {
     /** Chief Profile blocked by an overlay or unreadable OCR; yield the slot briefly. */
     static final Duration CHARACTER_VERIFY_COOLDOWN = Duration.ofMinutes(5);
     static final int CHARACTER_VERIFY_ATTEMPTS = 3;
+    /** Same-named characters on one login can each cost one switch before the right ID is found. */
+    static final int MAX_CHARACTER_SWITCHES = 3;
+    static final Duration CHARACTER_NOT_FOUND_COOLDOWN = Duration.ofMinutes(15);
     /**
      * Healthy MuMu boots on the reference PC reported running 11-47 s after one launch
      * (17 Dec 2026). Resending the launch every poll did nothing while MuMu stayed in

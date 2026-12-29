@@ -2,8 +2,12 @@ package dev.frostguard.engine.helper;
 
 import java.time.Instant;
 import java.util.ArrayList;
+import java.util.Collection;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
+import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
@@ -53,6 +57,12 @@ public class CharacterSwitchHelper {
     private static final Pattern SERVER_NUMBER_PATTERN =
             Pattern.compile("(?i)server\\s*#?\\s*(\\d{3,5})");
 
+    /**
+     * Names, with their tag, of characters that share a configured name but not its ID, by
+     * configured ID. Kept across visits so that the next switch tries the other row first.
+     */
+    private static final Map<String, Set<String>> NAMESAKES = new ConcurrentHashMap<>();
+
     private final EmulatorController emu;
     private final String dev;
     private final TapInteractionService taps;
@@ -62,6 +72,7 @@ public class CharacterSwitchHelper {
     private final AccountDescriptor profile;
     private boolean lastSwitchRequiredReload;
     private boolean lastVerifyUnreadable;
+    private boolean activeCharacterIsAnother;
     private ImageSearchResultData readySettingsHit;
 
     public CharacterSwitchHelper(EmulatorController emuManager, String emulatorNumber, AccountDescriptor profile) {
@@ -91,6 +102,7 @@ public class CharacterSwitchHelper {
 
     public boolean verifyCurrentCharacter(AccountDescriptor p) {
         lastVerifyUnreadable = false;
+        activeCharacterIsAnother = false;
         String wantName = p.getCharacterName(), wantId = p.getCharacterId();
         if (blank(wantName) && blank(wantId)) { log.debug("No character config, skipping"); return true; }
         log.info("Verifying character: name='" + wantName + "' id='" + wantId + "'");
@@ -115,6 +127,12 @@ public class CharacterSwitchHelper {
             log.info("Char verified OK from Chief Profile");
             emu.pressBack(dev);
             return true;
+        }
+        activeCharacterIsAnother = !blank(wantId) && !blank(live.id());
+        if (activeCharacterIsAnother && namesMatch(live.name(), wantName)) {
+            log.warn("Another character shares the name '" + wantName + "': live='" + live.name() + "' id='"
+                    + live.id() + "' wanted id='" + wantId + "'");
+            NAMESAKES.computeIfAbsent(wantId, id -> ConcurrentHashMap.newKeySet()).add(normalizeName(live.name()));
         }
         log.info("Char mismatch; live='" + live.name() + "' wanted='" + wantName
                 + "'; leaving Chief Profile open for switch");
@@ -204,7 +222,7 @@ public class CharacterSwitchHelper {
             }
 
             // Roster OCR already matched the target; Chief Profile OCR confirms when readable.
-            if (checkmarkAt(hit.getPoint())) {
+            if (!activeCharacterIsAnother && checkmarkAt(hit.getPoint())) {
                 log.info("Roster shows already active — confirming from Chief Profile");
                 return confirmAlreadyActiveFromChiefProfile(p, true);
             }
@@ -220,8 +238,8 @@ public class CharacterSwitchHelper {
             log.warn("Confirm failed, canceling");
             cancelSwitch();
         }
-        log.error("Character not found after " + ROSTER_SCAN_PASSES + " passes — closing emulator");
-        emu.closeEmulator(dev); return false;
+        log.error("Character not found after " + ROSTER_SCAN_PASSES + " passes");
+        return false;
     }
 
     // --- Roster scanning (merged active + inactive search) ---
@@ -244,6 +262,10 @@ public class CharacterSwitchHelper {
         }
         log.debug(hits.size() + " furnace indicators found");
 
+        Set<String> namesakes = blank(profile.getCharacterId())
+                ? Set.of() : NAMESAKES.getOrDefault(profile.getCharacterId(), Set.of());
+        ImageSearchResultData best = null;
+        int bestDistance = -1;
         for (ImageSearchResultData h : hits) {
             PointData fp = h.getPoint();
             String name = ocr.attemptRecognition(
@@ -270,10 +292,34 @@ public class CharacterSwitchHelper {
                         + gotAlliance + "' want='" + wantAlliance + "'");
                 continue;
             }
+            if (activeCharacterIsAnother && checkmarkAt(fp)) {
+                log.info("Roster name matched '" + name + "' but rejected: it is active and has another ID");
+                continue;
+            }
             log.info("Found: '" + name + "' server='" + gotServer + "' alliance='" + gotAlliance + "'");
-            return h;
+            if (namesakes.isEmpty()) {
+                return h;
+            }
+            int distance = distanceFromNamesakes(name, namesakes);
+            if (distance > bestDistance) {
+                best = h;
+                bestDistance = distance;
+            }
         }
-        return null;
+        if (best != null) {
+            log.info("Picking the row least like the known namesakes " + namesakes + "; distance=" + bestDistance);
+        }
+        return best;
+    }
+
+    /**
+     * How far a roster row reads from the closest known namesake. Case counts because two
+     * alliances can differ only in case, such as {@code [ABC]} and {@code [abc]}. This only
+     * orders the rows; the ID on Chief Profile decides.
+     */
+    static int distanceFromNamesakes(String rosterName, Collection<String> namesakes) {
+        String row = normalizeName(rosterName);
+        return namesakes.stream().mapToInt(namesake -> levenshtein(row, namesake)).min().orElse(0);
     }
 
     /**
@@ -515,9 +561,11 @@ public class CharacterSwitchHelper {
         if (!needId && !needName) {
             return true;
         }
-        boolean idMatched = needId && idsMatch(live.id(), wantId);
-        boolean nameMatched = needName && !blank(live.name()) && namesMatch(live.name(), wantName);
-        return idMatched || nameMatched;
+        // Characters on one login can share a name and a state, so a readable ID decides alone.
+        if (needId && !blank(live.id())) {
+            return idsMatch(live.id(), wantId);
+        }
+        return needName && !blank(live.name()) && namesMatch(live.name(), wantName);
     }
 
     // The ID row's copy icon is often read as one extra trailing digit.
