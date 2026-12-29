@@ -111,7 +111,7 @@ class MuMuForceStopTest {
 
         private RecordingMuMu(Optional<String> processes) {
             super("C:/missing-mumu/shell", MuMuHostWatchdog.forWindows(), new MuMuInstanceProcesses(() -> processes),
-                    MuMuRelaunchPause.realTime());
+                    MuMuRelaunchPause.realTime(), NoFreezeRecorder.create());
         }
 
         @Override

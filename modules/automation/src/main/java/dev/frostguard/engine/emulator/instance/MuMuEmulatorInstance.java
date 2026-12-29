@@ -2,6 +2,7 @@ package dev.frostguard.engine.emulator.instance;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import dev.frostguard.api.runtime.WorkspacePaths;
 import dev.frostguard.engine.emulator.BoundedProcessRunner;
 import dev.frostguard.engine.emulator.EmulatorInstance;
 import org.slf4j.Logger;
@@ -10,6 +11,7 @@ import org.slf4j.LoggerFactory;
 import java.io.IOException;
 import java.nio.file.Path;
 import java.nio.file.Paths;
+import java.time.Clock;
 import java.time.Duration;
 import java.util.List;
 import java.util.Locale;
@@ -55,18 +57,27 @@ public class MuMuEmulatorInstance extends EmulatorInstance {
     private final MuMuHostWatchdog hostWatchdog;
     private final MuMuInstanceProcesses instanceProcesses;
     private final MuMuRelaunchPause relaunchPause;
+    private final MuMuFreezeRecorder freezeRecorder;
 
     public MuMuEmulatorInstance(String executablePath) {
         this(executablePath, MuMuHostWatchdog.forWindows(), MuMuInstanceProcesses.forWindows(),
-                MuMuRelaunchPause.realTime());
+                MuMuRelaunchPause.realTime(), freezeRecorder(executablePath));
     }
 
     MuMuEmulatorInstance(String executablePath, MuMuHostWatchdog hostWatchdog,
-            MuMuInstanceProcesses instanceProcesses, MuMuRelaunchPause relaunchPause) {
+            MuMuInstanceProcesses instanceProcesses, MuMuRelaunchPause relaunchPause,
+            MuMuFreezeRecorder freezeRecorder) {
         super(executablePath);
         this.hostWatchdog = hostWatchdog;
         this.instanceProcesses = instanceProcesses;
         this.relaunchPause = relaunchPause;
+        this.freezeRecorder = freezeRecorder;
+    }
+
+    private static MuMuFreezeRecorder freezeRecorder(String executablePath) {
+        return new MuMuFreezeRecorder(Paths.get(executablePath).toAbsolutePath().getParent(),
+                () -> WorkspacePaths.current().logs().resolve("emulator-freeze"),
+                MuMuInstanceProcesses.forWindows(), WindowsThreadDump::write, Clock.systemUTC());
     }
 
     /**
@@ -87,11 +98,13 @@ public class MuMuEmulatorInstance extends EmulatorInstance {
             hostWatchdog.beforeLaunch(identifier);
             executeManagerAction(identifier, "launch_player");
         }
+        freezeRecorder.launched(identifier);
         log.info("Launch requested for MuMu instance {}", identifier);
     }
 
     @Override
     public void closeEmulator(String identifier) {
+        freezeRecorder.awaitRecording();
         executeManagerAction(identifier, "shutdown_player");
         relaunchPause.closed(identifier);
         log.info("Shutdown requested for MuMu instance {}", identifier);
@@ -128,6 +141,7 @@ public class MuMuEmulatorInstance extends EmulatorInstance {
      */
     @Override
     protected boolean forceStopEmulator(String identifier) {
+        freezeRecorder.awaitRecording();
         boolean stopped = closeInstanceProcesses(identifier);
         relaunchPause.closed(identifier);
         return stopped;
@@ -232,6 +246,11 @@ public class MuMuEmulatorInstance extends EmulatorInstance {
         int slash = Math.max(command.lastIndexOf('\\'), command.lastIndexOf('/'));
         String name = command.substring(slash + 1).trim().toLowerCase(Locale.ROOT);
         return INSTANCE_PROCESS_NAMES.contains(name);
+    }
+
+    @Override
+    protected void onInstanceHung(String identifier, String detail) {
+        freezeRecorder.record(identifier, detail);
     }
 
     // ── internal helpers ─────────────────────────────────────────────
