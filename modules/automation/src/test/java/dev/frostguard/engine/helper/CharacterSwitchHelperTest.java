@@ -4,6 +4,8 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import java.util.Set;
+
 import org.junit.jupiter.api.Test;
 
 import dev.frostguard.api.domain.PointData;
@@ -118,6 +120,31 @@ class CharacterSwitchHelperTest {
                 new CharacterSwitchHelper.LiveCharacter("[REX]Earl Grey", "230865030"),
                 "Lil Mike",
                 "238828937"));
+    }
+
+    @Test
+    void aReadableIdDecidesWhenTwoCharactersShareAName() {
+        var namesake = new CharacterSwitchHelper.LiveCharacter("[ABC ]Wolfy", "1111111116");
+        var configured = new CharacterSwitchHelper.LiveCharacter("[abc]Wolfy", "2222222226");
+        var unreadId = new CharacterSwitchHelper.LiveCharacter("[abc]Wolfy", null);
+
+        assertFalse(CharacterSwitchHelper.identityMatches(namesake, "Wolfy", "222222222"));
+        assertTrue(CharacterSwitchHelper.identityMatches(configured, "Wolfy", "222222222"));
+        assertTrue(CharacterSwitchHelper.identityMatches(unreadId, "Wolfy", "222222222"));
+        assertTrue(CharacterSwitchHelper.identityMatches(namesake, "Wolfy", null));
+    }
+
+    @Test
+    void aKnownNamesakesRowIsTriedLast() {
+        // Shapes of the roster reads from 22 to 28 Dec 2026, with the names replaced. The namesake
+        // is stored the way Chief Profile showed it.
+        var namesakes = Set.of(CharacterSwitchHelper.normalizeName("[ABC ]Wolfy"));
+        int configured = CharacterSwitchHelper.distanceFromNamesakes("[abc]Wolfy", namesakes);
+
+        for (String read : new String[] {
+                "[A BC Wolfy", "[ABC Wolfy", "IA BC Wolfy", "fIA BC Wolfy", "[ABCWolfy", "t [ABC Wolfy"}) {
+            assertTrue(CharacterSwitchHelper.distanceFromNamesakes(read, namesakes) < configured, read);
+        }
     }
 
     @Test

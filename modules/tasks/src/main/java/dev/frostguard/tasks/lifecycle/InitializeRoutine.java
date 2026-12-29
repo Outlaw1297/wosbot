@@ -1676,6 +1676,29 @@ public class InitializeRoutine extends DelayedTask {
 			return true; // Continue with initialization
 		}
 
+		CharacterSignIn.Outcome outcome = CharacterSignIn.run(new CharacterSignIn.Steps() {
+			@Override
+			public CharacterSignIn.Check check() {
+				return checkActiveCharacter();
+			}
+
+			@Override
+			public CharacterSignIn.Switch switchCharacter() {
+				return switchToConfiguredCharacter();
+			}
+		}, StartupRecoveryPolicy.MAX_CHARACTER_SWITCHES);
+		switch (outcome) {
+			case CONFIRMED -> {
+				return true;
+			}
+			case UNREADABLE -> deferCharacterVerifyFailure();
+			case NOT_FOUND -> deferCharacterNotFound();
+			case HOME_NOT_READY -> logInfo("Home screen was not reached during the character check.");
+		}
+		return false;
+	}
+
+	private CharacterSignIn.Check checkActiveCharacter() {
 		for (int attempt = 1; attempt <= StartupRecoveryPolicy.CHARACTER_VERIFY_ATTEMPTS; attempt++) {
 			dismissTransientStartupDialogs();
 			if (!searchForHomeScreen()) {
@@ -1685,18 +1708,17 @@ public class InitializeRoutine extends DelayedTask {
 						+ attempt + "/" + StartupRecoveryPolicy.CHARACTER_VERIFY_ATTEMPTS
 						+ ". Checking startup dialogs before retrying.");
 				if (!waitForHomeScreen()) {
-					return false;
+					return CharacterSignIn.Check.HOME_NOT_READY;
 				}
 			}
 
-			boolean characterMatches = characterSwitchHelper.verifyCurrentCharacter(profile);
-			if (characterMatches) {
+			if (characterSwitchHelper.verifyCurrentCharacter(profile)) {
 				logInfo("Character verification passed - correct character is active.");
-				return true;
+				return CharacterSignIn.Check.MATCH;
 			}
 
 			if (!characterSwitchHelper.lastVerifyUnreadable()) {
-				return switchToConfiguredCharacter();
+				return CharacterSignIn.Check.MISMATCH;
 			}
 
 			logWarning("Character verify attempt " + attempt + "/"
@@ -1704,33 +1726,47 @@ public class InitializeRoutine extends DelayedTask {
 					+ " could not read Chief Profile; recovering overlays before retry.");
 			dismissTransientStartupDialogs();
 		}
-
-		deferCharacterVerifyFailure();
-		return false;
+		return CharacterSignIn.Check.UNREADABLE;
 	}
 
-	private boolean switchToConfiguredCharacter() {
+	private CharacterSignIn.Switch switchToConfiguredCharacter() {
 		logInfo("Current character does not match profile configuration. Switching character...");
 
-		boolean switchSuccess = characterSwitchHelper.switchToCharacter(profile);
-		if (!switchSuccess) {
-			// Character not found - emulator already closed by helper
-			// According to requirements: do not retry, continue to next profile
-			logError("Character switching failed. Character not found. Continuing to next profile.");
-			return false;
+		if (!characterSwitchHelper.switchToCharacter(profile)) {
+			return CharacterSignIn.Switch.NOT_FOUND;
+		}
+		if (!characterSwitchHelper.lastSwitchRequiredReload()) {
+			logInfo("Target character was already active; confirmed from roster/Chief Profile.");
+			return CharacterSignIn.Switch.CONFIRMED;
 		}
 
-		if (characterSwitchHelper.lastSwitchRequiredReload()) {
-			logInfo("Character switch successful. Waiting for game to reload...");
-			sleepTask(CharacterSwitchHelper.CHARACTER_SWITCH_RELOAD_DELAY_MS);
-			if (!waitForHomeScreen()) {
-				return false;
-			}
-			logInfo("Home screen verified after character switch.");
-		} else {
-			logInfo("Target character was already active; confirmed from roster/Chief Profile.");
+		logInfo("Character switch successful. Waiting for game to reload...");
+		sleepTask(CharacterSwitchHelper.CHARACTER_SWITCH_RELOAD_DELAY_MS);
+		if (!waitForHomeScreen()) {
+			return CharacterSignIn.Switch.HOME_NOT_READY;
 		}
-		return true;
+		logInfo("Home screen verified after character switch.");
+		// Without an ID the roster name is the only evidence, and it already matched.
+		return profile.getCharacterId() == null || profile.getCharacterId().isBlank()
+				? CharacterSignIn.Switch.CONFIRMED
+				: CharacterSignIn.Switch.NEEDS_CHECK;
+	}
+
+	/** Ends the visit: a plain return would let the profile's tasks run on another character. */
+	private void deferCharacterNotFound() {
+		LocalDateTime retryAt = LocalDateTime.now().plus(StartupRecoveryPolicy.CHARACTER_NOT_FOUND_COOLDOWN);
+		logError("The configured character was not found for profile=" + profile.getName()
+				+ "; yielding emulator slot until " + retryAt + ".");
+		throw new ProfileCooldownException(
+				"Configured character not found among the login's characters",
+				retryAt,
+				new ActionRequiredContext(
+						"startup.character-not-found",
+						"The configured character could not be signed in",
+						"Chief Profile showing the configured character ID",
+						"another character, or no matching row in the character list",
+						"Character list scanned; every switch was checked by ID",
+						"Check the character name, ID and state in the profile; Frostguard retries after 15 minutes"));
 	}
 
 	/**

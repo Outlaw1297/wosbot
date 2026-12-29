@@ -25,7 +25,20 @@ pulled the checkmark into the name. Digit
 runs shorter than six characters are rejected as furnace or power bleed rather
 than a character ID. A configured ID also matches when the OCR text is that
 ID plus one trailing digit, which is the copy icon beside the ID row. That
-ID match verifies the account when the name line is misread.
+ID match verifies the account when the name line is misread. When an ID is
+configured and readable it decides alone: a matching name does not accept
+another ID. Of about 2,000 ID reads from 18 to 28 Dec 2026, none was wrong apart
+from the copy-icon digit.
+
+One login can hold two characters with the same name in the same state, whose
+tags differ only in case (such as `[ABC]` and `[abc]`). The list picked the wrong one in
+104 of 107 switches from 20 to 28 Dec 2026, because its tag is often read without
+brackets and tags are compared without case. After every switch Initialize
+therefore checks the ID on Chief Profile. On another ID it switches again, at
+most three times, skips the active row, and tries the row least like the known
+namesake first. That memory lasts until Frostguard restarts and only orders the
+rows. If the ID is not found, the profile yields its slot for 15 minutes, so its
+tasks never run on another character.
 
 The home/World avatar tap uses the measured top-left control
 `(0,1)-(92,78)` on 720x1280, above the stamina HUD band. Startup overlays left
