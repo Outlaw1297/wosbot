@@ -23,6 +23,7 @@ import dev.frostguard.tasks.diagnostics.TaskControlSignals;
 import dev.frostguard.tasks.diagnostics.TaskDiagnosticSnapshots;
 import java.awt.Color;
 
+import java.time.Duration;
 import java.time.LocalDateTime;
 import java.time.format.DateTimeFormatter;
 import java.time.temporal.ChronoUnit;
@@ -30,6 +31,7 @@ import java.time.temporal.ChronoUnit;
 public class MercenaryEventRoutine extends DelayedTask {
     private final DailyTaskRepository iDailyTaskRepository = DailyTaskRepository.getRepository();
     private final TaskManagementService taskManagementService = TaskManagementService.shared();
+    private static final int START_GRACE_MINUTES = 1;
     private Integer lastMercenaryLevel = null;
     private Integer lastStaminaSpent = null;
     private int attackAttempts = 0;
@@ -92,6 +94,10 @@ public class MercenaryEventRoutine extends DelayedTask {
 
     private void handleMercenaryEvent() {
         try {
+            if (waitForAnnouncedStart()) {
+                return;
+            }
+
             // Select a mercenary event level if needed
             if (!selectMercenaryEventLevel()) {
                 return; // If level selection failed, exit the task
@@ -302,7 +308,7 @@ public class MercenaryEventRoutine extends DelayedTask {
         EventPeriodVisit.OpenedScreen screen = EventPeriodVisit.openedScreen(
                 huntControlPresent,
                 EventPeriodTemplates.installed(EventPeriodTemplates.MERCENARY_COMPLETION),
-                EventPeriodTemplates.installed(EventPeriodTemplates.MERCENARY_START_COUNTDOWN));
+                false);
         noteEndCountdown(screen == EventPeriodVisit.OpenedScreen.COMPLETED);
         if (screen == EventPeriodVisit.OpenedScreen.ACTIVE) {
             return;
@@ -324,6 +330,39 @@ public class MercenaryEventRoutine extends DelayedTask {
                 () -> diagnosticSnapshot("completion-template"));
         logWarning(missing.isEmpty() ? line + "." : line + "; " + missing + ".");
         reschedule(next);
+    }
+
+    /** An announced event has no controls yet, so the next visit is its start instead of a short retry. */
+    boolean waitForAnnouncedStart() {
+        if (!EventStartCountdown.isLabel(readStartLabel())) {
+            return false;
+        }
+        Duration remaining = readStartTimer();
+        LocalDateTime now = LocalDateTime.now();
+        LocalDateTime start = remaining == null ? null : now.plus(remaining).plusMinutes(START_GRACE_MINUTES);
+        LocalDateTime next = EventPeriodVisit.nextVisit(
+                EventPeriodVisit.OpenedScreen.COUNTDOWN_TO_START, now, GameTimeUtils.dailyResetTime(), start);
+        if (start == null) {
+            logWarning("Mercenary event is announced but its countdown could not be read. Retrying at "
+                    + stamp(next) + "; " + diagnosticSnapshot("start-countdown") + ".");
+        } else {
+            logInfo("Mercenary event has not started. Its countdown shows " + GameTimeUtils.formatDuration(remaining)
+                    + ". Next visit at " + stamp(next) + ".");
+        }
+        reschedule(next);
+        return true;
+    }
+
+    String readStartLabel() {
+        return stringHelper.attemptRecognition(
+                EventStartCountdown.LABEL_AREA.topLeft(), EventStartCountdown.LABEL_AREA.bottomRight(),
+                2, 300L, EventStartCountdown.LABEL_TEXT, EventStartCountdown::isLabel, text -> text);
+    }
+
+    Duration readStartTimer() {
+        return durationHelper.attemptRecognition(
+                EventStartCountdown.TIMER_AREA.topLeft(), EventStartCountdown.TIMER_AREA.bottomRight(),
+                5, 300L, EventStartCountdown.TIMER_TEXT, EventStartCountdown::isTimer, EventStartCountdown::parse);
     }
 
     private void noteEndCountdown(boolean completionConfirmed) {
