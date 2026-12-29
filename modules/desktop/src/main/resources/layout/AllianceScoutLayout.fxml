@@ -1,0 +1,30 @@
+<?xml version="1.0" encoding="UTF-8"?>
+
+<?import javafx.scene.control.*?>
+<?import javafx.scene.layout.*?>
+
+<BorderPane maxHeight="Infinity" maxWidth="Infinity" VBox.vgrow="ALWAYS"
+            xmlns="http://javafx.com/javafx/23.0.1" xmlns:fx="http://javafx.com/fxml/1">
+    <top>
+        <VBox spacing="10" style="-fx-padding: 16;">
+            <Label text="Alliance Scouting" styleClass="module-title" />
+            <Label text="Sends one scout to each city below, then reads the troop counts and levels from the reports. Each scout costs 1,000 meat per furnace level. Nothing is attacked." wrapText="true" styleClass="label-muted" />
+            <Label text="The game does not offer Scout on your own alliance, so leave it before you scout its members. A scout is a hostile act that the other side sees, and they can answer it." wrapText="true" styleClass="label-muted" />
+            <HBox spacing="10" alignment="CENTER_LEFT">
+                <Label text="Alliance tag:" />
+                <TextField fx:id="textAllianceTag" prefWidth="70" promptText="ABC" />
+                <Label text="Minimum furnace level:" />
+                <ComboBox fx:id="comboMinimumLevel" prefWidth="130" />
+                <Button fx:id="buttonScout" text="Start Bot First" onAction="#handleScout" styleClass="action-button-timeline" />
+            </HBox>
+            <Label text="Cities, one per line: X, Y and an optional name, such as 512,640 Name" />
+            <TextArea fx:id="textTargets" prefRowCount="6" style="-fx-control-inner-background: #14161c;" />
+            <Label fx:id="labelTargets" wrapText="true" styleClass="label-muted" />
+            <Label fx:id="labelStatus" wrapText="true" />
+            <Label fx:id="labelFile" wrapText="true" styleClass="label-muted" />
+        </VBox>
+    </top>
+    <center>
+        <TableView fx:id="tableResults" fixedCellSize="32" />
+    </center>
+</BorderPane>
