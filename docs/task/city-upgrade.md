@@ -64,6 +64,21 @@ furnace. A furnace upgrade that does start is the visit. When every queue is
 busy, the visit waits for the shortest busy queue and does not open the
 furnace or the other buildings.
 
+A city around furnace 7 has no left sidebar, so its queues cannot be read and a
+tap on the queue handle selects a building. Two Home frames without the handle
+send Prioritise Furnace straight to the furnace. While a snowstorm asks for the
+next furnace level, that row's Go opens the furnace panel wherever the camera
+is; otherwise the middle of the city is tapped. The panel has a blue `Upgrade`
+in its header instead of the orange button. The requirements page lists missing
+items first, and the game can keep `Upgrade` blue while a resource is short, so
+the rows decide before the button. `Go` names a building that is upgraded
+first. `Obtain` refills from owned items only. Only the returned Home anchor
+proves a start. A shortfall waits two hours, an unknown page 30 minutes with a
+snapshot. Frames of furnace 5 to 7 are in
+`modules/tasks/src/test/resources/city/small-city`. Survivor buildings that are
+raised through furniture, the page during a running furnace upgrade, and the
+tap in the middle of the city after a fresh login have no evidence yet.
+
 The Furnace detail panel is a separate entry screen: the September 2026 frame
 shows an orange `Upgrade` button around (595, 704), while the generic building
 arrow template scores only 54.56% on that frame. Require both its `Furnace`
