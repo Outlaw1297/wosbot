@@ -54,16 +54,19 @@ public class MuMuEmulatorInstance extends EmulatorInstance {
     private final ConcurrentHashMap<String, String> reportedStates = new ConcurrentHashMap<>();
     private final MuMuHostWatchdog hostWatchdog;
     private final MuMuInstanceProcesses instanceProcesses;
+    private final MuMuRelaunchPause relaunchPause;
 
     public MuMuEmulatorInstance(String executablePath) {
-        this(executablePath, MuMuHostWatchdog.forWindows(), MuMuInstanceProcesses.forWindows());
+        this(executablePath, MuMuHostWatchdog.forWindows(), MuMuInstanceProcesses.forWindows(),
+                MuMuRelaunchPause.realTime());
     }
 
     MuMuEmulatorInstance(String executablePath, MuMuHostWatchdog hostWatchdog,
-            MuMuInstanceProcesses instanceProcesses) {
+            MuMuInstanceProcesses instanceProcesses, MuMuRelaunchPause relaunchPause) {
         super(executablePath);
         this.hostWatchdog = hostWatchdog;
         this.instanceProcesses = instanceProcesses;
+        this.relaunchPause = relaunchPause;
     }
 
     /**
@@ -77,6 +80,9 @@ public class MuMuEmulatorInstance extends EmulatorInstance {
 
     @Override
     public void launchEmulator(String identifier) {
+        if (!relaunchPause.awaitBeforeLaunch(identifier)) {
+            return;
+        }
         synchronized (LAUNCH_LOCK) {
             hostWatchdog.beforeLaunch(identifier);
             executeManagerAction(identifier, "launch_player");
@@ -87,6 +93,7 @@ public class MuMuEmulatorInstance extends EmulatorInstance {
     @Override
     public void closeEmulator(String identifier) {
         executeManagerAction(identifier, "shutdown_player");
+        relaunchPause.closed(identifier);
         log.info("Shutdown requested for MuMu instance {}", identifier);
     }
 
@@ -121,6 +128,12 @@ public class MuMuEmulatorInstance extends EmulatorInstance {
      */
     @Override
     protected boolean forceStopEmulator(String identifier) {
+        boolean stopped = closeInstanceProcesses(identifier);
+        relaunchPause.closed(identifier);
+        return stopped;
+    }
+
+    private boolean closeInstanceProcesses(String identifier) {
         Optional<List<Long>> named = instanceProcesses.pidsOf(identifier);
         if (named.isPresent() && !named.get().isEmpty()) {
             boolean allClosed = true;

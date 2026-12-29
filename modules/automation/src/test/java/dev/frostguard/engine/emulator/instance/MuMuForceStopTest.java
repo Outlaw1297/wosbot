@@ -110,7 +110,8 @@ class MuMuForceStopTest {
         private final List<Long> closed = new ArrayList<>();
 
         private RecordingMuMu(Optional<String> processes) {
-            super("C:/missing-mumu/shell", MuMuHostWatchdog.forWindows(), new MuMuInstanceProcesses(() -> processes));
+            super("C:/missing-mumu/shell", MuMuHostWatchdog.forWindows(), new MuMuInstanceProcesses(() -> processes),
+                    MuMuRelaunchPause.realTime());
         }
 
         @Override

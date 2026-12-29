@@ -141,7 +141,7 @@ class MuMuHostWatchdogTest {
     void everyMuMuLaunchChecksTheHostFirst() {
         host.snapshot = Optional.of(List.of(LEAKED_MAIN));
         MuMuEmulatorInstance mumu = new MuMuEmulatorInstance("C:/missing-mumu/shell", watchdog,
-                new MuMuInstanceProcesses(java.util.Optional::empty)) {
+                new MuMuInstanceProcesses(java.util.Optional::empty), MuMuRelaunchPause.realTime()) {
             @Override
             protected void initBridge() {
                 // No ADB server in unit tests.
