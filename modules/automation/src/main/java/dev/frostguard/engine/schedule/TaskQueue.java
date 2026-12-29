@@ -10,6 +10,7 @@ import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Comparator;
+import java.util.IdentityHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
@@ -96,6 +97,8 @@ public class TaskQueue {
     final TaskQueueStatusData statusModel = new TaskQueueStatusData();
     private final TaskQueueExecutor executor = new TaskQueueExecutor();
     private volatile Clock activeHoursClock = Clock.systemDefaultZone();
+    /** Tasks parked at an active-hours opening, with the schedule they return to. Guarded by this. */
+    private final Map<DelayedTask, ActiveHoursHold> activeHoursHolds = new IdentityHashMap<>();
     private volatile AccountDescriptor profile;
     private volatile ExecutionContext   runningContext;
     private volatile LocalDateTime      sessionOrigin;
@@ -476,6 +479,7 @@ public class TaskQueue {
         stoppedCleanly = true;
         statusModel.reset();
         taskBacklog.clear();
+        activeHoursHolds.clear();
         broadcastStatus("NOT RUNNING");
         emitInfo("TaskQueue stopped after worker termination");
     }
@@ -1123,17 +1127,17 @@ public class TaskQueue {
         emitInfoTask(task, "Bear Trap " + decision.trapNumbers()
                 + " protection window is active and " + reason
                 + ". Deferred until " + retryAt.format(TS_FMT));
-        persistDeferral(task, retryAt, "Bear Trap");
+        persistBearTrapDeferral(task, retryAt);
         return true;
     }
 
-    private void persistDeferral(DelayedTask task, LocalDateTime retryAt, String cause) {
+    private void persistBearTrapDeferral(DelayedTask task, LocalDateTime retryAt) {
         try {
             recordDeferredState(task);
             ScheduleService.obtain().persistNextSchedule(
                     profile, task.getTpTask(), retryAt, distinctTaskLabel(task));
         } catch (Exception ex) {
-            emitWarnTask(task, "Could not persist " + cause + " deferral: " + ex.getMessage());
+            emitWarnTask(task, "Could not persist Bear Trap deferral: " + ex.getMessage());
         }
     }
 
@@ -1153,16 +1157,22 @@ public class TaskQueue {
      * profile gives up its emulator so other profiles can use it. A task that
      * was already running when the hours closed has finished by the time this
      * tick runs.
+     *
+     * <p>The move is kept in memory only. The saved schedule stays the task's own, so once the
+     * hours open, change or are removed, here or across a restart, the task is due when it
+     * would have been. Saving the opening instead left 103 tasks waiting for a midnight that no
+     * longer applied after the operator removed the hours (22 Dec 2026).</p>
      */
     boolean holdOutsideActiveHours() {
         Optional<LocalDateTime> opensAt = outsideActiveHours();
+        releaseOutdatedActiveHoursHolds(opensAt.orElse(null));
         if (opensAt.isEmpty()) {
             return false;
         }
         LocalDateTime opening = opensAt.get();
         List<DelayedTask> deferred = deferBacklogUntil(opening);
         if (!deferred.isEmpty()) {
-            deferred.forEach(task -> persistDeferral(task, opening, "active-hours"));
+            deferred.forEach(this::recordDeferredState);
             emitInfo("Outside active hours (" + ProfileActiveHours.of(profile).describe()
                     + "). Deferred " + deferred.size() + " task(s) until " + opening.format(TS_FMT));
         }
@@ -1185,10 +1195,49 @@ public class TaskQueue {
                 .toList();
         early.forEach(task -> {
             taskBacklog.remove(task);
-            task.reschedule(opening);
+            holdUntilOpening(task, opening);
             taskBacklog.offer(task);
         });
         return early;
+    }
+
+    private void holdUntilOpening(DelayedTask task, LocalDateTime opening) {
+        activeHoursHolds.put(task, new ActiveHoursHold(task.getScheduled(), opening));
+        task.reschedule(opening);
+    }
+
+    /**
+     * Returns tasks held for an opening other than {@code opening} (null while the hours are
+     * open) to their own schedule. A task something else has rescheduled since keeps that time.
+     */
+    private void releaseOutdatedActiveHoursHolds(LocalDateTime opening) {
+        List<DelayedTask> released = new ArrayList<>();
+        synchronized (this) {
+            List<DelayedTask> queued = List.copyOf(taskBacklog);
+            for (DelayedTask task : List.copyOf(activeHoursHolds.keySet())) {
+                ActiveHoursHold hold = activeHoursHolds.get(task);
+                if (hold.opening().equals(opening)) {
+                    continue;
+                }
+                activeHoursHolds.remove(task);
+                if (queued.stream().noneMatch(candidate -> candidate == task)
+                        || !hold.opening().equals(task.getScheduled())) {
+                    continue;
+                }
+                taskBacklog.remove(task);
+                task.reschedule(hold.ownSchedule() != null ? hold.ownSchedule() : LocalDateTime.now(activeHoursClock));
+                taskBacklog.offer(task);
+                released.add(task);
+            }
+        }
+        if (!released.isEmpty()) {
+            released.forEach(this::recordDeferredState);
+            emitInfo("Active hours opened or changed (" + ProfileActiveHours.of(profile).describe()
+                    + "). Returned " + released.size() + " task(s) to their own schedule.");
+        }
+    }
+
+    private record ActiveHoursHold(LocalDateTime ownSchedule, LocalDateTime opening) {
     }
 
     /** Catches a task enqueued after this tick's active-hours check. */
@@ -1198,11 +1247,13 @@ public class TaskQueue {
             return false;
         }
         LocalDateTime opening = opensAt.get();
-        task.reschedule(opening);
-        enqueue(task);
+        synchronized (this) {
+            holdUntilOpening(task, opening);
+            taskBacklog.offer(task);
+        }
         emitInfoTask(task, "Outside active hours (" + ProfileActiveHours.of(profile).describe()
                 + "). Deferred until " + opening.format(TS_FMT));
-        persistDeferral(task, opening, "active-hours");
+        recordDeferredState(task);
         return true;
     }
 

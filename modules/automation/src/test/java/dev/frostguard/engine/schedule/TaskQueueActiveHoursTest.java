@@ -21,7 +21,9 @@ import dev.frostguard.api.domain.AccountDescriptor;
 import dev.frostguard.api.domain.TaskStateData;
 import dev.frostguard.api.runtime.WorkspacePaths;
 import dev.frostguard.api.runtime.WorkspaceSession;
+import dev.frostguard.data.repository.DailyTaskRepository;
 import dev.frostguard.engine.service.ProfileService;
+import dev.frostguard.engine.service.ScheduleService;
 import dev.frostguard.engine.service.TaskManagementService;
 import dev.frostguard.engine.service.TaskRunHistoryService;
 
@@ -100,6 +102,84 @@ class TaskQueueActiveHoursTest {
 
         assertFalse(queue.holdOutsideActiveHours());
         assertEquals(scheduled, due.getScheduled());
+    }
+
+    /** Live, 22 Dec 2026: 103 tasks stayed parked at midnight after the hours were removed. */
+    @Test
+    void removingTheHoursReturnsHeldTasksToTheirOwnSchedule() {
+        AccountDescriptor profile = persistedProfile("08:00-23:00");
+        HeldQueue queue = new HeldQueue(profile, MONDAY_0300);
+        CountingTask overdue = queued(queue, profile, TpDailyTaskEnum.INITIALIZE, MONDAY_0300.minusMinutes(5));
+        CountingTask soon = queued(queue, profile, TpDailyTaskEnum.DUMMY_TASK, MONDAY_0300.plusHours(1));
+        assertTrue(queue.holdOutsideActiveHours());
+        assertEquals(MONDAY_0800, overdue.getScheduled());
+        assertEquals(MONDAY_0800, soon.getScheduled());
+
+        profile.setConfig(ConfigurationKeyEnum.ACTIVE_HOURS_WEEKDAY_STRING, "");
+
+        assertFalse(queue.holdOutsideActiveHours());
+        assertEquals(MONDAY_0300.minusMinutes(5), overdue.getScheduled());
+        assertEquals(MONDAY_0300.plusHours(1), soon.getScheduled());
+        assertEquals(MONDAY_0300.plusHours(1), TaskManagementService.shared().lookupTaskState(
+                profile.getId(), TpDailyTaskEnum.DUMMY_TASK.getId(), null).getNextExecutionTime());
+    }
+
+    @Test
+    void changingTheHoursMovesHeldTasksToTheNewOpening() {
+        AccountDescriptor profile = persistedProfile("08:00-23:00");
+        HeldQueue queue = new HeldQueue(profile, MONDAY_0300);
+        CountingTask overdue = queued(queue, profile, TpDailyTaskEnum.INITIALIZE, MONDAY_0300.minusMinutes(5));
+        CountingTask beforeOldOpening = queued(queue, profile, TpDailyTaskEnum.DUMMY_TASK, MONDAY_0800.minusHours(1));
+        assertTrue(queue.holdOutsideActiveHours());
+
+        profile.setConfig(ConfigurationKeyEnum.ACTIVE_HOURS_WEEKDAY_STRING, "05:00-23:00");
+
+        assertTrue(queue.holdOutsideActiveHours());
+        assertEquals(MONDAY_0800.minusHours(3), overdue.getScheduled(), "the 05:00 opening replaces 08:00");
+        assertEquals(MONDAY_0800.minusHours(1), beforeOldOpening.getScheduled(), "07:00 is inside the new hours");
+    }
+
+    @Test
+    void aTaskRescheduledWhileHeldKeepsTheNewerTime() {
+        AccountDescriptor profile = persistedProfile("08:00-23:00");
+        HeldQueue queue = new HeldQueue(profile, MONDAY_0300);
+        CountingTask task = queued(queue, profile, TpDailyTaskEnum.INITIALIZE, MONDAY_0300.minusMinutes(5));
+        assertTrue(queue.holdOutsideActiveHours());
+        task.reschedule(MONDAY_0800.plusHours(6));
+
+        queue.useActiveHoursClock(Clock.fixed(MONDAY_0800.atZone(ZONE).toInstant(), ZONE));
+
+        assertFalse(queue.holdOutsideActiveHours());
+        assertEquals(MONDAY_0800.plusHours(6), task.getScheduled());
+    }
+
+    @Test
+    void theSavedScheduleStaysTheTasksOwnSoARestartDoesNotKeepItParked() {
+        AccountDescriptor profile = persistedProfile("08:00-23:00");
+        LocalDateTime own = MONDAY_0300.minusMinutes(5);
+        ScheduleService.obtain().persistNextSchedule(profile, TpDailyTaskEnum.INITIALIZE, own, null);
+        ScheduleService.obtain().persistNextSchedule(profile, TpDailyTaskEnum.DUMMY_TASK, own, null);
+        HeldQueue queue = new HeldQueue(profile, MONDAY_0300);
+        CountingTask heldByTick = queued(queue, profile, TpDailyTaskEnum.INITIALIZE, own);
+        assertTrue(queue.holdOutsideActiveHours());
+        CountingTask heldAtStart = new CountingTask(profile, null, TpDailyTaskEnum.DUMMY_TASK);
+        heldAtStart.reschedule(own);
+        assertFalse(queue.executeTask(heldAtStart));
+
+        assertEquals(MONDAY_0800, heldByTick.getScheduled());
+        assertEquals(MONDAY_0800, heldAtStart.getScheduled());
+        for (TpDailyTaskEnum type : List.of(TpDailyTaskEnum.INITIALIZE, TpDailyTaskEnum.DUMMY_TASK)) {
+            assertEquals(own, DailyTaskRepository.getRepository()
+                    .findByAccountIdAndTaskType(profile.getId(), type).getNextRunAt(), type.name());
+        }
+    }
+
+    private static CountingTask queued(TaskQueue queue, AccountDescriptor profile, TpDailyTaskEnum type,
+            LocalDateTime scheduled) {
+        CountingTask task = new CountingTask(profile, null, type);
+        task.reschedule(scheduled);
+        queue.enqueue(task);
+        return task;
     }
 
     private static AccountDescriptor persistedProfile(String weekdayWindow) {
