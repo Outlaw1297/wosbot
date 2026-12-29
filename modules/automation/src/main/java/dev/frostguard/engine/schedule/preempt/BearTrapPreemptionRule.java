@@ -9,6 +9,7 @@ import dev.frostguard.api.domain.AccountDescriptor;
 import dev.frostguard.api.domain.ImageSearchResultData;
 import dev.frostguard.api.domain.RawImageData;
 import dev.frostguard.engine.emulator.EmulatorController;
+import dev.frostguard.engine.schedule.BearTrapTurns;
 import dev.frostguard.engine.schedule.BearTrapVisualProtection;
 
 /**
@@ -53,7 +54,9 @@ public class BearTrapPreemptionRule implements PreemptionRule {
     }
 
     static boolean iconMayStartParticipation(AccountDescriptor profile) {
-        return Boolean.TRUE.equals(profile.getConfig(ConfigurationKeyEnum.BEAR_TRAP_EVENT_BOOL, Boolean.class))
+        // The icon is visible during every sign-in of a turn and must not interrupt it.
+        return !BearTrapTurns.enabled(profile)
+                && Boolean.TRUE.equals(profile.getConfig(ConfigurationKeyEnum.BEAR_TRAP_EVENT_BOOL, Boolean.class))
                 && Boolean.TRUE.equals(profile.getConfig(
                         ConfigurationKeyEnum.BEAR_TRAP_ICON_PARTICIPATION_FALLBACK_BOOL,
                         Boolean.class));

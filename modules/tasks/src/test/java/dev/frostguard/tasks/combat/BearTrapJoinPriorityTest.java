@@ -44,6 +44,15 @@ class BearTrapJoinPriorityTest {
     }
 
     @Test
+    void accountsThatTakeTurnsAllJoinWithoutBeingMarked() {
+        AccountDescriptor self = account(1L, "18", true, 10L, true, false);
+        AccountDescriptor peer = account(2L, "18", true, 90L, true, true);
+        self.setConfig(ConfigurationKeyEnum.BEAR_TRAP_TAKE_TURNS_BOOL, true);
+
+        assertTrue(BearTrapJoinPriority.decide(self, List.of(self, peer)).join());
+    }
+
+    @Test
     void theMarkedAccountJoinsOnASharedEmulator() {
         AccountDescriptor self = account(1L, "18", true, 10L, true, true);
         AccountDescriptor peer = account(2L, "18", true, 90L, true, false);

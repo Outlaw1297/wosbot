@@ -1,7 +1,7 @@
 # Bear Trap
 
-The active trap keeps the current character on the emulator until the window
-ends. It does not switch to another character on that emulator during the run.
+Unless accounts take turns, the active trap keeps the current character on the
+emulator until the window ends.
 
 Rally joining runs when Join Rally is enabled. Another enabled profile on the
 same emulator turns joining off unless this profile is the priority joiner.
@@ -9,6 +9,35 @@ When more than one profile on that emulator is marked, the higher profile
 priority joins, and the lower account id breaks a tie. Calling an own rally,
 recalling gather troops, and activating pets still run for a profile that
 reaches the trap.
+
+## Taking turns
+
+Enabled accounts on one emulator that have "Take turns" on share the same trap.
+Each needs the same trap number and start time. The setting includes the
+priority slot's early arrival and pauses the accounts' other tasks from the
+preparation until the end.
+
+- Each account prepares once before the trap opens, highest profile priority
+  first. After that they alternate. A visit calls an own rally when the last one
+  is back, joins open rallies, and ends when no march is free, two checks find
+  nothing to join, or 90 seconds have passed. There is no switch in the last 90
+  seconds.
+- Rallies and marches continue in the game while an account is signed out
+  (confirmed by the operator on 2026-12-26). The own rally's return time is kept
+  in memory between visits. After a restart of the bot it is unknown, and the
+  account tries at most two calls per visit.
+- 202 direct switches between two accounts on 2026-12-24 to 2026-12-26 took a
+  median of 37 seconds, 48 at the 90th percentile, and 90 at most. A sign-in
+  loses its turn after 180 seconds, and the game is closed before the next
+  account starts. After two missed sign-ins the account sits out the rest of the
+  trap unless it is the only one left. A turn that stops reporting is taken away
+  after 150 seconds.
+- Paused accounts and accounts outside their active hours are skipped.
+- The marker that a trap is running cannot start or interrupt a turn. Turns
+  follow the configured schedule only.
+
+Unverified: turns have been simulated, not run in a live trap. A failed own
+rally saves a frame under `logs/snapshot/beartrap/`.
 
 ## Priority slot
 

@@ -95,9 +95,28 @@ public final class BearTrapParticipationSchedule {
                 LocalDateTime.ofInstant(nextRunInstant, queueZone)));
     }
 
+    /** Taking turns needs the same early arrival and slot priority as the explicit priority slot. */
     public static boolean prioritySlotEnabled(AccountDescriptor profile) {
-        return profile != null && Boolean.TRUE.equals(
-                profile.getConfig(ConfigurationKeyEnum.BEAR_TRAP_PRIORITY_SLOT_BOOL, Boolean.class));
+        return profile != null && (Boolean.TRUE.equals(
+                profile.getConfig(ConfigurationKeyEnum.BEAR_TRAP_PRIORITY_SLOT_BOOL, Boolean.class))
+                || BearTrapTurns.enabled(profile));
+    }
+
+    /** The event this account should be claiming the emulator for right now. */
+    static Optional<BearTrapTurnOrder.Event> turnEvent(AccountDescriptor profile, Clock clock) {
+        return resolve(profile, clock, ZoneId.systemDefault())
+                .filter(Plan::urgentForSlot)
+                .map(plan -> {
+                    var window = BearTrapHelper.calculateWindow(
+                            plan.activationUtc().toInstant(ZoneOffset.UTC),
+                            plan.preparationMinutes(), TRAP_DURATION_MINUTES, 2, clock);
+                    Instant preparation = window.getState() == WindowState.INSIDE
+                            ? window.getCurrentWindowStart()
+                            : window.getNextWindowStart();
+                    Instant activation = preparation.plus(plan.preparationMinutes(), ChronoUnit.MINUTES);
+                    return new BearTrapTurnOrder.Event(preparation, activation,
+                            activation.plus(TRAP_DURATION_MINUTES, ChronoUnit.MINUTES));
+                });
     }
 
     public static int preparationMinutes(AccountDescriptor profile) {
@@ -152,6 +171,9 @@ public final class BearTrapParticipationSchedule {
 
     /** True when this profile should take the emulator from a same-emulator sibling. */
     public static boolean shouldClaimEmulatorNow(AccountDescriptor profile) {
+        if (BearTrapTurns.enabled(profile)) {
+            return BearTrapTurns.holdsTurn(profile);
+        }
         return shouldClaimEmulatorNow(profile, Clock.systemUTC(), ZoneId.systemDefault());
     }
 

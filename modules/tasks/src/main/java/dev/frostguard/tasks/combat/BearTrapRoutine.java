@@ -9,15 +9,20 @@ import dev.frostguard.api.domain.FormationSlots;
 import dev.frostguard.api.domain.ImageSearchResultData;
 import dev.frostguard.api.domain.PointData;
 import dev.frostguard.api.domain.OcrSettingsData;
+import dev.frostguard.engine.error.StopExecutionException;
+import dev.frostguard.engine.error.TaskPreemptedException;
 import dev.frostguard.engine.helper.BearTrapHelper;
 import dev.frostguard.engine.helper.TemplateSearchHelper.SearchConfig;
 import dev.frostguard.engine.schedule.DelayedTask;
 import dev.frostguard.engine.schedule.BearTrapParticipationSchedule;
+import dev.frostguard.engine.schedule.BearTrapTurns;
 import dev.frostguard.engine.schedule.LaunchPoint;
 import dev.frostguard.engine.schedule.TaskQueue;
 import dev.frostguard.engine.service.BotOcrEngine;
 import dev.frostguard.engine.service.ConfigService;
 import dev.frostguard.engine.service.ProfileService;
+import dev.frostguard.tasks.diagnostics.TaskControlSignals;
+import dev.frostguard.tasks.diagnostics.TaskDiagnosticSnapshots;
 import dev.frostguard.vision.color.GameColors;
 import dev.frostguard.vision.color.PixelStats;
 import dev.frostguard.vision.convert.GameTimeUtils;
@@ -155,7 +160,9 @@ private boolean usePets;
 
 private boolean recallTroops;
 
-// One marked account joins on a shared emulator. The active trap does not switch characters.
+private static final int TURN_RETRY_SECONDS = 5;
+
+// Without turns, one marked account joins on a shared emulator and the trap does not switch characters.
 private BearTrapJoinPriority.Decision joinDecision = new BearTrapJoinPriority.Decision(
         BearTrapJoinPriority.Outcome.JOIN_DISABLED, false);
 private boolean loggedJoinGate;
@@ -189,6 +196,10 @@ public BearTrapRoutine(AccountDescriptor profile, TpDailyTaskEnum tpTask) {
     protected void execute() {
         hydrateConfiguration();
 
+        if (BearTrapTurns.enabled(profile)) {
+            executeTurn();
+            return;
+        }
 
         if (!confirmExecutionWindow()) {
             deferToNextWindow();
@@ -252,6 +263,131 @@ public BearTrapRoutine(AccountDescriptor profile, TpDailyTaskEnum tpTask) {
                 reschedule(retryAt);
             }
         }
+    }
+
+    /**
+     * One visit of an account that shares the trap with others on its emulator. The queue switches
+     * accounts between visits, so only the visit that sees the end moves on to the next trap.
+     */
+    private void executeTurn() {
+        if (!hasInsideWindow()) {
+            if (BearTrapTurns.leave(profile)) {
+                logInfo(routineLogBearTrapLine("The trap ended during another account's turn."));
+                cleanupFlow();
+            }
+            deferToNextWindow();
+            return;
+        }
+        if (!BearTrapTurns.holdsTurn(profile)) {
+            reschedule(LocalDateTime.now().plusSeconds(TURN_RETRY_SECONDS));
+            return;
+        }
+
+        BearTrapTurns.begin(profile);
+        TrapTimingShape timing = computeTrapTiming();
+        boolean ended = false;
+        LocalDateTime nextTurn = LocalDateTime.now();
+        try {
+            initializeOCRHelpersFlow();
+            boolean atTrap = false;
+            if (!BearTrapTurns.isPrepared(profile)) {
+                prepareForTurns(timing);
+                atTrap = true;
+            }
+            if (utcNow().isBefore(timing.activationTime)) {
+                if (BearTrapTurns.peerNeedsPreparation(profile)) {
+                    logInfo(routineLogBearTrapLine("Prepared. Handing over so that the next account can prepare."));
+                    return;
+                }
+                sleepTask(Duration.between(utcNow(), timing.activationTime).toMillis() + 2000);
+            }
+            ended = takeTurn(timing.endTime, atTrap);
+        } catch (Exception e) {
+            TaskControlSignals.rethrowControlSignal(e);
+            logError(routineLogBearTrapLine("Turn stopped on an unexpected problem: " + e.getMessage()), e);
+            nextTurn = LocalDateTime.now().plusSeconds(TURN_RETRY_SECONDS);
+        } finally {
+            ownRallyActive.set(false);
+            if (ended) {
+                BearTrapTurns.leave(profile);
+                cleanupFlow();
+                deferToNextWindow();
+            } else {
+                BearTrapTurns.finish(profile);
+                reschedule(nextTurn);
+            }
+        }
+    }
+
+    private void prepareForTurns(TrapTimingShape timing) {
+        if (utcNow().isBefore(timing.activationTime)) {
+            prepareForTrapFlow();
+        } else {
+            logInfo(routineLogBearTrapLine("Trap is already active. Skipping the troop recall."));
+            disableAutojoinFlow();
+            if (usePets) {
+                enablePetsFlow();
+            }
+            reachBearTrap(trapNumber);
+            sleepTask(1000);
+        }
+        BearTrapTurns.prepared(profile);
+    }
+
+    /** Returns true when the trap ended during this turn. */
+    private boolean takeTurn(LocalDateTime trapEnd, boolean atTrap) {
+        LocalDateTime started = utcNow();
+        int rallyAttempts = 0;
+        int emptyChecks = 0;
+        int joined = 0;
+        boolean called = false;
+
+        while (utcNow().isBefore(trapEnd)) {
+            checkPreemption();
+            Duration untilEnd = Duration.between(utcNow(), trapEnd);
+            boolean rallyPending = callOwnRally && rallyAttempts < BearTrapTurnPolicy.MAX_RALLY_ATTEMPTS
+                    && untilEnd.toSeconds() > OWN_RALLY_MIN_REMAINING_SECONDS_VALUE
+                    && !BearTrapTurns.ownRallyOut(profile);
+            if (rallyPending) {
+                rallyAttempts++;
+                atTrap = atTrap || reachBearTrap(trapNumber);
+                called = atTrap && callRallyThisTurn();
+                rallyPending = !called && rallyAttempts < BearTrapTurnPolicy.MAX_RALLY_ATTEMPTS;
+                atTrap = called;
+            }
+
+            BearTrapTurnPolicy.JoinResult join = handleJoinRallies2();
+            joined += join == BearTrapTurnPolicy.JoinResult.JOINED ? 1 : 0;
+            emptyChecks = join == BearTrapTurnPolicy.JoinResult.NOTHING_OPEN ? emptyChecks + 1 : 0;
+
+            if (BearTrapTurnPolicy.handOver(BearTrapTurns.peerReady(profile), Duration.between(started, utcNow()),
+                    Duration.between(utcNow(), trapEnd), rallyPending, join, emptyChecks)) {
+                logInfo(routineLogBearTrapLine("Turn finished after "
+                        + Duration.between(started, utcNow()).toSeconds() + "s: called own rally=" + called
+                        + ", join attempts sent=" + joined + ", last check=" + join + "."));
+                return false;
+            }
+            sleepTask(1000);
+        }
+        return true;
+    }
+
+    private boolean callRallyThisTurn() {
+        ownRallyActive.set(false);
+        long marchSeconds = beginOwnRally();
+        if (marchSeconds <= 0) {
+            logWarning(routineLogBearTrapLine("Own rally was not started; "
+                    + TaskDiagnosticSnapshots.capture(emuManager, EMULATOR_NUMBER, "beartrap", "own-rally", profile)
+                    + "."));
+            navigationHelper.ensureCorrectScreenLocation(LaunchPoint.ANY);
+            return false;
+        }
+        BearTrapTurns.rallyOut(profile, BearTrapTurnPolicy.rallySeconds(marchSeconds));
+        return true;
+    }
+
+    private static LocalDateTime utcNow() {
+        return LocalDateTime.now(ZoneId.of("UTC"));
     }
 
 static boolean shouldAdvanceToNextTrapWindow(
@@ -604,7 +740,7 @@ private void hydrateConfiguration() {
 
 
         this.joinFlags = decodeJoinFlags();
-        this.currentJoinFlagIndex = 0;
+        this.currentJoinFlagIndex = BearTrapTurns.enabled(profile) ? currentJoinFlagIndex % joinFlags.size() : 0;
         this.joinDecision = BearTrapJoinPriority.decide(profile, ProfileService.obtain().fetchAllAccounts());
 
 
@@ -778,13 +914,13 @@ private int inspectFreeMarches() {
         return freeMarches;
     }
 
-private void handleJoinRallies2() {
+private BearTrapTurnPolicy.JoinResult handleJoinRallies2() {
         if (!joinDecision.join()) {
             if (!loggedJoinGate) {
                 logInfo(routineLogBearTrapLine(joinSkipReason(joinDecision.outcome())));
                 loggedJoinGate = true;
             }
-            return;
+            return BearTrapTurnPolicy.JoinResult.NOT_JOINING;
         }
         if (joinDecision.sharedEmulator() && !loggedJoinGate) {
             logInfo(routineLogBearTrapLine(
@@ -806,22 +942,30 @@ private void handleJoinRallies2() {
                 if (warButton.isFound()) {
                     logInfo(routineLogBearTrapLine("Entering war section to check for rallies"));
                     tapInside(warButton);
-                    manageJoinRallies(freeMarches);
+                    return manageJoinRallies()
+                            ? BearTrapTurnPolicy.JoinResult.JOINED
+                            : BearTrapTurnPolicy.JoinResult.NOTHING_OPEN;
                 }
+                return BearTrapTurnPolicy.JoinResult.NOTHING_OPEN;
             }
+            return BearTrapTurnPolicy.JoinResult.NO_FREE_MARCH;
         } catch (dev.frostguard.engine.error.ADBConnectionException e) {
             logWarning(routineLogBearTrapLine("ADB connection error during rally joining (emulator may be lagging): " + e.getMessage()));
             logDebug(routineLogBearTrapLine("Skipping this rally join iteration, will retry on next cycle"));
 
 
+        } catch (TaskPreemptedException | StopExecutionException e) {
+            throw e;
         } catch (Exception e) {
             logError(routineLogBearTrapLine("Unexpected error during rally joining: " + e.getMessage()), e);
 
 
         }
+        return BearTrapTurnPolicy.JoinResult.NOTHING_OPEN;
     }
 
-private void manageJoinRallies(int freeMarches) {
+/** Returns true when a march was sent to a rally. */
+private boolean manageJoinRallies() {
         List<ImageSearchResultData> plusCandidates = templateSearchHelper.locateAllPatterns(
                 BEAR_JOIN_PLUS_ICON,
                 SearchConfig.builder()
@@ -838,7 +982,7 @@ private void manageJoinRallies(int freeMarches) {
                     "No joinable rallies with an active green '+' button right now (candidates="
                             + (plusCandidates == null ? 0 : plusCandidates.size()) + ")."));
             navigationHelper.ensureCorrectScreenLocation(LaunchPoint.ANY);
-            return;
+            return false;
         }
 
         tapInside(plusIcon.getPoint(), plusIcon.getPoint(), 1, 100);
@@ -856,7 +1000,7 @@ private void manageJoinRallies(int freeMarches) {
             logInfo(routineLogBearTrapLine(
                     "Join formation screen did not open after tapping '+' (rally may be full, already joined, or marching); skipping."));
             navigationHelper.ensureCorrectScreenLocation(LaunchPoint.ANY);
-            return;
+            return false;
         }
 
         int selectedFlag = resolveNextJoinFlag();
@@ -866,7 +1010,7 @@ private void manageJoinRallies(int freeMarches) {
             logWarning(routineLogBearTrapLine(
                     "Configured join formation #" + selectedFlag + " is unavailable; cancelling this join"));
             pressBack();
-            return;
+            return false;
         }
 
         ImageSearchResultData deploy = templateSearchHelper.locatePattern(
@@ -884,6 +1028,7 @@ private void manageJoinRallies(int freeMarches) {
         }
 
         navigationHelper.ensureCorrectScreenLocation(LaunchPoint.ANY);
+        return deploy.isFound();
     }
 
 static ImageSearchResultData firstGreenJoinPlus(BufferedImage frame, List<ImageSearchResultData> candidates) {

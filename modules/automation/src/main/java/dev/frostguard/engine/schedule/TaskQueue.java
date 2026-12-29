@@ -643,9 +643,16 @@ public class TaskQueue {
             emitInfo("Device offline - re-acquiring slot");
             acquireSlot();
         }
-        if (enforceSessionCap()) return;
-        if (yieldExpiredTurn()) return;
+        // Time spent before the trap must not end the account's visit in the middle of it.
+        if (!BearTrapTurns.holdsTurn(profile)) {
+            if (enforceSessionCap()) return;
+            if (yieldExpiredTurn()) return;
+        }
         if (yieldToPriorityBearPeer()) return;
+        if (BearTrapTurns.turnPassed(profile)) {
+            finishIdleSchedulerTick();
+            return;
+        }
 
         DelayedTask chosen = selectNextTask();
 
@@ -749,6 +756,13 @@ public class TaskQueue {
             idleWakeInitializationPending = false;
             idleWakeInitializationForceNow = false;
             clearIdleHold();
+        } else if (BearTrapTurns.turnPassed(profile) && !requiresSlotAcquisition(sessionOrigin)) {
+            // Keep the lease so that this tick can hand it to the account whose turn it is.
+            stopBlockedGameProcess(initialize);
+            idleWakeInitializationPending = false;
+            idleWakeInitializationForceNow = false;
+            clearIdleHold();
+            return true;
         } else if (!statusModel.isPaused()) {
             deferFailedIdleWakeInitialize(initialize);
             if (!requiresSlotAcquisition(sessionOrigin)) {
@@ -1830,7 +1844,8 @@ public class TaskQueue {
      */
     synchronized void deferNextTaskForTurn(int limitMinutes, LocalDateTime now) {
         DelayedTask next = taskBacklog.peek();
-        if (next == null || now == null) {
+        // The trap opens at a fixed time, so its arrival must not slide by a turn.
+        if (next == null || now == null || next.getTpTask() == TpDailyTaskEnum.BEAR_TRAP) {
             return;
         }
         LocalDateTime revised = ProfileTurnPolicy.rescheduleSkippedTask(next.getScheduled(), now, limitMinutes);
@@ -1856,6 +1871,11 @@ public class TaskQueue {
     boolean waitingForAnotherProfile() {
         if (profile == null || profile.getId() == null) {
             return false;
+        }
+        Optional<Long> bearTurn = BearTrapTurns.holder(profile.getEmulatorNumber());
+        if (bearTurn.isPresent()) {
+            // An account that still holds the device must go on to hand it over.
+            return requiresSlotAcquisition(sessionOrigin) && !bearTurn.get().equals(profile.getId());
         }
         boolean allowed = EmulatorRotations.forEmulator(profile.getEmulatorNumber())
                 .mayTakeSlot(profile.getId(), otherProfilesWithDueWork());
