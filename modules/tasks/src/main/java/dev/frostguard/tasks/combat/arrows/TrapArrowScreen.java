@@ -42,6 +42,13 @@ final class TrapArrowScreen {
     private record TerritoryRow(AreaData name, AreaData button) {
     }
 
+    /** The columns of the arrow count, and how many separate characters are in them. */
+    private record Count(int left, int right, int characters) {
+    }
+
+    private record Margin(int left, int vertical, int right) {
+    }
+
     private static final AreaData PAGE_TITLE = AreaData.of(75, 15, 400, 66);
     private static final List<TerritoryRow> TRAP_ROWS = List.of(
             new TerritoryRow(AreaData.of(198, 262, 420, 298), AreaData.of(530, 340, 650, 378)),
@@ -62,9 +69,17 @@ final class TrapArrowScreen {
     private static final AreaData ARROWS = AreaData.of(260, 938, 460, 964);
     /** The picture ends 15 pixels before the count. Two digits are at most 5 apart. */
     private static final int GAP_BEFORE_COUNT = 9;
+    private static final double DIGIT_PITCH = 13;
+    /**
+     * OCR confuses these small digits, 54 was read as 34 on 2026-12-30. Enlarged, its mistakes in all pairs of
+     * the saved digits had a digit too many or too few, and another margin around the count was read correctly.
+     */
+    private static final int COUNT_ENLARGEMENT = 4;
+    private static final List<Margin> COUNT_MARGINS = List.of(new Margin(10, 2, 14), new Margin(7, 0, 10),
+            new Margin(6, 6, 20), new Margin(10, 2, 40));
     /** The game writes the count in red only when there are no arrows. The zero has about 100 red pixels. */
     private static final int MIN_RED_PIXELS = 40;
-    private static final Pattern NUMBER_TEXT = Pattern.compile("\\d{1,3}(?:,?\\d{3})*");
+    private static final Pattern NUMBER_TEXT = Pattern.compile("[1-9]\\d{0,2}(?:,?\\d{3})*");
 
     private static final AreaData AMOUNT_TITLE = AreaData.of(180, 410, 540, 454);
     private static final AreaData AMOUNT = AreaData.of(526, 684, 634, 724);
@@ -74,6 +89,8 @@ final class TrapArrowScreen {
             .isolateForeground(true).targetColor(Color.WHITE).build();
     private static final OcrSettingsData WHITE_NUMBERS = OcrSettingsData.builder().textLayout(TextLayout.SINGLE_LINE)
             .isolateForeground(true).targetColor(Color.WHITE).allowedGlyphs("0123456789,/").build();
+    private static final OcrSettingsData ENLARGED_NUMBER = OcrSettingsData.builder().textLayout(TextLayout.SINGLE_WORD)
+            .allowedGlyphs("0123456789,").build();
 
     private final RawImageData frame;
     private final BufferedImage image;
@@ -136,7 +153,10 @@ final class TrapArrowScreen {
     }
 
     private OptionalInt number(AreaData area) {
-        String number = text.read(frame, area, WHITE_NUMBERS).replace(" ", "");
+        return parse(text.read(frame, area, WHITE_NUMBERS).replace(" ", ""));
+    }
+
+    private static OptionalInt parse(String number) {
         return NUMBER_TEXT.matcher(number).matches() ? OptionalInt.of(Integer.parseInt(number.replace(",", "")))
                 : OptionalInt.empty();
     }
@@ -145,8 +165,22 @@ final class TrapArrowScreen {
         if (isCountRed()) {
             return OptionalInt.of(0);
         }
-        Optional<AreaData> area = countArea();
-        return area.isPresent() ? number(area.get()) : OptionalInt.empty();
+        Optional<Count> count = findCount();
+        return count.isPresent() ? read(count.get()) : OptionalInt.empty();
+    }
+
+    private OptionalInt read(Count count) {
+        for (Margin margin : COUNT_MARGINS) {
+            RawImageData enlarged = ImageConverter.enlarge(image, AreaData.of(count.left() - margin.left(),
+                    ARROWS.topLeft().getY() - margin.vertical(), count.right() + margin.right(),
+                    ARROWS.bottomRight().getY() + margin.vertical()), COUNT_ENLARGEMENT);
+            String number = text.read(enlarged, AreaData.of(0, 0, enlarged.getWidth() - 1, enlarged.getHeight() - 1),
+                    ENLARGED_NUMBER).trim();
+            if (number.length() == count.characters() && parse(number).isPresent()) {
+                return parse(number);
+            }
+        }
+        return OptionalInt.empty();
     }
 
     private boolean isCountRed() {
@@ -163,19 +197,30 @@ final class TrapArrowScreen {
     }
 
     /** The count moves with its length, so it is everything right of the gap after the arrow's picture. */
-    private Optional<AreaData> countArea() {
+    private Optional<Count> findCount() {
         int first = -1;
         int last = -1;
+        int characters = 0;
+        int joined = 0;
         for (int x = ARROWS.bottomRight().getX(); x >= ARROWS.topLeft().getX(); x--) {
             if (hasWhite(x)) {
                 last = last < 0 ? x : last;
+                joined++;
                 first = x;
-            } else if (first - x >= GAP_BEFORE_COUNT) {
-                return Optional.of(AreaData.of(first - 10, ARROWS.topLeft().getY() - 2, last + 40,
-                        ARROWS.bottomRight().getY() + 2));
+            } else {
+                characters += charactersIn(joined);
+                joined = 0;
+                if (first - x >= GAP_BEFORE_COUNT) {
+                    return Optional.of(new Count(first, last, characters));
+                }
             }
         }
         return Optional.empty();
+    }
+
+    /** A 4 can touch the next digit, so a wide piece holds more than one. */
+    private static int charactersIn(int columns) {
+        return columns == 0 ? 0 : Math.max(1, (int) Math.round(columns / DIGIT_PITCH));
     }
 
     private boolean hasWhite(int x) {

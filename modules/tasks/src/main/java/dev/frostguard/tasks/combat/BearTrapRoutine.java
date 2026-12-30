@@ -342,7 +342,7 @@ public BearTrapRoutine(AccountDescriptor profile, TpDailyTaskEnum tpTask) {
     /** Returns true when the trap ended during this turn. */
     private boolean takeTurn(LocalDateTime trapEnd, boolean atTrap) {
         LocalDateTime started = utcNow();
-        int rallyAttempts = 0;
+        RallyAttempts rallyAttempts = new RallyAttempts();
         int emptyChecks = 0;
         int joined = 0;
         boolean called = false;
@@ -358,14 +358,16 @@ public BearTrapRoutine(AccountDescriptor profile, TpDailyTaskEnum tpTask) {
                 atTrap = atTrap || reachBearTrap(trapNumber);
                 sleepTask(BearTrapTurns.untilOwnRallyBack(profile).toMillis());
             }
-            boolean rallyPending = callOwnRally && rallyAttempts < BearTrapTurnPolicy.MAX_RALLY_ATTEMPTS
+            boolean rallyPending = callOwnRally && rallyAttempts.allowed(Duration.between(started, utcNow()))
                     && BearTrapTurnPolicy.canCallAfter(Duration.ZERO, Duration.between(utcNow(), trapEnd))
                     && !BearTrapTurns.ownRallyOut(profile);
             if (rallyPending) {
-                rallyAttempts++;
                 atTrap = atTrap || reachBearTrap(trapNumber);
-                called = atTrap && callRallyThisTurn();
-                rallyPending = !called && rallyAttempts < BearTrapTurnPolicy.MAX_RALLY_ATTEMPTS;
+                boolean sent = atTrap && callRallyThisTurn();
+                called |= sent;
+                Duration attemptedAt = Duration.between(started, utcNow());
+                rallyAttempts.record(sent, attemptedAt);
+                rallyPending = !sent && rallyAttempts.allowed(attemptedAt);
             }
             // Checking the rally list leaves the trap, so the next call has to move back to it.
             atTrap = false;

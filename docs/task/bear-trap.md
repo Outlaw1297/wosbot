@@ -29,8 +29,12 @@ preparation until the end.
   No own rally is called in the last 345 seconds; it would not reach the trap.
 - Rallies and marches continue in the game while an account is signed out
   (confirmed by the operator on 2026-12-26). The own rally's return time is kept
-  in memory between visits. After a restart of the bot it is unknown, and the
-  account tries at most two calls per visit.
+  in memory between visits. After a restart of the bot it is unknown, and a call
+  can fail because the rally is still out. After two failed calls in one visit
+  the next try waits 90 seconds.
+- An account with its emulator to itself has one visit for the whole trap, so
+  calls that went out never count towards that limit. On 2026-12-30 they did, and
+  such an account stopped after two rallies.
 - 202 direct switches between two accounts on 2026-12-24 to 2026-12-26 took a
   median of 37 seconds, 48 at the 90th percentile, and 90 at most. A sign-in
   loses its turn after 180 seconds, and the game is closed before the next

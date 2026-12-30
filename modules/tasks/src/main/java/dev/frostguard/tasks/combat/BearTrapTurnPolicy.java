@@ -28,7 +28,6 @@ final class BearTrapTurnPolicy {
     /** Up to 20 seconds to call, 5 minutes to gather, and a march of about 20 seconds. */
     static final Duration LAST_CALL_BEFORE_END = Duration.ofSeconds(345);
     static final int EMPTY_CHECKS = 2;
-    static final int MAX_RALLY_ATTEMPTS = 2;
 
     private BearTrapTurnPolicy() {
     }

@@ -85,6 +85,36 @@ class BearTrapTurnEventTest {
         assertFalse(BearTrapTurns.leave(second));
     }
 
+    /** On 2026-12-30 such an account called two rallies in the whole trap. */
+    @Test
+    void anAccountAloneOnItsEmulatorCallsUntilTheTrapEnds() {
+        BearTrapTurns.useForTest(clock, () -> List.of(first), account -> true);
+
+        playEvent(0);
+
+        assertEquals(1, turns.get(2L));
+        assertTrue(rallies.get(2L) >= 4, () -> "rallies " + rallies);
+    }
+
+    @Test
+    void failedCallsPauseTheNextOneButNeverEndThem() {
+        RallyAttempts attempts = new RallyAttempts();
+        attempts.record(false, Duration.ofSeconds(10));
+        assertTrue(attempts.allowed(Duration.ofSeconds(11)));
+        attempts.record(false, Duration.ofSeconds(20));
+        assertFalse(attempts.allowed(Duration.ofSeconds(21)));
+        assertFalse(attempts.allowed(Duration.ofSeconds(109)));
+        assertTrue(attempts.allowed(Duration.ofSeconds(110)));
+
+        attempts.record(false, Duration.ofSeconds(115));
+        assertTrue(attempts.allowed(Duration.ofSeconds(116)), "a second try after the pause as well");
+        attempts.record(false, Duration.ofSeconds(125));
+        assertFalse(attempts.allowed(Duration.ofSeconds(126)));
+
+        attempts.record(true, Duration.ofSeconds(220));
+        assertTrue(attempts.allowed(Duration.ofSeconds(221)));
+    }
+
     @Test
     void handsOverOnlyWhenTheNextAccountCanStillUseTheTime() {
         Duration early = Duration.ofSeconds(20);
@@ -254,11 +284,13 @@ class BearTrapTurnEventTest {
         }
         turns.merge(account.getId(), 1, Integer::sum);
         Instant started = clock.instant();
+        RallyAttempts attempts = new RallyAttempts();
         int empty = 0;
         while (clock.instant().isBefore(end)) {
             if (Duration.between(clock.instant(), end).toSeconds() > 360 && !BearTrapTurns.ownRallyOut(account)
-                    && free(account) > 0) {
+                    && attempts.allowed(Duration.between(started, clock.instant())) && free(account) > 0) {
                 clock.pass(CALL_SECONDS);
+                attempts.record(true, Duration.between(started, clock.instant()));
                 long seconds = BearTrapTurnPolicy.rallySeconds(MARCH_SECONDS);
                 BearTrapTurns.rallyOut(account, seconds);
                 send(account, seconds);

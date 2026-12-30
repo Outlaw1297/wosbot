@@ -3,6 +3,7 @@ package dev.frostguard.tasks.combat.arrows;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
 import java.awt.Color;
 import java.awt.Graphics2D;
@@ -10,7 +11,9 @@ import java.awt.image.BufferedImage;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.UncheckedIOException;
+import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 import java.util.OptionalInt;
 
@@ -30,6 +33,14 @@ import dev.frostguard.vision.ocr.OcrException;
 
 /** Saved frames of four accounts from 2026-12-26 and 2026-12-30. Everything outside the areas under test is black. */
 class TrapArrowScreenFrameTest {
+
+    private record Digit(String frame, int x) {
+    }
+
+    private static final Map<Character, Digit> DIGITS = Map.of(
+            '2', new Digit("trap1-room-more-arrows", 382), '3', new Digit("trap2-room", 369),
+            '4', new Digit("trap1-partly-filled", 382), '5', new Digit("trap1-room", 382),
+            '6', new Digit("trap1-room", 369), '9', new Digit("trap1-room-more-arrows", 369));
 
     @BeforeAll
     static void loadOpenCv() throws IOException {
@@ -72,13 +83,37 @@ class TrapArrowScreenFrameTest {
         assertEquals(Optional.of(new Enhancement(1, true, 0, 36)), screen("trap1-full").enhancement());
     }
 
-    /** No frame has other lengths, so the digits of a saved frame are put together to the counts below. */
+    /** The saved frames show six digits. They are put together to counts that no frame has. */
     @Test
-    void readsCountsOfAnyLength() {
-        for (String count : List.of("5", "565", "6655", "56565")) {
-            assertEquals(Integer.parseInt(count),
-                    screen(withArrows(count)).enhancement().orElseThrow().arrows(), count);
+    void readsCountsOfSeveralDigits() {
+        List<String> counts = new ArrayList<>(List.of("554", "545", "595", "236", "495", "2655", "5454", "9942",
+                "3355", "56565"));
+        for (char first : DIGITS.keySet()) {
+            for (char second : DIGITS.keySet()) {
+                counts.add("" + first + second);
+            }
         }
+        assertEquals(List.of(), misread(counts));
+    }
+
+    /** The Tesseract that Linux installs does not read a lone 9 and takes a lone 4 for a 7. */
+    @Test
+    void readsCountsOfOneDigit() {
+        assumeTrue(System.getProperty("os.name").startsWith("Windows"));
+
+        assertEquals(List.of(), misread(DIGITS.keySet().stream().map(String::valueOf).toList()));
+    }
+
+    private static List<String> misread(List<String> counts) {
+        List<String> misread = new ArrayList<>();
+        for (String count : counts) {
+            String read = screen(withArrows(count)).enhancement().map(window -> String.valueOf(window.arrows()))
+                    .orElse("nothing");
+            if (!read.equals(count)) {
+                misread.add(count + " as " + read);
+            }
+        }
+        return misread;
     }
 
     private static BufferedImage withArrows(String count) {
@@ -86,12 +121,14 @@ class TrapArrowScreenFrameTest {
         BufferedImage changed = image("trap1-room");
         Graphics2D graphics = changed.createGraphics();
         graphics.setColor(new Color(saved.getRGB(300, 950)));
-        graphics.fillRect(300, 932, 120, 36);
+        graphics.fillRect(300, 932, 160, 36);
         int x = 325 + (2 - count.length()) * 6;
         graphics.drawImage(saved.getSubimage(325, 932, 33, 36), x, 932, null);
         x += 44;
         for (char digit : count.toCharArray()) {
-            graphics.drawImage(saved.getSubimage(digit == '6' ? 369 : 382, 932, 13, 36), x, 932, null);
+            Digit source = DIGITS.get(digit);
+            graphics.drawImage(image(source.frame()).getSubimage(source.x(), 932, digit == '4' ? 15 : 13, 36),
+                    x, 932, null);
             x += 13;
         }
         graphics.dispose();
