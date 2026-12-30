@@ -36,6 +36,8 @@ problem. After the fix a second visit read it and ended normally.
 The digits 2, 3, 4, 5, 6, and 9 of those frames, put together to 52 counts, are
 all read. No frame of the misread count was saved, and 0, 1, 7, and 8 have not
 been seen in a count.
+Counts of one digit are tested on Windows only. Linux installs another Tesseract
+that does not read a lone 9 and takes a lone 4 for a 7.
 
 Unverified: a donation larger than the room a trap has left, and one that goes
 past a level.
