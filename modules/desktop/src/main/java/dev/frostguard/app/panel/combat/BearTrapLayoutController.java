@@ -117,6 +117,9 @@ public class BearTrapLayoutController extends AbstractProfileController {
     private CheckComboBox<Integer> checkComboBoxJoinFlag;
 
     @FXML
+    private CheckBox checkBoxDonateArrows;
+
+    @FXML
     private CheckBox checkBoxBuildSquads;
 
     @FXML
@@ -191,6 +194,7 @@ public class BearTrapLayoutController extends AbstractProfileController {
         registerTextField(textFieldPriorityLead, labelPriorityLeadError,
                 ConfigurationKeyEnum.BEAR_TRAP_PRIORITY_LEAD_MINUTES_INT);
 
+        checkBoxMappings.put(checkBoxDonateArrows, ConfigurationKeyEnum.BEAR_TRAP_DONATE_ARROWS_BOOL);
         checkBoxMappings.put(checkBoxBuildSquads, ConfigurationKeyEnum.BEAR_SQUADS_ENABLED_BOOL);
         registerTextField(textFieldSquadInfantry, labelSquadInfantryError,
                 ConfigurationKeyEnum.BEAR_SQUADS_INFANTRY_INT);

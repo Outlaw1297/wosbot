@@ -33,6 +33,7 @@ public enum TpDailyTaskEnum {
     ALLIANCE_TECH          (42,  "Alliance Tech",                ConfigurationKeyEnum.ALLIANCE_TECH_BOOL,                      RoutineCategory.ALLIANCE),
     ALLIANCE_TRIUMPH       (45,  "Alliance Triumph",             ConfigurationKeyEnum.ALLIANCE_TRIUMPH_BOOL,                   RoutineCategory.ALLIANCE),
     BEAR_SQUADS            (53,  "Bear Trap Squads",             ConfigurationKeyEnum.BEAR_SQUADS_ENABLED_BOOL,                RoutineCategory.ALLIANCE),
+    BEAR_TRAP_ARROWS       (54,  "Bear Trap Arrows",             ConfigurationKeyEnum.BEAR_TRAP_DONATE_ARROWS_BOOL,            RoutineCategory.ALLIANCE),
     BEAR_TRAP              (48,  "Bear Trap Event",              ConfigurationKeyEnum.BEAR_TRAP_EVENT_BOOL,                    RoutineCategory.ALLIANCE),
 
     /* ── chief orders ── */

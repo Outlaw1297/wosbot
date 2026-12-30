@@ -154,6 +154,7 @@ public enum ConfigurationKeyEnum {
     BEAR_SQUADS_REBUILD_DAYS_INT                ("7",       Integer.class,       ConfigCategory.EVENTS),
     BEAR_TRAP_ACTIVE_PETS_BOOL                  ("false",   Boolean.class,       ConfigCategory.EVENTS),
     BEAR_TRAP_CALL_RALLY_BOOL                   ("false",   Boolean.class,       ConfigCategory.EVENTS),
+    BEAR_TRAP_DONATE_ARROWS_BOOL                ("false",   Boolean.class,       ConfigCategory.EVENTS),
     BEAR_TRAP_EVENT_BOOL                        ("false",   Boolean.class,       ConfigCategory.EVENTS),
     BEAR_TRAP_ICON_PARTICIPATION_FALLBACK_BOOL  ("false",   Boolean.class,       ConfigCategory.EVENTS),
     BEAR_TRAP_JOIN_FLAG_INT                     ("1",       String.class,        ConfigCategory.EVENTS),
