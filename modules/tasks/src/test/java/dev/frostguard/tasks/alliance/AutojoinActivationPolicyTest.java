@@ -1,52 +1,40 @@
 package dev.frostguard.tasks.alliance;
 
-import dev.frostguard.api.configs.TpDailyTaskEnum;
-import org.junit.jupiter.api.Test;
-
-import java.util.List;
-
 import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.junit.jupiter.api.Assertions.assertTrue;
+
+import java.time.LocalDateTime;
+import java.util.Optional;
+
+import org.junit.jupiter.api.Test;
 
 class AutojoinActivationPolicyTest {
 
-    @Test
-    void defersForIntelWithinNextFiveTasks() {
-        List<TpDailyTaskEnum> queuedTasks = List.of(
-                TpDailyTaskEnum.ALLIANCE_CHESTS,
-                TpDailyTaskEnum.GATHER_RESOURCES,
-                TpDailyTaskEnum.INTEL,
-                TpDailyTaskEnum.DAILY_MISSIONS,
-                TpDailyTaskEnum.ALLIANCE_SHOP);
+    private static final LocalDateTime NOW = LocalDateTime.of(2026, 12, 30, 3, 11);
 
-        assertEquals(TpDailyTaskEnum.INTEL,
-                AutojoinActivationPolicy.findUpcomingResetTask(queuedTasks).orElseThrow());
+    @Test
+    void activatesRightAfterIntelWhenTheNextIntelIsAnHourAway() {
+        assertEquals(Optional.empty(), postpone(NOW.plusMinutes(60), false));
+        assertEquals(Optional.empty(), postpone(NOW.plusMinutes(6), false));
     }
 
     @Test
-    void defersForBearTrapWithinNextFiveTasks() {
-        assertEquals(TpDailyTaskEnum.BEAR_TRAP,
-                AutojoinActivationPolicy.findUpcomingResetTask(List.of(TpDailyTaskEnum.BEAR_TRAP))
-                        .orElseThrow());
+    void activatesWhenNoTaskWillTurnItOff() {
+        assertEquals(Optional.empty(), AutojoinActivationPolicy.postponeUntil(Optional.empty(), NOW, false));
     }
 
     @Test
-    void doesNotDeferForResetTaskAfterLookaheadWindow() {
-        List<TpDailyTaskEnum> queuedTasks = List.of(
-                TpDailyTaskEnum.ALLIANCE_CHESTS,
-                TpDailyTaskEnum.GATHER_RESOURCES,
-                TpDailyTaskEnum.DAILY_MISSIONS,
-                TpDailyTaskEnum.ALLIANCE_SHOP,
-                TpDailyTaskEnum.ALLIANCE_TECH,
-                TpDailyTaskEnum.INTEL);
-
-        assertTrue(AutojoinActivationPolicy.findUpcomingResetTask(queuedTasks).isEmpty());
+    void waitsForATaskThatIsAboutToTurnItOff() {
+        assertEquals(Optional.of(NOW.plusMinutes(8)), postpone(NOW.plusMinutes(3), false));
+        assertEquals(Optional.of(NOW.plusMinutes(5)), postpone(NOW.minusMinutes(20), false));
     }
 
     @Test
-    void doesNotDeferWhenUpcomingTasksLeaveAutojoinUntouched() {
-        assertTrue(AutojoinActivationPolicy.findUpcomingResetTask(List.of(
-                TpDailyTaskEnum.ALLIANCE_CHESTS,
-                TpDailyTaskEnum.GATHER_RESOURCES)).isEmpty());
+    void aTaskThatKeepsRetryingCannotKeepItOff() {
+        assertEquals(Optional.empty(), postpone(NOW.plusMinutes(3), true));
+        assertEquals(Optional.empty(), postpone(NOW.minusMinutes(20), true));
+    }
+
+    private static Optional<LocalDateTime> postpone(LocalDateTime resetTaskDue, boolean alreadyPostponed) {
+        return AutojoinActivationPolicy.postponeUntil(Optional.of(resetTaskDue), NOW, alreadyPostponed);
     }
 }

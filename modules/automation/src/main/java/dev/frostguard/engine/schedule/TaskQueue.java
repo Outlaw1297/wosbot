@@ -216,7 +216,17 @@ public class TaskQueue {
                 .anyMatch(t -> t.getDelay(TimeUnit.SECONDS) <= withinSec);
     }
 
-    public synchronized List<TpDailyTaskEnum> getNextQueuedTaskTypes(int limit) {
+    /** When the first queued task of one of these kinds is due. */
+    public synchronized Optional<LocalDateTime> getNextScheduledTime(Set<TpDailyTaskEnum> kinds) {
+        return taskBacklog.stream()
+                .filter(task -> kinds.contains(task.getTpTask()))
+                .map(DelayedTask::getScheduled)
+                .filter(Objects::nonNull)
+                .min(Comparator.naturalOrder());
+    }
+
+    /** The queue order, for tests. */
+    synchronized List<TpDailyTaskEnum> getNextQueuedTaskTypes(int limit) {
         if (limit <= 0) {
             return List.of();
         }
