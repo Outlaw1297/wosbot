@@ -22,6 +22,7 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.function.BiConsumer;
 import java.util.function.Predicate;
+import java.util.stream.Collectors;
 import java.util.stream.Stream;
 
 import org.slf4j.Logger;
@@ -1049,6 +1050,7 @@ public class TaskQueue {
 
     private void tryIdleInjection() {
         if (BearTrapProtectionPolicy.isFullPauseActive(profile)) return;
+        if (BearTrapOutsideHours.visitOpen(profile, LocalDateTime.now(activeHoursClock))) return;
 
         InjectionRule pending = GlobalMonitorService.getInstance().pollPendingInjection(profile.getId());
         if (pending == null) return;
@@ -1218,9 +1220,14 @@ public class TaskQueue {
         this.activeHoursClock = clock;
     }
 
-    /** Returns when the profile's active hours next open, or empty while it may run. */
+    /** Returns when the profile's active hours or its Bear Trap next open, or empty while it may run. */
     Optional<LocalDateTime> outsideActiveHours() {
-        return ProfileActiveHours.of(profile).nextOpening(LocalDateTime.now(activeHoursClock));
+        return BearTrapOutsideHours.nextOpening(profile, LocalDateTime.now(activeHoursClock));
+    }
+
+    private Optional<LocalDateTime> outsideActiveHours(DelayedTask task) {
+        return BearTrapOutsideHours.nextOpening(
+                profile, task.getTpTask(), LocalDateTime.now(activeHoursClock));
     }
 
     /**
@@ -1234,20 +1241,25 @@ public class TaskQueue {
      * hours open, change or are removed, here or across a restart, the task is due when it
      * would have been. Saving the opening instead left 103 tasks waiting for a midnight that no
      * longer applied after the operator removed the hours (22 Dec 2026).</p>
+     *
+     * <p>A Bear Trap visit ({@link BearTrapOutsideHours}) opens for its own tasks only. The others
+     * stay with the opening of the hours while the profile plays the trap.</p>
      */
     boolean holdOutsideActiveHours() {
+        releaseOutdatedActiveHoursHolds();
+        List<DelayedTask> deferred = deferBacklogUntilOpening();
+        if (!deferred.isEmpty()) {
+            deferred.forEach(this::recordDeferredState);
+            emitInfo("Outside active hours (" + ProfileActiveHours.of(profile).describe()
+                    + "). Deferred " + deferred.size() + " task(s) until " + deferred.stream()
+                            .map(task -> task.getScheduled().format(TS_FMT)).distinct().sorted()
+                            .collect(Collectors.joining(" or ")));
+        }
         Optional<LocalDateTime> opensAt = outsideActiveHours();
-        releaseOutdatedActiveHoursHolds(opensAt.orElse(null));
         if (opensAt.isEmpty()) {
             return false;
         }
         LocalDateTime opening = opensAt.get();
-        List<DelayedTask> deferred = deferBacklogUntil(opening);
-        if (!deferred.isEmpty()) {
-            deferred.forEach(this::recordDeferredState);
-            emitInfo("Outside active hours (" + ProfileActiveHours.of(profile).describe()
-                    + "). Deferred " + deferred.size() + " task(s) until " + opening.format(TS_FMT));
-        }
         if (!requiresSlotAcquisition(sessionOrigin)) {
             emitInfo("Outside active hours. Releasing the emulator until " + opening.format(TS_FMT));
             handOffVisit();
@@ -1261,16 +1273,19 @@ public class TaskQueue {
         return true;
     }
 
-    private synchronized List<DelayedTask> deferBacklogUntil(LocalDateTime opening) {
-        List<DelayedTask> early = taskBacklog.stream()
-                .filter(task -> task.getScheduled() == null || task.getScheduled().isBefore(opening))
-                .toList();
-        early.forEach(task -> {
-            taskBacklog.remove(task);
-            holdUntilOpening(task, opening);
-            taskBacklog.offer(task);
-        });
-        return early;
+    private synchronized List<DelayedTask> deferBacklogUntilOpening() {
+        List<DelayedTask> deferred = new ArrayList<>();
+        for (DelayedTask task : List.copyOf(taskBacklog)) {
+            outsideActiveHours(task)
+                    .filter(opening -> task.getScheduled() == null || task.getScheduled().isBefore(opening))
+                    .ifPresent(opening -> {
+                        taskBacklog.remove(task);
+                        holdUntilOpening(task, opening);
+                        taskBacklog.offer(task);
+                        deferred.add(task);
+                    });
+        }
+        return deferred;
     }
 
     private void holdUntilOpening(DelayedTask task, LocalDateTime opening) {
@@ -1279,16 +1294,16 @@ public class TaskQueue {
     }
 
     /**
-     * Returns tasks held for an opening other than {@code opening} (null while the hours are
-     * open) to their own schedule. A task something else has rescheduled since keeps that time.
+     * Returns tasks that are no longer held for the opening that applies to them to their own
+     * schedule. A task something else has rescheduled since keeps that time.
      */
-    private void releaseOutdatedActiveHoursHolds(LocalDateTime opening) {
+    private void releaseOutdatedActiveHoursHolds() {
         List<DelayedTask> released = new ArrayList<>();
         synchronized (this) {
             List<DelayedTask> queued = List.copyOf(taskBacklog);
             for (DelayedTask task : List.copyOf(activeHoursHolds.keySet())) {
                 ActiveHoursHold hold = activeHoursHolds.get(task);
-                if (hold.opening().equals(opening)) {
+                if (outsideActiveHours(task).filter(hold.opening()::equals).isPresent()) {
                     continue;
                 }
                 activeHoursHolds.remove(task);
@@ -1314,7 +1329,7 @@ public class TaskQueue {
 
     /** Catches a task enqueued after this tick's active-hours check. */
     private boolean deferOutsideActiveHours(DelayedTask task) {
-        Optional<LocalDateTime> opensAt = outsideActiveHours();
+        Optional<LocalDateTime> opensAt = outsideActiveHours(task);
         if (opensAt.isEmpty()) {
             return false;
         }
@@ -1887,8 +1902,12 @@ public class TaskQueue {
      */
     protected boolean otherEmulatorDemand() {
         return EmulatorSlotFairness.otherEmulatorDemand(
-                deviceBridge.hasWaitingProfilesOnOtherEmulators(profile.getEmulatorNumber()),
-                otherEmulatorsHaveDueWork());
+                otherEmulatorsAreWaiting(), otherEmulatorsHaveDueWork());
+    }
+
+    private boolean otherEmulatorsAreWaiting() {
+        return !BearTrapOutsideHours.visitOpen(profile)
+                && deviceBridge.hasWaitingProfilesOnOtherEmulators(profile.getEmulatorNumber());
     }
 
     /**
@@ -1914,8 +1933,7 @@ public class TaskQueue {
             peerCandidate = findEarliestDueSoonPeerOnSameEmulator(LocalDateTime.now());
             peerDueSoon = peerCandidate.isPresent();
         }
-        boolean otherEmulatorWaiters = deviceBridge.hasWaitingProfilesOnOtherEmulators(
-                profile.getEmulatorNumber());
+        boolean otherEmulatorWaiters = otherEmulatorsAreWaiting();
         boolean dueWorkOnOtherEmulators = otherEmulatorsHaveDueWork();
         boolean otherEmulatorDemand = EmulatorSlotFairness.otherEmulatorDemand(
                 otherEmulatorWaiters, dueWorkOnOtherEmulators);
@@ -2109,9 +2127,13 @@ public class TaskQueue {
     /**
      * True when an enabled profile on a different emulator still has due work
      * (or an open pass). Used so same-emulator handoff yields even before that
-     * profile has joined the global wait queue.
+     * profile has joined the global wait queue. A Bear Trap visit outside the active hours
+     * neither takes a slot of the limit nor frees one.
      */
     private boolean otherEmulatorsHaveDueWork() {
+        if (BearTrapOutsideHours.visitOpen(profile)) {
+            return false;
+        }
         if (profile == null || profile.getEmulatorNumber() == null || profile.getEmulatorNumber().isBlank()) {
             return false;
         }
@@ -2133,7 +2155,7 @@ public class TaskQueue {
             if (queue == null || !queue.canTakeTurn()) {
                 continue;
             }
-            if (queue.needsGlobalSlot()) {
+            if (queue.needsGlobalSlot() && !BearTrapOutsideHours.visitOpen(other)) {
                 return true;
             }
         }

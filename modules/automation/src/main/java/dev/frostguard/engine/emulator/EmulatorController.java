@@ -14,6 +14,7 @@ import dev.frostguard.api.configs.*;
 import dev.frostguard.engine.emulator.instance.*;
 import dev.frostguard.api.domain.*;
 import dev.frostguard.engine.input.TapInteractionService;
+import dev.frostguard.engine.schedule.BearTrapOutsideHours;
 import dev.frostguard.engine.schedule.QueuedEmulatorTask;
 import dev.frostguard.engine.calibration.AdaptiveCalibrationEngine;
 import dev.frostguard.engine.calibration.FrameEpochGuard;
@@ -44,7 +45,7 @@ public class EmulatorController {
     // a configurable settle delay before the next launch is permitted.
     private final ReentrantLock emulatorLaunchLock = new ReentrantLock();
     private final PriorityQueue<QueuedEmulatorTask> queue   = new PriorityQueue<>();
-    private final Set<Thread>        slots        = new HashSet<>();
+    private final Map<Thread, AccountDescriptor> slots = new HashMap<>();
     private final Map<String,Thread> dev2thread   = new HashMap<>();
     private final Map<Thread,String> thread2dev   = new HashMap<>();
     private final Map<String,String> dev2profile  = new ConcurrentHashMap<>();
@@ -563,7 +564,7 @@ public class EmulatorController {
         lock.lock();
         try {
             // try reuse existing slot
-            if (slots.contains(self)) {
+            if (slots.containsKey(self)) {
                 String mapped = thread2dev.get(self);
                 if (devIdx.equals(mapped) && !devConflict(devIdx, self) && backend.isRunning(devIdx)) {
                     dev2profile.put(devIdx, profile.getName());
@@ -582,7 +583,8 @@ public class EmulatorController {
             // reservation deadlocks capacity (donor re-queues ahead of the peer).
             boolean takingHandoff = isHandoffReservation(devIdx, profile.getId());
             if (canClaimDevice(devIdx, self, profile.getId(), takingHandoff)
-                    && slotIsFreeForImmediateClaim(queue.size(), occupiedCapacity(), maxSlots, takingHandoff)) {
+                    && slotIsFreeForImmediateClaim(queue.size(), occupiedCapacity(), maxSlots,
+                            takingHandoff || BearTrapOutsideHours.visitOpen(profile))) {
                 grant(self, devIdx, profile); return;
             }
             QueuedEmulatorTask ticket = new QueuedEmulatorTask(self, profile, slotTurnFor(profile));
@@ -593,13 +595,14 @@ public class EmulatorController {
                 expireStaleHandoffReservations(System.currentTimeMillis());
                 boolean atHead = queue.peek() == ticket;
                 boolean handoff = isHandoffReservation(devIdx, profile.getId());
-                boolean room = occupiedCapacity() < maxSlots || handoff;
+                boolean skipsLimit = handoff || BearTrapOutsideHours.visitOpen(profile);
+                boolean room = skipsLimit || occupiedCapacity() < maxSlots;
                 boolean free = canClaimDevice(devIdx, self, profile.getId(), handoff);
-                // Reserved peers jump the FIFO queue; otherwise only the head may claim.
-                if (free && room && (handoff || atHead)) {
+                // Accounts outside the limit jump the FIFO queue; otherwise only the head may claim.
+                if (free && room && (skipsLimit || atHead)) {
                     break;
                 }
-                if (!atHead && !handoff && room && free) {
+                if (!atHead && room && free) {
                     QueuedEmulatorTask head = queue.peek();
                     if (head != null && devConflict(head.getEmulatorNumber(), head.getThread())) break;
                 }
@@ -625,7 +628,7 @@ public class EmulatorController {
         try {
             profile.setQueuePosition(Integer.MAX_VALUE);
             String devIdx = thread2dev.get(self);
-            if (slots.remove(self) && devIdx != null) {
+            if (slots.remove(self) != null && devIdx != null) {
                 dev2thread.remove(devIdx); thread2dev.remove(self);
                 dev2profile.remove(devIdx);
                 if (applyCooldown) {
@@ -687,14 +690,21 @@ public class EmulatorController {
         finally { lock.unlock(); }
     }
 
+    /** The configured number, and one more for each emulator that runs only for a Bear Trap visit. */
     public int getMaxRunningEmulators() {
-        return maxSlots;
+        lock.lock();
+        try {
+            return maxSlots + slots.size() - countedSlots(slots.values());
+        } finally {
+            lock.unlock();
+        }
     }
 
     /**
      * True when at least one waiter needs a different emulator than
      * {@code deviceIndex}. Same-emulator siblings waiting for a character
-     * switch do not count — they can still receive a reserved handoff.
+     * switch do not count — they can still receive a reserved handoff. Neither does an
+     * account that comes only for its Bear Trap, which does not need a slot of the limit.
      */
     public boolean hasWaitingProfilesOnOtherEmulators(String deviceIndex) {
         if (deviceIndex == null || deviceIndex.isBlank()) {
@@ -704,7 +714,8 @@ public class EmulatorController {
         try {
             for (QueuedEmulatorTask waiter : queue) {
                 String waiterEmu = waiter.getEmulatorNumber();
-                if (waiterEmu != null && !waiterEmu.isBlank() && !deviceIndex.equals(waiterEmu)) {
+                if (waiterEmu != null && !waiterEmu.isBlank() && !deviceIndex.equals(waiterEmu)
+                        && !BearTrapOutsideHours.visitOpen(waiter.getProfile())) {
                     return true;
                 }
             }
@@ -718,10 +729,10 @@ public class EmulatorController {
         return slotIsFreeForImmediateClaim(waiting, held, maxSlots, false);
     }
 
-    static boolean slotIsFreeForImmediateClaim(int waiting, int held, int maxSlots, boolean takingHandoff) {
+    static boolean slotIsFreeForImmediateClaim(int waiting, int held, int maxSlots, boolean skipsLimit) {
         // Handoff peers skip the waiting-queue gate; holding the reservation already
         // accounts for capacity until grant().
-        if (takingHandoff) {
+        if (skipsLimit) {
             return true;
         }
         return waiting == 0 && held < maxSlots;
@@ -746,7 +757,7 @@ public class EmulatorController {
     }
 
     private void grant(Thread t, String d, AccountDescriptor p) {
-        slots.add(t); dev2thread.put(d, t); thread2dev.put(t, d); dev2profile.put(d, p.getName());
+        slots.put(t, p); dev2thread.put(d, t); thread2dev.put(t, d); dev2profile.put(d, p.getName());
         clearHandoffReservationLocked(d);
         p.setQueuePosition(0); cond.signalAll();
         LOG.info("{} got slot dev {}, {}/{} (reserved={})",
@@ -760,7 +771,12 @@ public class EmulatorController {
                 reservedUnowned++;
             }
         }
-        return occupiedCapacity(slots.size(), reservedUnowned);
+        return occupiedCapacity(countedSlots(slots.values()), reservedUnowned);
+    }
+
+    /** An emulator that runs only for a Bear Trap outside the active hours comes on top of the limit. */
+    static int countedSlots(Collection<AccountDescriptor> holders) {
+        return (int) holders.stream().filter(holder -> !BearTrapOutsideHours.visitOpen(holder)).count();
     }
 
     private boolean isHandoffReservation(String deviceIndex, Long profileId) {

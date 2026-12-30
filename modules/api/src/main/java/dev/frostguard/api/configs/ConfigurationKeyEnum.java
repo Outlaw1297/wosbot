@@ -177,6 +177,8 @@ public enum ConfigurationKeyEnum {
     BEAR_TRAP_RECALL_TROOPS_BOOL                ("false",   Boolean.class,       ConfigCategory.EVENTS),
     /** Accounts on one emulator that have this on switch places during the same trap. */
     BEAR_TRAP_TAKE_TURNS_BOOL                   ("false",   Boolean.class,       ConfigCategory.EVENTS),
+    /** Plays the trap while the account's active hours are closed, on top of the emulator limit. */
+    BEAR_TRAP_OUTSIDE_HOURS_BOOL                ("false",   Boolean.class,       ConfigCategory.EVENTS),
     BEAR_TRAP_TIMER_1_ENABLED_BOOL              ("false",   Boolean.class,       ConfigCategory.EVENTS),
     BEAR_TRAP_TIMER_1_BLOCK_RALLIES_BOOL        ("true",    Boolean.class,       ConfigCategory.EVENTS),
     BEAR_TRAP_TIMER_1_PAUSE_ALL_TASKS_BOOL      ("false",   Boolean.class,       ConfigCategory.EVENTS),

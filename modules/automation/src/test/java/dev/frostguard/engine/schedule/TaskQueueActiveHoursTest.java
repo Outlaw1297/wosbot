@@ -8,6 +8,8 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import java.time.Clock;
 import java.time.LocalDateTime;
 import java.time.ZoneId;
+import java.time.ZoneOffset;
+import java.time.format.DateTimeFormatter;
 import java.util.List;
 import java.util.UUID;
 import java.util.concurrent.atomic.AtomicInteger;
@@ -172,6 +174,48 @@ class TaskQueueActiveHoursTest {
             assertEquals(own, DailyTaskRepository.getRepository()
                     .findByAccountIdAndTaskType(profile.getId(), type).getNextRunAt(), type.name());
         }
+    }
+
+    /** The trap opens Monday 04:00, so with the default 10 minutes of preparation the visit starts 03:50. */
+    @Test
+    void aBearTrapVisitRunsOnlyTheTrapAndThenClosesUntilTheHours() {
+        AccountDescriptor profile = persistedProfile("08:00-23:00");
+        LocalDateTime trap = MONDAY_0300.plusHours(1);
+        LocalDateTime arrival = trap.minusMinutes(10);
+        profile.setConfig(ConfigurationKeyEnum.BEAR_TRAP_EVENT_BOOL, true);
+        profile.setConfig(ConfigurationKeyEnum.BEAR_TRAP_OUTSIDE_HOURS_BOOL, true);
+        profile.setConfig(ConfigurationKeyEnum.BEAR_TRAP_SCHEDULE_DATETIME_STRING,
+                DateTimeFormatter.ofPattern("dd-MM-yyyy HH:mm").format(
+                        trap.atZone(ZONE).withZoneSameInstant(ZoneOffset.UTC)));
+        HeldQueue queue = new HeldQueue(profile, MONDAY_0300);
+        LocalDateTime overdue = MONDAY_0300.minusMinutes(5);
+        CountingTask signIn = queued(queue, profile, TpDailyTaskEnum.INITIALIZE, overdue);
+        CountingTask other = queued(queue, profile, TpDailyTaskEnum.DUMMY_TASK, overdue);
+        CountingTask bear = queued(queue, profile, TpDailyTaskEnum.BEAR_TRAP, arrival);
+
+        assertTrue(queue.holdOutsideActiveHours(), "closed until the visit");
+        assertEquals(arrival, signIn.getScheduled());
+        assertEquals(arrival, bear.getScheduled());
+        assertEquals(MONDAY_0800, other.getScheduled());
+
+        queue.useActiveHoursClock(Clock.fixed(arrival.atZone(ZONE).toInstant(), ZONE));
+        assertFalse(queue.holdOutsideActiveHours(), "open for the trap");
+        assertEquals(overdue, signIn.getScheduled(), "the sign-in is due");
+        assertEquals(arrival, bear.getScheduled(), "the trap is due");
+        assertEquals(MONDAY_0800, other.getScheduled(), "nothing else is");
+        CountingTask startedDuringTheTrap = new CountingTask(profile, null, TpDailyTaskEnum.DUMMY_TASK);
+        startedDuringTheTrap.reschedule(overdue);
+        assertFalse(queue.executeTask(startedDuringTheTrap));
+        assertEquals(0, startedDuringTheTrap.runs.get());
+
+        queue.useActiveHoursClock(Clock.fixed(trap.plusMinutes(31).atZone(ZONE).toInstant(), ZONE));
+        assertTrue(queue.holdOutsideActiveHours(), "closed when the trap ends");
+        assertEquals(MONDAY_0800, signIn.getScheduled());
+        assertEquals(MONDAY_0800, other.getScheduled());
+
+        queue.useActiveHoursClock(Clock.fixed(MONDAY_0800.atZone(ZONE).toInstant(), ZONE));
+        assertFalse(queue.holdOutsideActiveHours());
+        assertEquals(overdue, other.getScheduled(), "due as it would have been");
     }
 
     private static CountingTask queued(TaskQueue queue, AccountDescriptor profile, TpDailyTaskEnum type,

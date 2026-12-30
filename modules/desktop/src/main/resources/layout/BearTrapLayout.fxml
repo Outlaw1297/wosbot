@@ -123,6 +123,12 @@
                             <Label maxWidth="Infinity" styleClass="task-card-description"
                                    text="Turn this on for each account that should play the same trap. The bot switches between them until the trap ends, and each account calls and joins rallies on its turn. Their other tasks wait until the trap is over."
                                    wrapText="true" />
+                            <CheckBox fx:id="checkBoxOutsideHours" maxWidth="Infinity"
+                                      mnemonicParsing="false"
+                                      text="Play the trap outside this account's active hours" />
+                            <Label maxWidth="Infinity" styleClass="task-card-description"
+                                   text="The account signs in for the trap only and signs out when it ends. Its other tasks wait for its hours. Its emulator may run in addition to the maximum number of emulators."
+                                   wrapText="true" />
                             <CheckBox fx:id="checkBoxPrioritySlot" maxWidth="Infinity"
                                       mnemonicParsing="false"
                                       text="Priority slot for this account's Bear Trap" />

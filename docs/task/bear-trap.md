@@ -37,7 +37,8 @@ preparation until the end.
   account starts. After two missed sign-ins the account sits out the rest of the
   trap unless it is the only one left. A turn that stops reporting is taken away
   after 210 seconds.
-- Paused accounts and accounts outside their active hours are skipped.
+- Paused accounts and accounts outside their active hours are skipped, unless they
+  play the trap outside their hours (below).
 - The marker that a trap is running cannot start or interrupt a turn. Turns
   follow the configured schedule only.
 
@@ -47,6 +48,18 @@ The next call came 6:15 to 6:36 after the last one, although the rally was home
 after 5:41 to 5:49. Waiting for the own rally was added for that; it has been
 simulated with the step times of that log, not run live. A failed own rally
 saves a frame under `logs/snapshot/beartrap/`.
+
+## Outside the active hours
+
+With "Play the trap outside this account's active hours" on, an account whose hours
+are closed signs in when its trap preparation starts (earlier with turns or the
+priority slot) and signs out when the trap ends. Only Initialize and Bear Trap run
+in between; everything else waits for the hours. The account's emulator runs in
+addition to the maximum number of emulators, so accounts on another emulator can
+play the same trap. The game signs out anyone who plays on the same login by hand.
+
+Two emulators ran a whole trap on 2026-12-30 with the hours and the maximum changed
+by hand. This setting itself has not run live.
 
 ## Joining
 
