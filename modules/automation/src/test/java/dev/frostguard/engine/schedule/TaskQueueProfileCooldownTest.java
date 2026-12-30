@@ -22,6 +22,8 @@ import java.time.LocalDateTime;
 import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Optional;
+import java.util.Set;
 import java.util.UUID;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -320,6 +322,20 @@ class TaskQueueProfileCooldownTest {
                 TpDailyTaskEnum.DUMMY_TASK,
                 TpDailyTaskEnum.INITIALIZE), queue.getNextQueuedTaskTypes(2));
         assertTrue(queue.statusModel.isIdleTimeExceeded());
+    }
+
+    @Test
+    void tellsWhenTheFirstTaskOfSomeKindsIsDue() {
+        AccountDescriptor profile = persistedProfile();
+        IdleRecordingTaskQueue queue = new IdleRecordingTaskQueue(profile);
+        LocalDateTime intelDue = LocalDateTime.now().plusMinutes(60);
+        queue.enqueue(new RecordingTask(profile, TpDailyTaskEnum.DUMMY_TASK, intelDue.minusMinutes(30)));
+        queue.enqueue(new RecordingTask(profile, TpDailyTaskEnum.BEAR_TRAP, intelDue.plusHours(9)));
+        queue.enqueue(new RecordingTask(profile, TpDailyTaskEnum.INTEL, intelDue));
+
+        assertEquals(Optional.of(intelDue),
+                queue.getNextScheduledTime(Set.of(TpDailyTaskEnum.INTEL, TpDailyTaskEnum.BEAR_TRAP)));
+        assertEquals(Optional.empty(), queue.getNextScheduledTime(Set.of(TpDailyTaskEnum.ARENA)));
     }
 
     private static AccountDescriptor persistedProfile() {

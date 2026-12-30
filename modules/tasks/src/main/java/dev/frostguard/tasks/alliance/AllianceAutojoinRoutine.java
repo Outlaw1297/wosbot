@@ -10,7 +10,6 @@ import dev.frostguard.engine.schedule.DelayedTask;
 import dev.frostguard.engine.schedule.LaunchPoint;
 import dev.frostguard.engine.schedule.TaskQueue;
 import java.time.LocalDateTime;
-import java.util.List;
 import java.util.Optional;
 
 public class AllianceAutojoinRoutine extends DelayedTask {
@@ -47,9 +46,10 @@ private static final int DEFAULT_QUEUE_COUNT_VALUE = 3;
 
 private static final int SCHEDULE_HOURS_VALUE = 7;
 
-private static final int SCHEDULE_MINUTES_VALUE = 50;
+/** One activation lasts 8 hours. The margin covers a visit that starts late. */
+private static final int SCHEDULE_MINUTES_VALUE = 30;
 
-private static final int LOOKAHEAD_RETRY_MINUTES_VALUE = 5;
+private boolean postponedOnce;
 
 private boolean useAllTroops;
 
@@ -91,18 +91,17 @@ private boolean deferForUpcomingAutoJoinReset() {
 			return false;
 		}
 
-		List<TpDailyTaskEnum> queuedTasks = queue.getNextQueuedTaskTypes(
-				AutojoinActivationPolicy.LOOKAHEAD_TASK_COUNT);
-		Optional<TpDailyTaskEnum> resetTask = AutojoinActivationPolicy.findUpcomingResetTask(queuedTasks);
-		if (resetTask.isEmpty()) {
+		Optional<LocalDateTime> resetDue = queue.getNextScheduledTime(AutojoinActivationPolicy.AUTOJOIN_RESET_TASKS);
+		Optional<LocalDateTime> retryAt = AutojoinActivationPolicy.postponeUntil(
+				resetDue, LocalDateTime.now(), postponedOnce);
+		postponedOnce = retryAt.isPresent();
+		if (retryAt.isEmpty()) {
 			return false;
 		}
 
-		reschedule(LocalDateTime.now().plusMinutes(LOOKAHEAD_RETRY_MINUTES_VALUE));
-		logInfo(routineLogAllianceAutojoinLine("Deferring activation because "
-				+ resetTask.get().getName() + " is within the next "
-				+ AutojoinActivationPolicy.LOOKAHEAD_TASK_COUNT
-				+ " queued tasks and will restore auto-join afterwards"));
+		reschedule(retryAt.get());
+		logInfo(routineLogAllianceAutojoinLine("Postponing activation once because Intel or Bear Trap, due at "
+				+ resetDue.get() + ", would turn auto-join off again. Next try at " + retryAt.get()));
 		return true;
 	}
 
