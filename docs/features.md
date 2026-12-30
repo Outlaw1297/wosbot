@@ -11,6 +11,7 @@ the release notes for recent changes.
 - Polar Terror hunts
 - Bear Trap preparation, protection, participation, and rally behavior
 - Bear Trap squads: builds and saves formations 1 to 7
+- Bear Trap arrows: donates Explosive Arrowheads to the alliance's traps
 - Alliance rally autojoin
 - Beast Hunting with march, level, and stamina settings
 - Tundra Truck processing

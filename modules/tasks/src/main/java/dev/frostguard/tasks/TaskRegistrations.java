@@ -9,6 +9,7 @@ import dev.frostguard.tasks.alliance.*;
 import dev.frostguard.tasks.analytics.GameAnalyticsRoutine;
 import dev.frostguard.tasks.city.*;
 import dev.frostguard.tasks.combat.*;
+import dev.frostguard.tasks.combat.arrows.TrapArrowRoutine;
 import dev.frostguard.tasks.combat.squads.BearSquadRoutine;
 import dev.frostguard.tasks.dailies.*;
 import dev.frostguard.tasks.economy.*;
@@ -106,6 +107,7 @@ public class TaskRegistrations {
             case EVENT_BERSERK_CRYPTID -> new ManualRallyJoinRoutine(profile, type);
             case BEAR_TRAP -> new BearTrapRoutine(profile, type);
             case BEAR_SQUADS -> new BearSquadRoutine(profile, type);
+            case BEAR_TRAP_ARROWS -> new TrapArrowRoutine(profile, type);
 
             // Alliance
             case ALLIANCE_AUTOJOIN -> new AllianceAutojoinRoutine(profile, type);

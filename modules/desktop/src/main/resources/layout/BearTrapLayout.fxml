@@ -172,6 +172,19 @@
 
                 <VBox styleClass="content-card">
                     <HBox maxWidth="Infinity" styleClass="header-blue">
+                        <CheckBox fx:id="checkBoxDonateArrows" mnemonicParsing="false"
+                                  style="-fx-font-size: 15px; -fx-font-weight: bold;"
+                                  text="Donate arrows to the alliance's traps" />
+                    </HBox>
+                    <VBox spacing="10" styleClass="task-section-inner">
+                        <Label maxWidth="Infinity" styleClass="task-card-description"
+                               text="Every 6 hours the bot gives all Explosive Arrowheads this account has to a trap that is not full yet. The trap selected above comes first, then the other one. It works without Bear Trap automation."
+                               wrapText="true" />
+                    </VBox>
+                </VBox>
+
+                <VBox styleClass="content-card">
+                    <HBox maxWidth="Infinity" styleClass="header-blue">
                         <CheckBox fx:id="checkBoxBuildSquads" mnemonicParsing="false"
                                   style="-fx-font-size: 15px; -fx-font-weight: bold;"
                                   text="Build the squads for this account" />

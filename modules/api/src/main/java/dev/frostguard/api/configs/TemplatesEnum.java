@@ -114,6 +114,7 @@ public enum TemplatesEnum {
     NOMADIC_MERCHANT_REFRESH, NOMADIC_MERCHANT_GEM_PRICE, SHOP_MYSTERY_BUTTON, MYSTERY_SHOP_FREE_REWARD, MYSTERY_SHOP_DAILY_REFRESH, MYSTERY_SHOP_250_BADGES_BUTTON,
     MYSTERY_SHOP_MYTHIC_SHARDS_BUTTON, MYSTERY_SHOP_CHEST_ICON, MYSTERY_SHOP_SOLD_OUT,
     SHOP_LABYRINTH_TAB, SHOP_LABYRINTH_TAB_SELECTED, LABYRINTH_SHOP_MITHRIL, LABYRINTH_SHOP_REFINED_FIRE_CRYSTAL, LABYRINTH_SHOP_MYTHIC_GENERAL_SHARD,
+    TRAP_ENHANCEMENT_BUTTON,
     SQUAD_PAGE_TITLE, SQUAD_PICKER_TITLE, SQUAD_SAVE_TITLE,
     SQUAD_HERO_HECTOR, SQUAD_HERO_JERONIMO, SQUAD_HERO_MIA, SQUAD_HERO_RUFUS, SQUAD_HERO_BLANCHETTE,
     SQUAD_HERO_JESSIE, SQUAD_HERO_JASSER, SQUAD_HERO_SEO_YOON, SQUAD_HERO_MAGNUS, SQUAD_HERO_REINA,
@@ -354,6 +355,7 @@ public enum TemplatesEnum {
         if (containsSegment(path, "/events/"))       return TemplateArea.EVENT;
         if (containsSegment(path, "/rally/"))        return TemplateArea.COMBAT;
         if (containsSegment(path, "/bearsquads/"))   return TemplateArea.COMBAT;
+        if (containsSegment(path, "/beartrap/"))     return TemplateArea.COMBAT;
         if (containsSegment(path, "/arena/"))        return TemplateArea.COMBAT;
         if (containsSegment(path, "/polarterror/"))  return TemplateArea.COMBAT;
         if (containsSegment(path, "/island/"))       return TemplateArea.ISLAND;
