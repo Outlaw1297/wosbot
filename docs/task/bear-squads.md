@@ -1,7 +1,12 @@
 # Bear Trap Squads
 
-Saves formations 1 to 7 for the Bear Trap (Chief Profile, Troops, Squads). It overwrites what is stored in them,
-runs when enabled and then every configured number of days, and does not start within 30 minutes of the trap.
+Saves formations 1 to 7 for the Bear Trap (Chief Profile, Troops, Squads). It overwrites what is stored in them and
+does not start within 30 minutes of the trap.
+
+Turning it on asks for one of two modes:
+
+- Just once (default): builds the squads now and turns itself off after a checked build. A stored next run is ignored.
+- Every few days: rebuilds until it is turned off.
 
 ## Heroes
 
@@ -25,11 +30,14 @@ can march at once. The page counts troops that are out marching as well.
   of troops and the same heroes.
 - An unfinished build keeps a snapshot under `bearsquads` and retries after 30 minutes, then every 6 hours.
 
+## Bear Trap settings
+
+After a checked build, Rally Flag becomes 1 and Join Flag becomes the joining formations that were built, so the
+Bear Trap does not send formations left alone by the build. Without any joining squad the Join Flag stays as it is.
+
 ## Evidence
 
 Positions, hero portraits, stars, troop rows and the save window come from frames of four accounts (2026-12-29).
 
 Not verified: a complete live run; Jeronimo's portrait, which was made from the locked hero picture because none of
 these accounts owns the hero; a save window that has "Save by Troop Ratio" ticked.
-
-The routine does not change the Join Flag setting of the Bear Trap task.

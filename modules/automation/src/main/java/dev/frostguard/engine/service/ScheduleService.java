@@ -619,7 +619,7 @@ public class ScheduleService {
 			persistNextSchedule(account, TpDailyTaskEnum.CITY_SHIELD_EVENT, plan.nextRun(), null);
 			log(TpMessageSeverityEnum.INFO, task.getTaskName(), account.getName(),
 					"City shield event schedule aligned: " + formatTime(plan.nextRun()));
-		} else if (saved == null) {
+		} else if (saved == null || startsAfresh(account, task.getTpTask())) {
 			scheduleFreshTask(task, account);
 			state.setNextExecutionTime(task.getScheduled());
 		} else {
@@ -638,6 +638,12 @@ public class ScheduleService {
 		}
 		TaskManagementService.shared().recordTaskState(account.getId(), state);
 		queue.enqueue(task);
+	}
+
+	/** A build that runs only once is always meant for now. A stored date is left over from repeated builds. */
+	static boolean startsAfresh(AccountDescriptor account, TpDailyTaskEnum type) {
+		return type == TpDailyTaskEnum.BEAR_SQUADS && !Boolean.TRUE.equals(
+				account.getConfig(ConfigurationKeyEnum.BEAR_SQUADS_REPEAT_BOOL, Boolean.class));
 	}
 
 	private void scheduleFreshTask(DelayedTask task, AccountDescriptor account) {

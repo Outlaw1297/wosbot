@@ -11,6 +11,7 @@ import java.util.Set;
 import java.util.function.BiPredicate;
 import java.util.function.Function;
 import java.util.function.Predicate;
+import java.util.stream.Collectors;
 
 import dev.frostguard.api.configs.ConfigurationKeyEnum;
 import dev.frostguard.api.configs.TpDailyTaskEnum;
@@ -97,20 +98,53 @@ public class BearSquadRoutine extends DelayedTask {
 
     void finish(Result result) {
         List<Integer> formations = result.saved().stream().map(entry -> entry.squad().formation()).toList();
-        if (result.problem() == null) {
-            LocalDateTime next = LocalDateTime.now().plusDays(setting(
-                    ConfigurationKeyEnum.BEAR_SQUADS_REBUILD_DAYS_INT, 1));
-            lastVisitFailed = false;
-            logInfo("Bear Trap squads saved and checked in formations " + formations + ". Next build at "
-                    + next.format(DATETIME_FORMATTER) + ".");
+        if (result.problem() != null) {
+            LocalDateTime next = LocalDateTime.now().plusMinutes(
+                    lastVisitFailed ? NEXT_RETRY_MINUTES : FIRST_RETRY_MINUTES);
+            lastVisitFailed = true;
+            logWarning("Bear Trap squads are not finished: " + result.problem() + ". Saved so far: formations "
+                    + formations + ". Next try at " + next.format(DATETIME_FORMATTER) + "; " + snapshot() + ".");
             reschedule(next);
             return;
         }
-        LocalDateTime next = LocalDateTime.now().plusMinutes(lastVisitFailed ? NEXT_RETRY_MINUTES : FIRST_RETRY_MINUTES);
-        lastVisitFailed = true;
-        logWarning("Bear Trap squads are not finished: " + result.problem() + ". Saved so far: formations "
-                + formations + ". Next try at " + next.format(DATETIME_FORMATTER) + "; " + snapshot() + ".");
-        reschedule(next);
+        lastVisitFailed = false;
+        logInfo("Bear Trap squads saved and checked in formations " + formations + ".");
+        useInBearTrap(formations);
+        if (Boolean.TRUE.equals(profile.getConfig(ConfigurationKeyEnum.BEAR_SQUADS_REPEAT_BOOL, Boolean.class))) {
+            LocalDateTime next = LocalDateTime.now().plusDays(setting(
+                    ConfigurationKeyEnum.BEAR_SQUADS_REBUILD_DAYS_INT, 1));
+            logInfo("Next build of the Bear Trap squads at " + next.format(DATETIME_FORMATTER) + ".");
+            reschedule(next);
+            return;
+        }
+        logInfo("The Bear Trap squads were to be built once, so the task turns itself off.");
+        setRecurring(false);
+        store(ConfigurationKeyEnum.BEAR_SQUADS_ENABLED_BOOL, false);
+    }
+
+    /** The Bear Trap must not send formations that this build left alone. */
+    private void useInBearTrap(List<Integer> formations) {
+        if (formations.contains(BearSquadPlan.RALLY_FORMATION)) {
+            store(ConfigurationKeyEnum.BEAR_TRAP_RALLY_FLAG_INT, BearSquadPlan.RALLY_FORMATION);
+        }
+        String joining = formations.stream().filter(formation -> formation != BearSquadPlan.RALLY_FORMATION)
+                .map(String::valueOf).collect(Collectors.joining(","));
+        if (joining.isEmpty()) {
+            logWarning("No joining squad could be built, so the Join Flag setting stays as it is.");
+            return;
+        }
+        store(ConfigurationKeyEnum.BEAR_TRAP_JOIN_FLAG_INT, joining);
+        logInfo("Bear Trap now joins with formations " + joining + ".");
+    }
+
+    private void store(ConfigurationKeyEnum key, Object value) {
+        if (!write(key, value)) {
+            logWarning("The setting " + key.name() + " could not be changed to " + value + ".");
+        }
+    }
+
+    boolean write(ConfigurationKeyEnum key, Object value) {
+        return writeProfileSetting(key, value);
     }
 
     String snapshot() {

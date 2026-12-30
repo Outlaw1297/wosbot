@@ -9,18 +9,26 @@ import dev.frostguard.app.shared.UtcDateTimeEditor;
 import dev.frostguard.app.shared.UtcDateTimeValue;
 import javafx.beans.binding.Bindings;
 import javafx.beans.binding.BooleanExpression;
+import javafx.beans.property.BooleanProperty;
+import javafx.beans.property.SimpleBooleanProperty;
 import javafx.fxml.FXML;
+import javafx.scene.control.Alert;
+import javafx.scene.control.ButtonBar;
+import javafx.scene.control.ButtonType;
 import javafx.scene.control.CheckBox;
 import javafx.scene.control.ComboBox;
 import javafx.scene.control.Label;
 import javafx.scene.control.TextField;
 import javafx.scene.control.Tooltip;
+import javafx.scene.layout.VBox;
 import javafx.util.Duration;
 import javafx.util.StringConverter;
 import org.controlsfx.control.CheckComboBox;
 
 import java.time.LocalDateTime;
 import java.util.List;
+import java.util.Map;
+import java.util.Optional;
 
 public class BearTrapLayoutController extends AbstractProfileController {
 
@@ -124,12 +132,20 @@ public class BearTrapLayoutController extends AbstractProfileController {
     private Label labelSquadLancersError;
 
     @FXML
+    private Label labelSquadFrequency;
+
+    @FXML
+    private VBox boxSquadDays;
+
+    @FXML
     private TextField textFieldSquadDays;
 
     @FXML
     private Label labelSquadDaysError;
 
     private List<TimerBinding> timerBindings;
+    private final BooleanProperty squadsRepeat = new SimpleBooleanProperty();
+    private boolean correctingSquadChoice;
     private boolean loadingParticipationTrigger;
     private boolean loadingProtectionModes;
 
@@ -358,6 +374,70 @@ public class BearTrapLayoutController extends AbstractProfileController {
         bindManagedVisibility(comboBoxRallyFlag, checkBoxCallRally.selectedProperty());
         bindManagedVisibility(checkComboBoxJoinFlag, checkBoxEnableJoin.selectedProperty());
         bindManagedVisibility(textFieldPriorityLead.getParent(), checkBoxPrioritySlot.selectedProperty());
+        bindManagedVisibility(boxSquadDays, checkBoxBuildSquads.selectedProperty().and(squadsRepeat));
+        labelSquadFrequency.textProperty().bind(Bindings.createStringBinding(this::squadFrequency,
+                checkBoxBuildSquads.selectedProperty(), squadsRepeat));
+    }
+
+    private String squadFrequency() {
+        if (!checkBoxBuildSquads.isSelected()) {
+            return "When you turn this on, you choose between building once and rebuilding every few days.";
+        }
+        return squadsRepeat.get() ? "Rebuilds the squads regularly until you turn it off."
+                : "Builds the squads once, then turns itself off.";
+    }
+
+    @Override
+    protected void setupCheckBoxListener(CheckBox checkBox, ConfigurationKeyEnum configKey) {
+        if (checkBox != checkBoxBuildSquads) {
+            super.setupCheckBoxListener(checkBox, configKey);
+            return;
+        }
+        checkBox.selectedProperty().addListener((obs, oldValue, selected) -> {
+            if (isLoadingProfile || correctingSquadChoice) {
+                return;
+            }
+            if (selected) {
+                turnOnSquads(askWhetherSquadsRepeat());
+            } else {
+                publishWhenReady(configKey, false);
+            }
+        });
+    }
+
+    /** The choice is saved first, because the task can start as soon as it is turned on. */
+    private void turnOnSquads(Optional<Boolean> repeat) {
+        correctingSquadChoice = true;
+        try {
+            // A reload while the question was open can have cleared the box again.
+            checkBoxBuildSquads.setSelected(repeat.isPresent());
+        } finally {
+            correctingSquadChoice = false;
+        }
+        repeat.ifPresent(value -> {
+            squadsRepeat.set(value);
+            publishWhenReady(ConfigurationKeyEnum.BEAR_SQUADS_REPEAT_BOOL, value);
+            publishWhenReady(ConfigurationKeyEnum.BEAR_SQUADS_ENABLED_BOOL, true);
+        });
+    }
+
+    /** Empty when the operator cancels. */
+    protected Optional<Boolean> askWhetherSquadsRepeat() {
+        ButtonType once = new ButtonType("Just once", ButtonBar.ButtonData.OK_DONE);
+        ButtonType repeat = new ButtonType("Every " + textFieldSquadDays.getText() + " days", ButtonBar.ButtonData.OTHER);
+        Alert alert = new Alert(Alert.AlertType.CONFIRMATION, "", once, repeat, ButtonType.CANCEL);
+        alert.setTitle("Build Bear Trap squads");
+        alert.setHeaderText("How often should the bot build the squads?");
+        alert.setContentText("Every build overwrites formations 1 to 7 in the game. \"Just once\" turns itself off "
+                + "when the squads are done.");
+        return alert.showAndWait().filter(button -> button != ButtonType.CANCEL).map(button -> button == repeat);
+    }
+
+    @Override
+    public Map<ConfigurationKeyEnum, String> captureRegisteredValues() {
+        Map<ConfigurationKeyEnum, String> values = super.captureRegisteredValues();
+        values.put(ConfigurationKeyEnum.BEAR_SQUADS_REPEAT_BOOL, Boolean.toString(squadsRepeat.get()));
+        return values;
     }
 
     private void bindTimerState(TimerBinding timer) {
@@ -405,6 +485,8 @@ public class BearTrapLayoutController extends AbstractProfileController {
         loadingParticipationTrigger = true;
         loadingProtectionModes = true;
         try {
+            squadsRepeat.set(Boolean.TRUE.equals(profile.<Boolean>getConfiguration(
+                    ConfigurationKeyEnum.BEAR_SQUADS_REPEAT_BOOL)));
             boolean iconFallback = Boolean.TRUE.equals(profile.<Boolean>getConfiguration(
                     ConfigurationKeyEnum.BEAR_TRAP_ICON_PARTICIPATION_FALLBACK_BOOL));
             comboBoxParticipationTrigger.setValue(

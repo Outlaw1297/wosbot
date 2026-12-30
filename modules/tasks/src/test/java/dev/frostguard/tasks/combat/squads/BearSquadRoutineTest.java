@@ -7,8 +7,10 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.time.LocalDateTime;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
+import java.util.stream.Stream;
 
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
@@ -25,6 +27,13 @@ class BearSquadRoutineTest {
 
     private static final Result FAILED = new Result(List.of(), "the squad size could not be read");
 
+    private static final Result BUILT = built(1, 2);
+
+    private static Result built(Integer... formations) {
+        return new Result(Stream.of(formations).map(formation -> new Saved(
+                new Squad(formation, List.of(BearHero.MIA)), 100)).toList(), null);
+    }
+
     @BeforeAll
     static void createTestWorkspace() throws IOException {
         Files.createDirectories(WorkspacePaths.current().root());
@@ -36,14 +45,42 @@ class BearSquadRoutineTest {
     }
 
     @Test
+    void turnsItselfOffAfterACheckedBuildWhenItRunsOnce() {
+        TestRoutine routine = new TestRoutine();
+
+        routine.finish(FAILED);
+        assertTrue(routine.isRecurring());
+        assertEquals(List.of(), routine.stored);
+
+        routine.finish(BUILT);
+        assertFalse(routine.isRecurring());
+        assertEquals("BEAR_SQUADS_ENABLED_BOOL=false", routine.stored.get(routine.stored.size() - 1));
+    }
+
+    @Test
+    void theBearTrapOnlyUsesFormationsThatWereBuilt() {
+        TestRoutine routine = new TestRoutine();
+        routine.getProfile().setConfig(ConfigurationKeyEnum.BEAR_SQUADS_REPEAT_BOOL, "true");
+
+        routine.finish(built(1, 2, 3, 5));
+        assertEquals(List.of("BEAR_TRAP_RALLY_FLAG_INT=1", "BEAR_TRAP_JOIN_FLAG_INT=2,3,5"), routine.stored);
+
+        routine.stored.clear();
+        routine.finish(built(1));
+        assertEquals(List.of("BEAR_TRAP_RALLY_FLAG_INT=1"), routine.stored);
+    }
+
+    @Test
     void waitsForTheConfiguredDaysOnlyAfterACheckedBuild() {
         TestRoutine routine = new TestRoutine();
+        routine.getProfile().setConfig(ConfigurationKeyEnum.BEAR_SQUADS_REPEAT_BOOL, "true");
         LocalDateTime before = LocalDateTime.now();
 
-        routine.finish(new Result(List.of(new Saved(new Squad(1, List.of(BearHero.MIA)), 100)), null));
+        routine.finish(BUILT);
 
         assertNextRun(routine, before.plusDays(7));
         assertEquals(0, routine.snapshots);
+        assertFalse(routine.stored.contains("BEAR_SQUADS_ENABLED_BOOL=false"));
     }
 
     @Test
@@ -76,9 +113,16 @@ class BearSquadRoutineTest {
 
     private static final class TestRoutine extends BearSquadRoutine {
         private int snapshots;
+        private final List<String> stored = new ArrayList<>();
 
         private TestRoutine() {
             super(new AccountDescriptor(1L, "Test", "1", true, 1L, 30L), TpDailyTaskEnum.BEAR_SQUADS);
+        }
+
+        @Override
+        boolean write(ConfigurationKeyEnum key, Object value) {
+            stored.add(key.name() + "=" + value);
+            return true;
         }
 
         @Override

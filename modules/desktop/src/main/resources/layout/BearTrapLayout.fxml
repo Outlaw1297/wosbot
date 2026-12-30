@@ -177,8 +177,10 @@
                                   text="Build the squads for this account" />
                     </HBox>
                     <VBox spacing="10" styleClass="task-section-inner">
+                        <Label fx:id="labelSquadFrequency" maxWidth="Infinity" styleClass="task-field-label"
+                               wrapText="true" />
                         <Label maxWidth="Infinity" styleClass="task-card-description"
-                               text="Saves formations 1 to 7 in the game and overwrites what is in them. Formation 1 calls the rally with Hector or Jeronimo, Mia, and Rufus or Blanchette. Formations 2 to 7 join, each led by one of Jessie, Jasser, Seo-yoon, Magnus, Jeronimo, Reina, Bradley, Blanchette and Sonya, the ones with the most stars first. Select 2 to 7 as Join Flag to use them."
+                               text="Saves formations 1 to 7 in the game and overwrites what is in them. Formation 1 calls the rally with Hector or Jeronimo, Mia, and Rufus or Blanchette. Formations 2 to 7 join, each led by one of Jessie, Jasser, Seo-yoon, Magnus, Jeronimo, Reina, Bradley, Blanchette and Sonya, the ones with the most stars first. With fewer of these heroes or fewer open slots it builds fewer squads. Rally Flag and Join Flag are then set to the squads it built."
                                wrapText="true" />
                         <HBox alignment="TOP_LEFT" spacing="18">
                             <VBox spacing="4">
@@ -191,7 +193,7 @@
                                 <TextField fx:id="textFieldSquadLancers" prefWidth="140.0" promptText="9999" />
                                 <Label fx:id="labelSquadLancersError" maxWidth="190.0" wrapText="true" />
                             </VBox>
-                            <VBox spacing="4">
+                            <VBox fx:id="boxSquadDays" spacing="4">
                                 <Label styleClass="task-field-label" text="Rebuild every (days)" />
                                 <TextField fx:id="textFieldSquadDays" prefWidth="140.0" promptText="7" />
                                 <Label fx:id="labelSquadDaysError" maxWidth="190.0" wrapText="true" />
