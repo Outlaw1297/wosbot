@@ -52,8 +52,11 @@ button again: grey continues the visit, still blue waits 60 minutes, unread
 waits 10. Saved frames show the `Obtain more` Chief Stamina dialog as the covering
 screen, but the routine does not identify it, so neither wait is reported as a
 stamina timer.
-Auto-join disable leaves Intel through Back, so the button color is read only
-after Intel is open again. Markers still on that map mean the visit is not
+`Execute All` needs no free marches, so a visit that uses it leaves auto-join
+and gathering alone. Only when a mission has to be sent one by one does the
+visit turn auto-join off, and recall gathering when configured, once and just
+before the first such mission. Auto-join disable leaves Intel through Back, so
+the button color is read again after Intel is open. Markers still on that map mean the visit is not
 finished: a blue Execute All is tapped, and a missing or non-blue Execute All
 is processed one marker at a time for accounts that do not have the button.
 Green Claim All is collected before that manual path. Completed pins still

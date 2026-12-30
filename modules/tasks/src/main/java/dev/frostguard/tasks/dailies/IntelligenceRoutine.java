@@ -130,6 +130,9 @@ private LocalDateTime marchQueueFullUntil;
 
 private boolean autoJoinDisabledForIntel;
 
+/** Auto-join is off and gathering is recalled as configured, at most once per visit. */
+private boolean marchesFreed;
+
 private boolean recallGatherTroopsFlow;
 
 private boolean useSmartProcessing;
@@ -207,6 +210,7 @@ public IntelligenceRoutine(AccountDescriptor profile, TpDailyTaskEnum tpTask) {
 
 		processingTask = true;
 		beastMarchSent = false;
+		marchesFreed = false;
 		intelDispatchedMissions = false;
 		// Changed by pernerch | Date: 2026-07-04 | Why: reset per-run Intel march-capacity override before processing cycle starts.
 		intelMarchCapacityOverride = null;
@@ -222,9 +226,6 @@ public IntelligenceRoutine(AccountDescriptor profile, TpDailyTaskEnum tpTask) {
 		try {
 
 		navigationHelper.ensureCorrectScreenLocation(LaunchPoint.HOME);
-		MarchesAvailable marchesAvailable = new MarchesAvailable(true, null);
-		int initiallyIdleMarches = resolveConfiguredIntelMarchesFlow();
-
 		boolean dailyIntelAvailable = intelScreenHelper.enterIntelFromDailyIfAvailable();
 		IntelCyclePolicy.Decision entryDecision = intelCyclePolicy.evaluateDailyAvailability(
 				dailyIntelAvailable, LocalDateTime.now(), ZoneId.systemDefault());
@@ -263,44 +264,21 @@ public IntelligenceRoutine(AccountDescriptor profile, TpDailyTaskEnum tpTask) {
 			logInfo(routineLogIntelligenceLine("Active Intel cycle entry confirmed from Wilderness."));
 		}
 
-		autoJoinTask = TaskManagementService.shared().lookupTaskState(profile.getId(),
-				TpDailyTaskEnum.ALLIANCE_AUTOJOIN.getId());
-		isAutoJoinTaskEnabled = autoJoinTask != null;
-		if (!autoJoinDisabledForIntel && isAutoJoinTaskEnabled && autoJoinTask.isScheduled()) {
-			logInfo(routineLogIntelligenceLine("Auto-join is enabled and scheduled, proceeding to disable it."));
-			autoJoinDisabledForIntel = allianceHelper.disableAutoJoin();
-			if (!autoJoinDisabledForIntel) {
-				logDebug(routineLogIntelligenceLine("Could not disable auto-join, proceeding anyway."));
-			} else {
-				shouldRequeueAutoJoinAfterIntel = true;
-			}
-		}
-
-		if (!useSmartProcessing || recallGatherTroopsFlow) {
-			navigationHelper.ensureCorrectScreenLocation(LaunchPoint.WORLD);
-			logInfo(routineLogIntelligenceLine("Intel gather-priority mode active (smart=" + useSmartProcessing
-					+ ", recall=" + recallGatherTroopsFlow + "). Recalling all gather troops..."));
-			recallGatherTroopsFlow();
-			shouldRequeueGatherAfterIntel = true;
-			logInfo(routineLogIntelligenceLine("All gather troops recalled. Proceeding with intel processing."));
-			initiallyIdleMarches = resolveConfiguredIntelMarchesFlow();
-			marchesAvailable = new MarchesAvailable(true, null);
-		} else {
-			logInfo(routineLogIntelligenceLine(
-					"Smart processing keeps the Intel screen open; march capacity will be checked at deployment."));
-		}
-
-		initializeIntelMarchCountersFlow(initiallyIdleMarches);
+		initializeIntelMarchCountersFlow(resolveConfiguredIntelMarchesFlow());
 
 		int individualMarkers = 0;
 		while (processingTask) {
 			releaseElapsedIntelMarchesFlow();
-			marchQueueLimitReached = !marchesAvailable.available() || intelMarchesRemaining <= 0
+			marchQueueLimitReached = intelMarchesRemaining <= 0
 					|| marchQueueFullFlow();
 
 			IntelPass pass = drainExecuteAndClaim();
 			if (pass == IntelPass.STOP) {
 				return;
+			}
+			if (pass == IntelPass.FREE_MARCHES) {
+				freeMarchesForManualMissions();
+				continue;
 			}
 			if (pass == IntelPass.CONTINUE) {
 				individualMarkers++;
@@ -631,6 +609,9 @@ private IntelPass drainExecuteAndClaim() {
 				}
 				return IntelPass.CONTINUE;
 			}
+			if (mustFreeMarches(dispatch, marchesFreed)) {
+				return IntelPass.FREE_MARCHES;
+			}
 			if (dispatch == IntelDispatch.MANUAL) {
 				logInfo(routineLogIntelligenceLine(
 						"Intel markers are on the map and Execute All is not blue. Processing them individually."));
@@ -739,6 +720,39 @@ static IntelDispatch chooseIntelDispatch(
 		return IntelDispatch.REREAD;
 	}
 
+/** Execute All needs no marches, so only missions sent one by one compete with auto-join and gathering. */
+static boolean mustFreeMarches(IntelDispatch dispatch, boolean alreadyFreed) {
+		return dispatch == IntelDispatch.MANUAL && !alreadyFreed;
+	}
+
+private void freeMarchesForManualMissions() {
+		marchesFreed = true;
+		autoJoinTask = TaskManagementService.shared().lookupTaskState(profile.getId(),
+				TpDailyTaskEnum.ALLIANCE_AUTOJOIN.getId());
+		isAutoJoinTaskEnabled = autoJoinTask != null;
+		if (!autoJoinDisabledForIntel && isAutoJoinTaskEnabled && autoJoinTask.isScheduled()) {
+			logInfo(routineLogIntelligenceLine("Auto-join is enabled and scheduled, proceeding to disable it."));
+			autoJoinDisabledForIntel = allianceHelper.disableAutoJoin();
+			if (!autoJoinDisabledForIntel) {
+				logDebug(routineLogIntelligenceLine("Could not disable auto-join, proceeding anyway."));
+			} else {
+				shouldRequeueAutoJoinAfterIntel = true;
+			}
+		}
+
+		if (!useSmartProcessing || recallGatherTroopsFlow) {
+			navigationHelper.ensureCorrectScreenLocation(LaunchPoint.WORLD);
+			logInfo(routineLogIntelligenceLine("Intel gather-priority mode active (smart=" + useSmartProcessing
+					+ ", recall=" + recallGatherTroopsFlow + "). Recalling all gather troops..."));
+			recallGatherTroopsFlow();
+			shouldRequeueGatherAfterIntel = true;
+			logInfo(routineLogIntelligenceLine("All gather troops recalled. Proceeding with intel processing."));
+		} else {
+			logInfo(routineLogIntelligenceLine(
+					"Smart processing keeps gathering marches out; march capacity will be checked at deployment."));
+		}
+	}
+
 private boolean processOneManualMarker() {
 		if (shouldProcessBeastsFlow() && handleBeastIntel()) {
 			return true;
@@ -765,7 +779,7 @@ private boolean processOneManualMarker() {
 	}
 
 private enum IntelPass {
-		CONTINUE, FINISHED, STOP
+		CONTINUE, FREE_MARCHES, FINISHED, STOP
 	}
 
 enum IntelDispatch {

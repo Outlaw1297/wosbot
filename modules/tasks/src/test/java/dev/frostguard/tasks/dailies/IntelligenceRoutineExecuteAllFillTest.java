@@ -55,4 +55,14 @@ class IntelligenceRoutineExecuteAllFillTest {
                 IntelligenceRoutine.chooseIntelDispatch(
                         IntelligenceRoutine.ExecuteAllState.ACTIVE, true, true));
     }
+
+    /** Between 28 and 30 Dec 2026 five accounts lost auto-join 39 times to visits that only used Execute All. */
+    @Test
+    void onlyMissionsSentOneByOneFreeTheMarches() {
+        for (IntelligenceRoutine.IntelDispatch dispatch : IntelligenceRoutine.IntelDispatch.values()) {
+            assertEquals(dispatch == IntelligenceRoutine.IntelDispatch.MANUAL,
+                    IntelligenceRoutine.mustFreeMarches(dispatch, false), dispatch.name());
+            assertEquals(false, IntelligenceRoutine.mustFreeMarches(dispatch, true), "once per visit");
+        }
+    }
 }
