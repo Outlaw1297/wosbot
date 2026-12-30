@@ -301,6 +301,14 @@ public class MarchHelper {
         return true;
     }
 
+    /** Formations up to {@code last} without a padlock, saved or empty. Only the first eight are visible at once. */
+    public List<Integer> unlockedFormations(int last) {
+        FormationFrame frame = captureFormationFrame(last);
+        return frame == null ? List.of() : FormationSlots.numbers().stream().filter(slot -> slot <= last)
+                .filter(slot -> inspectFormationSlot(slot, frame) != FormationSlotStateClassifier.State.LOCKED)
+                .toList();
+    }
+
     // Locating every padlock across the strip and mapping each to its nearest slot is immune to the
     // few pixels of tile drift; a per-slot window would leave a 58px template barely any room to slide.
     private FormationFrame captureFormationFrame(int flagNumber) {
