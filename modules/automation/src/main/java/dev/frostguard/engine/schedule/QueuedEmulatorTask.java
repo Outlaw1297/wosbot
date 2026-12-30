@@ -11,6 +11,7 @@ public class QueuedEmulatorTask implements Comparable<QueuedEmulatorTask> {
     final Long arrivalTimestampNs;
     final Long associatedProfileId;
     final String targetDeviceIndex;
+    final AccountDescriptor profile;
     final long turnOrder;
 
     public QueuedEmulatorTask(Thread workerThread, AccountDescriptor profile, long turnOrder) {
@@ -20,6 +21,7 @@ public class QueuedEmulatorTask implements Comparable<QueuedEmulatorTask> {
         this.schedulingPriority = base
                 + CityShieldSchedule.slotPriorityBoost(profile)
                 + BearTrapParticipationSchedule.slotPriorityBoost(profile);
+        this.profile = profile;
         this.associatedProfileId = profile.getId();
         this.arrivalTimestampNs = System.nanoTime();
         this.targetDeviceIndex = profile.getEmulatorNumber();
@@ -43,6 +45,10 @@ public class QueuedEmulatorTask implements Comparable<QueuedEmulatorTask> {
 
     public Thread getThread() {
         return workerThread;
+    }
+
+    public AccountDescriptor getProfile() {
+        return profile;
     }
 
     public String getEmulatorNumber() {

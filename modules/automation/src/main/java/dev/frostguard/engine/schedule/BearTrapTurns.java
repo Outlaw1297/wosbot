@@ -162,7 +162,8 @@ public final class BearTrapTurns {
         TaskDispatcher coordinator = ScheduleService.obtain().getCoordinator();
         TaskQueue queue = coordinator == null ? null : coordinator.getQueue(account.getId());
         return queue != null && queue.isActive() && !queue.isPaused()
-                && ProfileActiveHours.of(account).allows(LocalDateTime.now(clock.withZone(ZoneId.systemDefault())));
+                && BearTrapOutsideHours.nextOpening(
+                        account, LocalDateTime.now(clock.withZone(ZoneId.systemDefault()))).isEmpty();
     }
 
     private static void reportChange(String emulator, List<AccountDescriptor> ready, Long id) {

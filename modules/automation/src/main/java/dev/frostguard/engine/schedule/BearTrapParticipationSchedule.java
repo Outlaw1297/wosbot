@@ -92,6 +92,7 @@ public final class BearTrapParticipationSchedule {
                 priorityLeadMinutes,
                 prioritySlot,
                 urgentForSlot,
+                arrivalStart,
                 LocalDateTime.ofInstant(nextRunInstant, queueZone)));
     }
 
@@ -226,6 +227,7 @@ public final class BearTrapParticipationSchedule {
             int priorityLeadMinutes,
             boolean prioritySlot,
             boolean urgentForSlot,
+            Instant arrival,
             LocalDateTime nextRun) {
     }
 }
