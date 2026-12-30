@@ -184,8 +184,9 @@ public class BearSquadRoutine extends DelayedTask {
         private static final PointData HEROES_HIGH = new PointData(360, 720);
         /** Left of the sliders, which would move with the finger. */
         private static final PointData TROOPS_LOW = new PointData(70, 940);
-        private static final PointData TROOPS_HIGH = new PointData(70, 750);
-        private static final int SCROLL_MS = 1_000;
+        private static final PointData TROOPS_HIGH = new PointData(70, 840);
+        /** Slow, because the lists slide on: a swipe of one second moved the troop list up to twice as far as this. */
+        private static final int SCROLL_MS = 2_000;
         private static final int FLING_MS = 200;
         private static final int MAX_FLINGS = 10;
         private static final int MAX_PAGES = 40;
@@ -302,20 +303,19 @@ public class BearSquadRoutine extends DelayedTask {
         /** Shows the hero list from top to bottom until the search finds a card. */
         private Optional<HeroCard> searchHeroes(Function<SquadScreen, Optional<HeroCard>> search) {
             rewind(HEROES_HIGH, HEROES_LOW, SquadScreen::hasSameCards);
+            ListPages<SquadScreen> list = pages(HEROES_LOW, HEROES_HIGH, SquadScreen::hasSameCards,
+                    (before, after) -> overlaps(before.heroCards(), after.heroCards()));
             SquadScreen page = screen();
             for (int pages = 1; pages <= MAX_PAGES; pages++) {
                 Optional<HeroCard> found = search.apply(page);
                 if (found.isPresent()) {
                     return found;
                 }
-                SquadScreen next = scroll(HEROES_LOW, HEROES_HIGH);
-                if (next.hasSameCards(page)) {
+                Optional<SquadScreen> next = list.after(page);
+                if (next.isEmpty()) {
                     return Optional.empty();
                 }
-                if (!overlaps(page.heroCards(), next.heroCards())) {
-                    throw new UnexpectedScreenException("the hero list moved too far at once");
-                }
-                page = next;
+                page = next.get();
             }
             throw new UnexpectedScreenException("the hero list has no end");
         }
@@ -323,6 +323,12 @@ public class BearSquadRoutine extends DelayedTask {
         private static boolean overlaps(List<HeroCard> before, List<HeroCard> after) {
             return after.stream().anyMatch(card -> before.stream()
                     .anyMatch(other -> other.portrait().isSameHero(card.portrait())));
+        }
+
+        private ListPages<SquadScreen> pages(PointData low, PointData high,
+                BiPredicate<SquadScreen, SquadScreen> unchanged, BiPredicate<SquadScreen, SquadScreen> overlap) {
+            PointData third = new PointData(high.getX(), high.getY() + (low.getY() - high.getY()) / 3);
+            return new ListPages<>(() -> scroll(low, high), () -> scroll(high, third), unchanged, overlap);
         }
 
         private SquadScreen scroll(PointData from, PointData to) {
@@ -452,8 +458,9 @@ public class BearSquadRoutine extends DelayedTask {
         /** Shows the troop list from top to bottom until the visitor is done or the list ends. */
         private void searchTroops(Predicate<List<VisibleRow>> visitor) {
             rewind(TROOPS_HIGH, TROOPS_LOW, SquadScreen::hasSameTroopList);
-            SquadScreen page = screen();
-            List<VisibleRow> rows = page.troopRows();
+            ListPages<SquadScreen> list = pages(TROOPS_LOW, TROOPS_HIGH, SquadScreen::hasSameTroopList,
+                    ScreenHost::overlaps);
+            List<VisibleRow> rows = screen().troopRows();
             for (int pages = 1; pages <= MAX_PAGES; pages++) {
                 if (rows.isEmpty()) {
                     throw new UnexpectedScreenException("the troop list could not be read");
@@ -461,18 +468,19 @@ public class BearSquadRoutine extends DelayedTask {
                 if (visitor.test(rows)) {
                     return;
                 }
-                SquadScreen before = screen();
-                SquadScreen next = scroll(TROOPS_LOW, TROOPS_HIGH);
-                if (next.hasSameTroopList(before)) {
+                // The visitor may have changed the numbers in the list, so the page is taken again.
+                Optional<SquadScreen> next = list.after(screen());
+                if (next.isEmpty()) {
                     return;
                 }
-                List<Row> known = rows.stream().map(VisibleRow::row).toList();
-                rows = next.troopRows();
-                if (rows.stream().map(VisibleRow::row).noneMatch(known::contains)) {
-                    throw new UnexpectedScreenException("the troop list moved too far at once");
-                }
+                rows = next.get().troopRows();
             }
             throw new UnexpectedScreenException("the troop list has no end");
+        }
+
+        private static boolean overlaps(SquadScreen before, SquadScreen after) {
+            List<Row> known = before.troopRows().stream().map(VisibleRow::row).toList();
+            return after.troopRows().stream().map(VisibleRow::row).anyMatch(known::contains);
         }
 
         @Override

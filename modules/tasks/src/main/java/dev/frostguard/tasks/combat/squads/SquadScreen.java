@@ -321,9 +321,10 @@ final class SquadScreen {
         return Optional.of(AreaData.of(x - 22, y - 16, x + 22, y + 16));
     }
 
+    /** A name of three letters covers most of the orange tile. Other tiles have no orange at all. */
     boolean isFormationChosen(int formation) {
         return formationTile(formation).map(tile -> PixelStats.count(image, tile,
-                rgb -> red(rgb) > 225 && green(rgb) > 150 && green(rgb) < 215 && blue(rgb) < 110) > 300).orElse(false);
+                rgb -> red(rgb) > 225 && green(rgb) > 150 && green(rgb) < 215 && blue(rgb) < 110) > 80).orElse(false);
     }
 
     /** The Confirm button turns blue once a formation is chosen. */

@@ -177,6 +177,7 @@ class SquadScreenFrameTest {
         assertEquals(Optional.empty(), before.confirmButton());
         assertEquals(List.of(5), chosen(after));
         assertEquals(953, middle(after.confirmButton().orElseThrow()), 4);
+        assertEquals(List.of(1), chosen(SquadFrames.screen("save-chosen-with-name")));
         assertEquals(List.of(2), chosen(small));
         assertEquals(848, middle(small.confirmButton().orElseThrow()), 4);
     }

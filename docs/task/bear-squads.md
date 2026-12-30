@@ -39,5 +39,8 @@ Bear Trap does not send formations left alone by the build. Without any joining 
 
 Positions, hero portraits, stars, troop rows and the save window come from frames of four accounts (2026-12-29).
 
-Not verified: a complete live run; Jeronimo's portrait, which was made from the locked hero picture because none of
-these accounts owns the hero; a save window that has "Save by Troop Ratio" ticked.
+A single build of all seven formations was verified live on one account (2026-12-29); it took ten minutes. The lists
+slide on by a varying distance after a swipe, so `ListPages` steps back when a page shares no entry with the last one.
+
+Not verified: repeated builds; an account with fewer heroes or open slots; Jeronimo's portrait, which was made from the
+locked hero picture because none of these accounts owns the hero; a save window that has "Save by Troop Ratio" ticked.
