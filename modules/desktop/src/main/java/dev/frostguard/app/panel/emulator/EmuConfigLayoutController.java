@@ -76,6 +76,12 @@ public class EmuConfigLayoutController {
 	private Label labelMaxIdleTimeError;
 
 	@FXML
+	private TextField textfieldSwitchWaitMinutes;
+
+	@FXML
+	private Label labelSwitchWaitError;
+
+	@FXML
 	private TextField textfieldElsewhereLeaveAloneMinutes;
 
 	@FXML
@@ -287,8 +293,10 @@ public class EmuConfigLayoutController {
 		if (textfieldElsewhereLeaveAloneMinutes != null) {
 			bindNonNegativeInteger(textfieldElsewhereLeaveAloneMinutes, labelElsewhereLeaveAloneError,
 					ConfigurationKeyEnum.ACCOUNT_ELSEWHERE_LEAVE_ALONE_MINUTES_INT,
-					"Logged-in-elsewhere leave-alone", cfg);
+					"Logged-in-elsewhere leave-alone", 10_080, cfg);
 		}
+		bindNonNegativeInteger(textfieldSwitchWaitMinutes, labelSwitchWaitError,
+				ConfigurationKeyEnum.PROFILE_SWITCH_WAIT_MINUTES_INT, "Wait before switching", 60, cfg);
 	}
 
 	/* ────────────────────────────────────────────────
@@ -351,6 +359,7 @@ public class EmuConfigLayoutController {
 			Label errorLabel,
 			ConfigurationKeyEnum key,
 			String label,
+			int maximum,
 			Map<String, String> cfg) {
 		if (field.getTextFormatter() == null) {
 			field.setTextFormatter(new javafx.scene.control.TextFormatter<>(change ->
@@ -359,7 +368,7 @@ public class EmuConfigLayoutController {
 		ValidatedTextFieldBinding<Integer> binding = new ValidatedTextFieldBinding<>(
 				field,
 				errorLabel,
-				SettingValidators.rangedInteger(label, 0, 10_080),
+				SettingValidators.rangedInteger(label, 0, maximum),
 				String::valueOf,
 				value -> ScheduleService.obtain().persistEmulatorPath(key.name(), String.valueOf(value)));
 		String fallback = key.getDefaultValue();

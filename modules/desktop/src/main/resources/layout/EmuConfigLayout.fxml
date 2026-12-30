@@ -96,6 +96,21 @@
                                      text="When Tips says the account is logged in on another device, Frostguard does not tap Reconnect. Set minutes &gt; 0 to pause every profile on that emulator. 0 pauses only the detecting profile (its reconnect minutes, else 15)." />
                           </VBox>
 
+                          <!-- Wait before switching accounts -->
+                          <VBox spacing="4" GridPane.columnIndex="0" GridPane.columnSpan="2" GridPane.rowIndex="6">
+                              <HBox alignment="CENTER_LEFT" spacing="10">
+                                  <Label text="Wait before switching accounts (0-60 minutes)" />
+                                  <Region HBox.hgrow="ALWAYS" />
+                                  <TextField fx:id="textfieldSwitchWaitMinutes" maxWidth="100.0"
+                                             minWidth="70.0" prefWidth="80.0" />
+                                  <Label text="min" />
+                              </HBox>
+                              <Label fx:id="labelSwitchWaitError" maxWidth="Infinity" wrapText="true" />
+                              <Label maxWidth="Infinity" wrapText="true"
+                                     styleClass="description-label" style="-fx-text-fill: #8b949e; -fx-font-size: 11;"
+                                     text="Due tasks on other accounts gather for this long before the bot signs in there. Bear Trap, Polar Terror rallies, manual rally joins, city shields, custom tasks and tasks near the daily reset never wait. 0 switches as soon as one task is due." />
+                          </VBox>
+
                           <!-- Row 3 -->
                           <HBox alignment="CENTER_LEFT" spacing="10" GridPane.columnIndex="0" GridPane.rowIndex="2">
                               <Label text="Stop Behavior" />

@@ -22,6 +22,7 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.function.BiConsumer;
 import java.util.function.Predicate;
+import java.util.stream.Stream;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -93,6 +94,12 @@ public class TaskQueue {
 
     protected final EmulatorController deviceBridge = EmulatorController.getInstance();
     private boolean keepingDeviceForOwnTask;
+    /** Signed in without due work while tasks gather on the other accounts. */
+    private volatile boolean keepingDeviceWhileTasksGather;
+    private static final long SWITCH_WAIT_RELOAD_NANOS = TimeUnit.SECONDS.toNanos(5);
+    private static volatile LoadedSwitchWait loadedSwitchWait;
+    /** Tasks an operator started, with the time they were set to. They never wait. Guarded by this. */
+    private final Map<DelayedTask, LocalDateTime> startedByOperator = new IdentityHashMap<>();
 
     final TaskQueueStatusData statusModel = new TaskQueueStatusData();
     private final TaskQueueExecutor executor = new TaskQueueExecutor();
@@ -178,10 +185,69 @@ public class TaskQueue {
                 && hasDeferredIdleWakeInitialize();
     }
 
-    /** True while this profile holds the emulator or still has a task that should run now. */
+    /** True while this profile holds the emulator or has work that should start its turn now. */
     boolean passStillOpen() {
-        return sessionOrigin != null || peekMostRelevantOverdueRunnableTask().isPresent();
+        return sessionOrigin != null || isReadyForTurn();
     }
+
+    /** The same for profiles on other emulators, which can use a slot that is only kept while tasks gather. */
+    private boolean needsGlobalSlot() {
+        return sessionOrigin != null ? !keepingDeviceWhileTasksGather : isReadyForTurn();
+    }
+
+    private boolean isReadyForTurn() {
+        return isReadyForTurnBy(LocalDateTime.now());
+    }
+
+    private boolean isReadyForTurnBy(LocalDateTime time) {
+        return turnReadyAt().filter(ready -> !ready.isAfter(time)).isPresent();
+    }
+
+    /** When this profile's queued work is reason enough to change accounts, see {@link ProfileSwitchWait}. */
+    Optional<LocalDateTime> turnReadyAt() {
+        Duration wait = switchWait();
+        LocalDateTime reset = nextDailyReset();
+        synchronized (this) {
+            startedByOperator.entrySet().removeIf(entry -> !entry.getValue().equals(entry.getKey().getScheduled()));
+            return taskBacklog.stream()
+                    .filter(task -> task.getScheduled() != null)
+                    .map(task -> startedByOperator.containsKey(task) ? task.getScheduled()
+                            : ProfileSwitchWait.readyAt(task.getTpTask(), task.getScheduled(), wait, reset))
+                    .min(Comparator.naturalOrder());
+        }
+    }
+
+    /** Zero for a profile alone, which has nobody to change to. */
+    private Duration switchWait() {
+        Duration configured = configuredSwitchWait();
+        return configured.isZero() || !anotherEnabledProfile() ? Duration.ZERO : configured;
+    }
+
+    /**
+     * Every queue asks for the wait of every other queue on each tick, so the setting is kept for a
+     * few seconds. Overridable so tests can choose the wait.
+     */
+    protected Duration configuredSwitchWait() {
+        LoadedSwitchWait loaded = loadedSwitchWait;
+        if (loaded == null || System.nanoTime() - loaded.loadedAt() > SWITCH_WAIT_RELOAD_NANOS) {
+            loaded = new LoadedSwitchWait(ProfileSwitchWait.ofMinutes(
+                    Optional.ofNullable(ConfigService.obtain().loadGlobalSettings())
+                            .map(settings -> settings.get(ConfigurationKeyEnum.PROFILE_SWITCH_WAIT_MINUTES_INT.name()))
+                            .map(TaskQueue::parseInteger)
+                            .orElse(null)), System.nanoTime());
+            loadedSwitchWait = loaded;
+        }
+        return loaded.duration();
+    }
+
+    /** Overridable so tests do not depend on the time of day. */
+    protected LocalDateTime nextDailyReset() {
+        return GameTimeUtils.dailyResetTime();
+    }
+
+    private record LoadedSwitchWait(Duration duration, long loadedAt) {
+    }
+
     public boolean           isPaused()          { return statusModel.isPaused(); }
     public AccountDescriptor getProfile()        { return profile; }
 
@@ -528,11 +594,13 @@ public class TaskQueue {
             present.reschedule(LocalDateTime.now());
             present.setRecurring(recurring);
             taskBacklog.offer(present);
+            startedByOperator.put(present, present.getScheduled());
             emitInfoTask(present, "Rescheduled " + kind + " to NOW");
         } else {
             ref.reschedule(LocalDateTime.now());
             ref.setRecurring(recurring);
             taskBacklog.offer(ref);
+            startedByOperator.put(ref, ref.getScheduled());
             emitInfoTask(ref, "Enqueued " + kind + " for immediate execution");
         }
 
@@ -695,6 +763,7 @@ public class TaskQueue {
         if (chosen != null) {
             claimedAt = LocalDateTime.now();
             claimedTask = chosen;
+            keepingDeviceWhileTasksGather = false;
             statusModel.getLoopState().setExecutedTask(executeTask(chosen));
             if (startsEmulator(chosen) && !requiresSlotAcquisition(sessionOrigin) && !statusModel.isPaused()) {
                 startupRequiredAfterRelease = false;
@@ -723,16 +792,19 @@ public class TaskQueue {
             return true;
         }
 
-        LocalDateTime nextRun = Optional.ofNullable(taskBacklog.peek())
-                .map(DelayedTask::getScheduled)
+        // Without the emulator the next run is a change of accounts, which may wait for more work.
+        boolean mayWait = requiresSlotAcquisition(sessionOrigin) && !switchWait().isZero();
+        LocalDateTime nextRun = (mayWait ? turnReadyAt()
+                : Optional.ofNullable(taskBacklog.peek()).map(DelayedTask::getScheduled))
                 .orElse(statusModel.getDelayUntil());
-        boolean dueNow = hasDueWork();
+        boolean dueNow = mayWait ? isReadyForTurn() : hasDueWork();
         boolean taskApproaching = nextRun != null
                 && !LocalDateTime.now().plusMinutes(1).isBefore(nextRun);
         // Due work must join the global slot queue immediately. Waiting for the
         // idle-minute requeue left starved profiles invisible to fairness checks.
         if (!taskApproaching && !dueNow) {
-            if (requeueIdleProfile()) {
+            // With a wait, a turn starts when enough work has gathered and not after some idle time.
+            if (!mayWait && requeueIdleProfile()) {
                 int limit = resolvePositiveIdleLimit();
                 deferNextTaskForTurn(limit, LocalDateTime.now());
                 clearIdleHold();
@@ -1660,6 +1732,7 @@ public class TaskQueue {
         if (Thread.currentThread().isInterrupted()) return;
         if (statusModel.getLoopState().isExecutedTask()) return;
         if (runningContext != null) return;
+        if (keepDeviceWhileTasksGather()) return;
         if (yieldCompletedVisit()) return;
         if (taskBacklog.isEmpty()) return;
         IdleBehaviorEnum idleBehavior = resolveIdleBehavior();
@@ -1714,6 +1787,52 @@ public class TaskQueue {
     }
 
     /**
+     * Closing the emulator while tasks gather would trade a sign-in for a full start. So a finished
+     * visit stays signed in, and runs its own tasks as they come due, until another profile is ready.
+     * It still ends when nothing on this emulator comes up within the wait.
+     */
+    private boolean keepDeviceWhileTasksGather() {
+        Duration wait = switchWait();
+        if (wait.isZero() || requiresSlotAcquisition(sessionOrigin) || statusModel.isIdleTimeExceeded()
+                || hasDueWork() || deviceIsWanted()) {
+            keepingDeviceWhileTasksGather = false;
+            return false;
+        }
+        LocalDateTime now = LocalDateTime.now();
+        LocalDateTime horizon = now.plus(wait.compareTo(ProfilePassPolicy.DEVICE_REUSE_WINDOW) > 0
+                ? wait : ProfilePassPolicy.DEVICE_REUSE_WINDOW);
+        boolean workComing = peekEarliestTaskDueBy(horizon).isPresent()
+                || sameEmulatorPeerQueues().anyMatch(peer -> peer.isReadyForTurnBy(horizon));
+        if (workComing && !keepingDeviceWhileTasksGather) {
+            emitInfo("Pass complete. Staying signed in for up to " + wait.toMinutes()
+                    + " min while tasks gather on the other profiles.");
+        }
+        keepingDeviceWhileTasksGather = workComing;
+        return workComing;
+    }
+
+    /** True when another profile is ready for the emulator or for the global slot. */
+    private boolean deviceIsWanted() {
+        return findPriorityBearClaimPeer().isPresent()
+                || findBestOverduePeerOnSameEmulator().isPresent()
+                || otherEmulatorDemand();
+    }
+
+    private Stream<TaskQueue> sameEmulatorPeerQueues() {
+        TaskDispatcher coordinator = ScheduleService.obtain().getCoordinator();
+        if (coordinator == null || profile == null || profile.getEmulatorNumber() == null
+                || profile.getEmulatorNumber().isBlank()) {
+            return Stream.empty();
+        }
+        return ProfileRosterCache.accounts().stream()
+                .filter(other -> other != null && other.getId() != null && !other.getId().equals(profile.getId()))
+                .filter(other -> Boolean.TRUE.equals(other.getEnabled()))
+                .filter(other -> profile.getEmulatorNumber().equals(other.getEmulatorNumber()))
+                .map(other -> coordinator.getQueue(other.getId()))
+                .filter(queue -> queue != null && queue.canTakeTurn());
+    }
+
+    /**
      * The configured idle minutes are one turn. After that, a cooldown task is
      * skipped and this profile goes to the back of the queue so another profile
      * can start. A profile alone still waits out its own idle window.
@@ -1727,6 +1846,9 @@ public class TaskQueue {
         }
         int limit = resolvePositiveIdleLimit();
         if (!ProfileTurnPolicy.endTurn(anotherEnabledProfile(), sessionOrigin, LocalDateTime.now(), limit)) {
+            return false;
+        }
+        if (!switchWait().isZero() && !deviceIsWanted()) {
             return false;
         }
         deferNextTaskForTurn(limit, LocalDateTime.now());
@@ -2021,7 +2143,7 @@ public class TaskQueue {
             if (queue == null || !queue.canTakeTurn()) {
                 continue;
             }
-            if (queue.passStillOpen()) {
+            if (queue.needsGlobalSlot()) {
                 return true;
             }
         }
@@ -2063,6 +2185,9 @@ public class TaskQueue {
                     if (q == null || !q.canTakeTurn()) {
                         return null;
                     }
+                    if (!q.isReadyForTurn()) {
+                        return null;
+                    }
                     Optional<OverdueRunnableSnapshot> snapshot = q.peekMostRelevantOverdueRunnableTask();
                     return snapshot.map(value -> new PeerSwitchCandidate(other, q, value)).orElse(null);
                 })
@@ -2089,6 +2214,9 @@ public class TaskQueue {
                 .map(other -> {
                     TaskQueue q = coordinator.getQueue(other.getId());
                     if (q == null || !q.canTakeTurn()) {
+                        return null;
+                    }
+                    if (!q.isReadyForTurnBy(horizon)) {
                         return null;
                     }
                     return q.peekEarliestTaskDueBy(horizon)

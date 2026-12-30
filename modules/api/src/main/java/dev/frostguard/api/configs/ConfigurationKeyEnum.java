@@ -375,6 +375,8 @@ public enum ConfigurationKeyEnum {
     STAGGERED_EMULATOR_STARTUP_BOOL     ("true",        Boolean.class,  ConfigCategory.SYSTEM),
     MEMU_PATH_STRING                    ("",            String.class,   ConfigCategory.SYSTEM),
     MUMU_PATH_STRING                    ("C:\\Program Files\\Netease\\MuMuPlayer\\nx_main", String.class, ConfigCategory.SYSTEM),
+    /** How long a due task may wait before it alone makes the bot change accounts. {@code 0} never waits. */
+    PROFILE_SWITCH_WAIT_MINUTES_INT     ("0",           Integer.class,  ConfigCategory.SYSTEM),
     PROFILE_SWITCH_COOLDOWN_MS_INT      ("10000",       Integer.class,  ConfigCategory.SYSTEM),
     SHOP_NAVIGATION_FIRST_SWIPE_FROM_X_INT      ("600",  Integer.class, ConfigCategory.SYSTEM),
     SHOP_NAVIGATION_FIRST_SWIPE_FROM_Y_INT      ("1240", Integer.class, ConfigCategory.SYSTEM),
