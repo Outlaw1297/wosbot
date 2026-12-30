@@ -108,6 +108,27 @@ public class BearTrapLayoutController extends AbstractProfileController {
     @FXML
     private CheckComboBox<Integer> checkComboBoxJoinFlag;
 
+    @FXML
+    private CheckBox checkBoxBuildSquads;
+
+    @FXML
+    private TextField textFieldSquadInfantry;
+
+    @FXML
+    private Label labelSquadInfantryError;
+
+    @FXML
+    private TextField textFieldSquadLancers;
+
+    @FXML
+    private Label labelSquadLancersError;
+
+    @FXML
+    private TextField textFieldSquadDays;
+
+    @FXML
+    private Label labelSquadDaysError;
+
     private List<TimerBinding> timerBindings;
     private boolean loadingParticipationTrigger;
     private boolean loadingProtectionModes;
@@ -153,6 +174,14 @@ public class BearTrapLayoutController extends AbstractProfileController {
                 ConfigurationKeyEnum.BEAR_TRAP_PREPARATION_TIME_INT);
         registerTextField(textFieldPriorityLead, labelPriorityLeadError,
                 ConfigurationKeyEnum.BEAR_TRAP_PRIORITY_LEAD_MINUTES_INT);
+
+        checkBoxMappings.put(checkBoxBuildSquads, ConfigurationKeyEnum.BEAR_SQUADS_ENABLED_BOOL);
+        registerTextField(textFieldSquadInfantry, labelSquadInfantryError,
+                ConfigurationKeyEnum.BEAR_SQUADS_INFANTRY_INT);
+        registerTextField(textFieldSquadLancers, labelSquadLancersError,
+                ConfigurationKeyEnum.BEAR_SQUADS_LANCERS_INT);
+        registerTextField(textFieldSquadDays, labelSquadDaysError,
+                ConfigurationKeyEnum.BEAR_SQUADS_REBUILD_DAYS_INT);
 
         comboBoxMappings.put(comboBoxTrapNumber, ConfigurationKeyEnum.BEAR_TRAP_NUMBER_INT);
         comboBoxMappings.put(comboBoxRallyFlag, ConfigurationKeyEnum.BEAR_TRAP_RALLY_FLAG_INT);

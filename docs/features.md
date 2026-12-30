@@ -10,6 +10,7 @@ the release notes for recent changes.
 - Arena battles, including configurable target and formation behavior
 - Polar Terror hunts
 - Bear Trap preparation, protection, participation, and rally behavior
+- Bear Trap squads: builds and saves formations 1 to 7
 - Alliance rally autojoin
 - Beast Hunting with march, level, and stamina settings
 - Tundra Truck processing

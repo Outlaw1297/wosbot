@@ -170,6 +170,39 @@
                     </VBox>
                 </HBox>
 
+                <VBox styleClass="content-card">
+                    <HBox maxWidth="Infinity" styleClass="header-blue">
+                        <CheckBox fx:id="checkBoxBuildSquads" mnemonicParsing="false"
+                                  style="-fx-font-size: 15px; -fx-font-weight: bold;"
+                                  text="Build the squads for this account" />
+                    </HBox>
+                    <VBox spacing="10" styleClass="task-section-inner">
+                        <Label maxWidth="Infinity" styleClass="task-card-description"
+                               text="Saves formations 1 to 7 in the game and overwrites what is in them. Formation 1 calls the rally with Hector or Jeronimo, Mia, and Rufus or Blanchette. Formations 2 to 7 join, each led by one of Jessie, Jasser, Seo-yoon, Magnus, Jeronimo, Reina, Bradley, Blanchette and Sonya, the ones with the most stars first. Select 2 to 7 as Join Flag to use them."
+                               wrapText="true" />
+                        <HBox alignment="TOP_LEFT" spacing="18">
+                            <VBox spacing="4">
+                                <Label styleClass="task-field-label" text="Infantry per squad" />
+                                <TextField fx:id="textFieldSquadInfantry" prefWidth="140.0" promptText="1" />
+                                <Label fx:id="labelSquadInfantryError" maxWidth="190.0" wrapText="true" />
+                            </VBox>
+                            <VBox spacing="4">
+                                <Label styleClass="task-field-label" text="Lancers per squad" />
+                                <TextField fx:id="textFieldSquadLancers" prefWidth="140.0" promptText="9999" />
+                                <Label fx:id="labelSquadLancersError" maxWidth="190.0" wrapText="true" />
+                            </VBox>
+                            <VBox spacing="4">
+                                <Label styleClass="task-field-label" text="Rebuild every (days)" />
+                                <TextField fx:id="textFieldSquadDays" prefWidth="140.0" promptText="7" />
+                                <Label fx:id="labelSquadDaysError" maxWidth="190.0" wrapText="true" />
+                            </VBox>
+                        </HBox>
+                        <Label maxWidth="Infinity" styleClass="task-card-description"
+                               text="Marksmen fill the rest. Formation 1 is filled first, and the others share the remaining troops evenly, so all squads can march at the same time."
+                               wrapText="true" />
+                    </VBox>
+                </VBox>
+
                 <TitledPane text="Quick Guide" expanded="false" collapsible="true"
                             styleClass="content-card">
                     <VBox spacing="6" style="-fx-padding: 10;">

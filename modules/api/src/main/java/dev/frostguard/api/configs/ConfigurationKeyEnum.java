@@ -147,6 +147,10 @@ public enum ConfigurationKeyEnum {
 
     /* ─────────── events ─────────── */
 
+    BEAR_SQUADS_ENABLED_BOOL                    ("false",   Boolean.class,       ConfigCategory.EVENTS),
+    BEAR_SQUADS_INFANTRY_INT                    ("1",       Integer.class,       ConfigCategory.EVENTS),
+    BEAR_SQUADS_LANCERS_INT                     ("9999",    Integer.class,       ConfigCategory.EVENTS),
+    BEAR_SQUADS_REBUILD_DAYS_INT                ("7",       Integer.class,       ConfigCategory.EVENTS),
     BEAR_TRAP_ACTIVE_PETS_BOOL                  ("false",   Boolean.class,       ConfigCategory.EVENTS),
     BEAR_TRAP_CALL_RALLY_BOOL                   ("false",   Boolean.class,       ConfigCategory.EVENTS),
     BEAR_TRAP_EVENT_BOOL                        ("false",   Boolean.class,       ConfigCategory.EVENTS),
