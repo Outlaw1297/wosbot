@@ -57,6 +57,7 @@ the release notes for recent changes.
 - Bulk task edit: host the same setup panel used for one account and apply it across user-selected profiles
 - Independent Stable, Nightly, and development workspaces
 - Priority-aware scheduling for time-sensitive events
+- Optional wait that lets tasks gather before the bot changes accounts
 - Queue pausing, resuming, and controlled task injection
 - Configurable idle, stop, reconnect, and autostart behavior
 
