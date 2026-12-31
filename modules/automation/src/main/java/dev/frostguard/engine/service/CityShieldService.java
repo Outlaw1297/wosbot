@@ -38,9 +38,33 @@ public final class CityShieldService {
     private final ConcurrentHashMap<Long, ShieldSlot> slots = new ConcurrentHashMap<>();
     private final CopyOnWriteArrayList<CityShieldChangeListener> observers = new CopyOnWriteArrayList<>();
     private final Clock clock;
+    private volatile AccountStatusStore store;
 
-    private CityShieldService(Clock clock) {
+    CityShieldService(Clock clock) {
         this.clock = clock;
+    }
+
+    /** Restores shields that are still active and saves later changes. Returns how many were restored. */
+    int attach(AccountStatusStore saved) {
+        Instant now = Instant.now(clock);
+        int restored = 0;
+        for (var entry : saved.shields().entrySet()) {
+            if (entry.getValue().isAfter(now)) {
+                slots.putIfAbsent(entry.getKey(), new ShieldSlot(entry.getValue(), now));
+                restored++;
+            } else {
+                saved.saveShield(entry.getKey(), null);
+            }
+        }
+        store = saved;
+        return restored;
+    }
+
+    private void keep(Long accountId, Instant expiresAt) {
+        AccountStatusStore saved = store;
+        if (saved != null) {
+            saved.saveShield(accountId, expiresAt);
+        }
     }
 
     public static CityShieldService getServices() {
@@ -87,6 +111,7 @@ public final class CityShieldService {
             return;
         }
         slots.put(accountId, new ShieldSlot(expires, now));
+        keep(accountId, expires);
         notifyObservers(accountId, true, expires, remaining);
         log.debug("City shield active for account {}: remaining {}", accountId, remaining);
     }
@@ -102,6 +127,7 @@ public final class CityShieldService {
         }
         Duration remaining = Duration.between(now, expiresAt);
         slots.put(accountId, new ShieldSlot(expiresAt, now));
+        keep(accountId, expiresAt);
         notifyObservers(accountId, true, expiresAt, remaining);
     }
 
@@ -110,6 +136,7 @@ public final class CityShieldService {
             return;
         }
         slots.remove(accountId);
+        keep(accountId, null);
         notifyObservers(accountId, false, null, Duration.ZERO);
     }
 

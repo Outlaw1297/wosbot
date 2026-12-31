@@ -120,7 +120,11 @@ public class ProfileService implements ProfileServiceInterface {
 			if (accountSettings != null) {
 				accountSettings.forEach(configs::deleteSetting);
 			}
-			return profiles.deleteAccount(entity);
+			boolean deleted = profiles.deleteAccount(entity);
+			if (deleted) {
+				AccountStatusStore.forgetAccount(account.getId());
+			}
+			return deleted;
 		}, descriptor);
 	}
 

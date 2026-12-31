@@ -7,6 +7,7 @@ import dev.frostguard.app.SessionBuildIdentity;
 import dev.frostguard.api.runtime.WorkspacePaths;
 import dev.frostguard.api.runtime.WorkspaceSession;
 import dev.frostguard.api.runtime.WorkspaceSession.WorkspaceInUseException;
+import dev.frostguard.engine.service.AccountStatusStore;
 import dev.frostguard.engine.service.AnalyticsService;
 import dev.frostguard.tasks.TaskRegistrations;
 import dev.frostguard.vision.logging.ProfileContextLogger;
@@ -116,6 +117,11 @@ public class Main {
         } catch (Exception ignored) {
         }
         TaskRegistrations.initialize();
+        try {
+            AccountStatusStore.attachToWorkspace();
+        } catch (RuntimeException failure) {
+            LoggerFactory.getLogger(Main.class).warn("Saved stamina and shield status unavailable", failure);
+        }
         try {
             AnalyticsService.getInstance().trackAppLaunched(headless);
         } catch (Exception ignored) {

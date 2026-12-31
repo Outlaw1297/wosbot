@@ -1,5 +1,6 @@
 package dev.frostguard.engine.service;
 
+import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.Objects;
@@ -35,18 +36,19 @@ public final class StaminaService {
     // can overfill stamina, so stored values are intentionally not capped at this ceiling.
     private static final int REGEN_CEILING = 200;
 
-    /** Compact snapshot of a single account's energy state. */
-    private record EnergySlot(int level, Instant lastTouched, boolean observed) {
-        EnergySlot withLevel(int newLevel) {
-            return new EnergySlot(Math.max(0, newLevel), Instant.now(), observed);
-        }
+    /**
+     * Compact snapshot of a single account's energy state.
+     *
+     * @param restored taken over from an earlier run; the player may have spent stamina since
+     */
+    private record EnergySlot(int level, Instant lastTouched, boolean observed, boolean restored) {
         EnergySlot bumped() {
             return (level < REGEN_CEILING)
-                    ? new EnergySlot(level + 1, lastTouched, observed)
+                    ? new EnergySlot(level + 1, lastTouched, observed, restored)
                     : this;
         }
-        boolean isStale() {
-            return Duration.between(lastTouched, Instant.now())
+        boolean isStale(Instant now) {
+            return Duration.between(lastTouched, now)
                            .compareTo(STALE_THRESHOLD) >= 0;
         }
     }
@@ -56,8 +58,11 @@ public final class StaminaService {
     private final ConcurrentHashMap<Long, EnergySlot> slots = new ConcurrentHashMap<>();
     private final CopyOnWriteArrayList<StaminaChangeListener> observers = new CopyOnWriteArrayList<>();
     private final ScheduledExecutorService ticker;
+    private final Clock clock;
+    private volatile AccountStatusStore store;
 
-    private StaminaService() {
+    StaminaService(Clock clock) {
+        this.clock = clock;
         this.ticker = Executors.newSingleThreadScheduledExecutor(r -> {
             Thread t = new Thread(r, "fg-energy-regen");
             t.setDaemon(true);
@@ -77,12 +82,49 @@ public final class StaminaService {
             synchronized (StaminaService.class) {
                 local = instance;
                 if (local == null) {
-                    local = new StaminaService();
+                    local = new StaminaService(Clock.systemUTC());
                     instance = local;
                 }
             }
         }
         return local;
+    }
+
+    /** Restores saved levels with the regeneration since then. Returns how many were restored. */
+    int attach(AccountStatusStore saved) {
+        Instant now = clock.instant();
+        var levels = saved.stamina();
+        levels.forEach((id, stamina) -> slots.putIfAbsent(id, new EnergySlot(
+                regenerated(stamina.level(), Duration.between(stamina.savedAt(), now)),
+                stamina.readAt(), true, true)));
+        store = saved;
+        return levels.size();
+    }
+
+    private static int regenerated(int level, Duration elapsed) {
+        if (level >= REGEN_CEILING || elapsed.isNegative()) {
+            return level;
+        }
+        long gained = elapsed.toMinutes() / TICK_INTERVAL.toMinutes();
+        return (int) Math.min(REGEN_CEILING, level + gained);
+    }
+
+    /** Drops everything known about a deleted account. */
+    void forget(Long profileId) {
+        slots.remove(profileId);
+        AccountStatusStore saved = store;
+        if (saved != null) {
+            saved.forget(profileId);
+        }
+    }
+
+    private void keep(Long profileId) {
+        AccountStatusStore saved = store;
+        EnergySlot slot = slots.get(profileId);
+        if (saved != null && slot != null && slot.observed()) {
+            saved.saveStamina(profileId,
+                    new AccountStatusStore.Stamina(slot.level(), clock.instant(), slot.lastTouched()));
+        }
     }
 
     // ── Observer management ──────────────────────────────────────────
@@ -100,8 +142,9 @@ public final class StaminaService {
 
     public void setStamina(Long profileId, int stamina) {
         requireId(profileId);
-        EnergySlot fresh = new EnergySlot(Math.max(0, stamina), Instant.now(), true);
+        EnergySlot fresh = new EnergySlot(Math.max(0, stamina), clock.instant(), true, false);
         slots.put(profileId, fresh);
+        keep(profileId);
         broadcastChange(profileId, fresh.level());
         broadcastSynchronization(profileId, fresh.level());
     }
@@ -145,7 +188,7 @@ public final class StaminaService {
     public boolean requiresUpdate(Long profileId) {
         requireId(profileId);
         EnergySlot slot = slots.get(profileId);
-        return slot == null || !slot.observed() || slot.isStale();
+        return slot == null || !slot.observed() || slot.restored() || slot.isStale(clock.instant());
     }
 
     public static long minutesToRegenerate(int currentStamina, int targetStamina) {
@@ -165,9 +208,11 @@ public final class StaminaService {
             result.set(updated);
             return new EnergySlot(
                     updated,
-                    (existing != null) ? existing.lastTouched() : Instant.now(),
-                    existing != null && existing.observed());
+                    (existing != null) ? existing.lastTouched() : clock.instant(),
+                    existing != null && existing.observed(),
+                    existing != null && existing.restored());
         });
+        keep(profileId);
         return result.get();
     }
 
