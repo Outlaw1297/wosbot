@@ -16,6 +16,9 @@ import java.util.function.Supplier;
 final class StartupBlockerSnapshots {
 
     static final String ACTIVITY = "initialize";
+    /** Guide steps have their own activity, so they never push out a terminal blocker. */
+    static final String ACTIVITY_GUIDE = "startup-guide";
+    static final String TYPE_GUIDE_STEP = "guide-step";
     static final String TYPE_INITIALIZE_BLOCKED = "initialize-blocked";
     static final String TYPE_LOGGED_IN_ELSEWHERE = "logged-in-elsewhere";
     static final String TYPE_PLAY_STORE_REDIRECT = "play-store-redirect";

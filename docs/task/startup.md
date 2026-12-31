@@ -45,6 +45,20 @@ Initialization distinguishes startup blockers before attempting recovery:
   layout matched all 27 scene frames and none of 851 other saved frames; the
   names and text are not used. The scene had four messages and ended on home
   with a pointing hand at the Wish Station, which did not block startup.
+- A forced guide (a pointing hand over a home control) leaves home visible but
+  swallows every other tap, survives a relaunch, and appears per character. On
+  30 December 2026 a hand on a building's hammer bubble blocked all four
+  profiles of one login for over two hours. Frostguard follows it only after a
+  character check in which all three avatar taps were ignored while home stayed
+  visible, because the same hand also marks quests that block nothing. It taps
+  under the finger, passes story scenes, and leaves a page without a hand with
+  Back: at most twelve taps, three taps on one spot, and three Backs. A finger
+  on a yellow (gem or money priced) button ends the attempt without a tap. The
+  next avatar tap decides whether the guide is gone; otherwise the usual
+  character-check cooldown applies. Hands scored 90.3-99.9% on 50 saved frames
+  and at most 87.1% on saved frames without one; the cutoff is 89%. The screens
+  after the hammer have not been captured yet, so each tapped step saves a frame
+  under activity `startup-guide`.
 - An English Trek result overlay is dismissed at most three times only after OCR
   of the lower `(0, 1160)`–`(719, 1279)` band normalizes to ordered whole words
   `tap` then `exit`; `anywhere` is optional. Frostguard taps the lower-centre
@@ -145,7 +159,8 @@ game process is stopped. The filename is a UTC timestamp and a type such as
 The terminal log line and copied incident diagnostics both carry the
 workspace-relative path. The saved frame is the last decision frame, or one
 fresh capture marked best-effort when that frame is missing. Passive checks
-and startup states that recover do not save a frame. The shared store keeps
+and startup states that recover do not save a frame, except the tapped steps of a
+forced guide. The shared store keeps
 the 50 newest captures of each activity, so an Initialize capture is not
 deleted when another task such as Bear saves one, and the reverse is also true.
 When the global setting `DESKTOP_SNAPSHOT_ENABLED_BOOL` is on, the same event
