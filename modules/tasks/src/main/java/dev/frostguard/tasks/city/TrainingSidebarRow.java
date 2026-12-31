@@ -4,6 +4,7 @@ import dev.frostguard.api.domain.AreaData;
 import dev.frostguard.api.domain.ImageSearchResultData;
 import dev.frostguard.api.domain.PointData;
 import dev.frostguard.engine.nav.CommonGameAreas;
+import java.time.Duration;
 
 /**
  * A training camp row in the City sidebar, located only by its left icon.
@@ -47,5 +48,14 @@ final class TrainingSidebarRow {
         return new AreaData(
                 new PointData(TEXT_LEFT_X, Math.max(0, center.getY() - TEXT_ABOVE_ICON_CENTER)),
                 new PointData(TEXT_RIGHT_X, Math.min(FRAME_MAX_Y, center.getY() + TEXT_BELOW_ICON_CENTER)));
+    }
+
+    /**
+     * Remaining training time, or {@code null} when the text is not a complete countdown.
+     * Camp rows share the Building Queue countdown style, where the progress bar can
+     * hide one colon, e.g. 05:4422 for 05:44:22.
+     */
+    static Duration timer(String ocrText) {
+        return BuildingQueueTimer.parse(ocrText);
     }
 }

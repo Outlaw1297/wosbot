@@ -14,6 +14,23 @@ final class ChiefOrderShelfNames {
         return normalize(reading).contains("festivit");
     }
 
+    static boolean namesAnyOrder(String reading) {
+        if (mentionsFestivities(reading)) {
+            return true;
+        }
+        for (ChiefOrderType order : ChiefOrderType.values()) {
+            if (mentions(reading, order)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /** True only when the reading names a known order other than {@code order}. */
+    static boolean namesOtherOrder(String reading, ChiefOrderType order) {
+        return !mentions(reading, order) && namesAnyOrder(reading);
+    }
+
     static boolean mentions(String reading, ChiefOrderType order) {
         String normalized = normalize(reading);
         return switch (order) {

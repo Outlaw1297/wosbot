@@ -1,5 +1,6 @@
 package dev.frostguard.tasks.exploration;
 
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -59,6 +60,26 @@ class LabyrinthDeployFrameTest {
             assertFalse(evidence.accepted(), path + " " + evidence);
             assertFalse(evidence.right().isBlank(), path + " " + evidence);
         }
+    }
+
+    @Test
+    void continuesTheSquadCapacityPromptWithItsSingleButton() throws IOException {
+        LabyrinthDeployConfirmation.Evidence evidence = LabyrinthDeployConfirmation.inspect(
+                frame("/labyrinth/deploy-capacity-continue-20261228.png"));
+
+        assertTrue(evidence.present());
+        assertEquals(CommonGameAreas.CONFIRMATION_DIALOG_CENTER_LABEL, evidence.confirm(), evidence::describe);
+    }
+
+    @Test
+    void rejectsOtherSingleButtonPrompts() {
+        String capacity = "Some of your squads still have availablecapacity Bringing enough Troops can "
+                + "helpyou clear the stage Continue anyway";
+        assertTrue(LabyrinthDeployConfirmation.acceptsSingle(capacity, "Continue"));
+        assertFalse(LabyrinthDeployConfirmation.acceptsSingle(capacity, "Confirm"));
+        assertFalse(LabyrinthDeployConfirmation.acceptsSingle(capacity, ""));
+        assertFalse(LabyrinthDeployConfirmation.acceptsSingle("Spend Gems on capacity. Continue anyway?", "Continue"));
+        assertFalse(LabyrinthDeployConfirmation.acceptsSingle("Quit game?", "Continue"));
     }
 
     @Test

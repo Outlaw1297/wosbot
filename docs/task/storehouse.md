@@ -19,8 +19,10 @@ alone.
 
 The Research Center sidebar action sometimes leaves the camera elsewhere in the
 city. `NavigationHelper.centerOnResearchCenter` confirms the selected Research
-Center title and repeats the navigation once when it is missing. Enlistment
-uses the same check. A missed Storehouse selection recenters and tries once more.
+Center title and repeats the navigation once when it is missing. If the City
+sidebar stays open after the Go retry, it closes the sidebar and uses that same
+second pass. Enlistment and Heal Troops use the same check. A missed Storehouse
+selection recenters and tries once more.
 
 After the Research Center centers the city, the Storehouse title crop is verified
 at threshold 78. Night/scaffold title bars score about 81-83, so an 85 cut
@@ -92,3 +94,5 @@ least four readable captures. Overlay and
 preprocess scores: `./tools/storehouse-detection/detect.sh`. Template `chest3`
 BGR at 75 remains the OpenCV comparison winner; grey and dropped-blue do not
 recover the wood crops. See the tool README.
+
+If the cooldown read fails and the Overview panel opened during that read, the panel is closed and the countdown is read once more.

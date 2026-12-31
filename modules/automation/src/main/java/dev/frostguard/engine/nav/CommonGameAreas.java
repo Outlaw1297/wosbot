@@ -73,6 +73,9 @@ public final class CommonGameAreas {
     public static final AreaData OVERVIEW_PANEL_TITLE  = region(0, 320, 200, 395);
     public static final AreaData OVERVIEW_PANEL_CLOSE  = region(680, 350, 698, 368);
     public static final AreaData SPENT_STAMINA_OCR_AREA = region(540, 1215, 590, 1245);
+    // Start right of the stamina icon, which shifts toward a one-digit cost.
+    public static final AreaData SPENT_STAMINA_PLAIN_OCR_AREA = region(544, 1215, 590, 1245);
+    public static final AreaData SPENT_STAMINA_PLAIN_CHECK_OCR_AREA = region(546, 1216, 592, 1248);
     // English "Tap anywhere to exit" hints are rendered in this lower strip on result overlays.
     public static final AreaData STARTUP_EXIT_HINT_OCR_AREA = region(0, 1160, 719, 1279);
     public static final AreaData STARTUP_EXIT_HINT_TAP_AREA = region(180, 1160, 540, 1279);
@@ -96,6 +99,17 @@ public final class CommonGameAreas {
     // Survivor Status gives deterministic City camera navigation to these newer buildings.
     // Both flows use fixed controls measured from the standard 720 x 1280 viewport.
     public static final AreaData SURVIVOR_STATUS_ENTRY = region(238, 0, 366, 30);
+    // Alliance Notice title band on the 720x1280 dialog. The close control sits
+    // in the dialog's top-right corner; Confirmation is not used to dismiss it.
+    public static final AreaData ALLIANCE_NOTICE_TITLE = region(240, 140, 490, 180);
+    public static final AreaData ALLIANCE_NOTICE_CLOSE = region(645, 140, 685, 175);
+    // The trap popup's Rally button moves with the camera (seen from y=467 to
+    // y=1068, usually near y=1030), so the full height stays searchable. Only the
+    // left strip is cut off: the "Rally" labels of the War screens match the same
+    // template there, near x=70, and scroll with the list.
+    public static final AreaData BEAR_RALLY_BUTTON_AREA = region(140, 0, 720, 1280);
+    // World-map object popups cover the search button until they are closed.
+    public static final AreaData WORLD_MAP_POPUP_ACTION = region(40, 740, 680, 990);
     public static final AreaData SURVIVOR_STATUS_BAKERY_ENTRY = region(41, 721, 124, 808);
     public static final AreaData SURVIVOR_STATUS_BAKERY_GO = region(162, 626, 326, 674);
     public static final AreaData SURVIVOR_STATUS_BAKERY_UNFOCUS = region(166, 669, 618, 860);
@@ -112,15 +126,28 @@ public final class CommonGameAreas {
     public static final AreaData CONFIRMATION_DIALOG_BODY = region(90, 510, 630, 700);
     public static final AreaData CONFIRMATION_DIALOG_LEFT_LABEL = region(90, 765, 330, 815);
     public static final AreaData CONFIRMATION_DIALOG_RIGHT_LABEL = region(390, 765, 630, 815);
+    // Single centered button of the same dialog, and the strip only a two-button layout fills.
+    public static final AreaData CONFIRMATION_DIALOG_CENTER_LABEL = region(240, 765, 480, 815);
+    public static final AreaData CONFIRMATION_DIALOG_RIGHT_EDGE = region(510, 765, 630, 815);
     public static final AreaData SURVIVOR_STATUS_FARM_NAME = region(140, 1023, 229, 1061);
     public static final AreaData SURVIVOR_STATUS_FARM_ENTRY = region(37, 1032, 124, 1118);
     public static final AreaData SURVIVOR_STATUS_FARM_GO = region(160, 936, 326, 985);
     public static final AreaData SURVIVOR_STATUS_FARM_UNFOCUS = region(600, 804, 703, 884);
 
     // These compact zones contain the reward indicator after the City building navigation.
-    public static final AreaData BAKERY_REWARD_ICON_SEARCH = region(319, 470, 391, 532);
+    // The rocking icon centers between x=357 and x=366; a box ending at x=391 clipped it.
+    public static final AreaData BAKERY_REWARD_ICON_SEARCH = region(300, 455, 430, 555);
     public static final AreaData FARM_REWARD_ICON_SEARCH = region(272, 474, 351, 548);
     public static final AreaData BUILDING_DAILY_REWARD_OVERLAY_EXIT = region(110, 1046, 673, 1252);
+
+    // The Farm stands left of and below the Bakery, partly off screen in the Bakery view.
+    public static final AreaData FARM_BUILDING_ANCHOR_SEARCH = region(0, 150, 720, 1100);
+    public static final AreaData FARM_REWARD_VISIBLE_AREA = region(40, 200, 600, 1000);
+    public static final PointData FARM_PAN_FROM = point(250, 800);
+
+    // The Next Supply countdown fills the grey button; a tighter box clipped its first digit.
+    public static final AreaData TREK_SUPPLIES_TIMER_OCR_AREA = region(515, 585, 640, 622);
+    public static final AreaData TREK_SUPPLIES_NEXT_LABEL_OCR_AREA = region(505, 540, 650, 572);
 
     // The cooldown stays in the top banner while Intel markers remain, then moves to the center
     // after every completed Intel reward has been claimed.

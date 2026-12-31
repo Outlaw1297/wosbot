@@ -33,6 +33,9 @@ public class StaminaHelper {
     private static final int STAMINA_OCR_ATTEMPTS = 5;
     private static final long STAMINA_OCR_RETRY_MS = 200L;
     private static final int STAMINA_DIALOG_OPEN_ATTEMPTS = 2;
+    private static final int STAMINA_HUD_RETAPS = 3;
+    private static final int STAMINA_HUD_RETAP_WAIT_MS = 1500;
+    private static final long MAP_FRAME_REUSE_MS = 5_000L;
     private static final int WELCOME_BACK_DISMISS_MS = 1000;
     private static final Pattern HUD_STAMINA_FRACTION =
             Pattern.compile("([0-9]+|[1-9][0-9]{0,2}(?:,[0-9]{3})+)\\s*/\\s*[1-9][0-9]*");
@@ -66,6 +69,11 @@ public class StaminaHelper {
          * {@code reuseFrame} inspects the frame just captured by {@link #isStaminaDialogOpen()}.
          */
         default boolean dismissWelcomeBack(boolean reuseFrame) {
+            return false;
+        }
+
+        /** True when the last captured frame is an uncovered City or World screen. */
+        default boolean onUncoveredMap() {
             return false;
         }
 
@@ -182,6 +190,12 @@ public class StaminaHelper {
             }
 
             @Override
+            public boolean onUncoveredMap() {
+                return StaminaDialogPresence.onUncoveredMap(
+                        device.captureScreenOrReuse(deviceSlot, MAP_FRAME_REUSE_MS));
+            }
+
+            @Override
             public void cleanup() {
                 device.pressBack(deviceSlot);
             }
@@ -208,6 +222,7 @@ public class StaminaHelper {
         emitDebug("Opening HUD stamina dialog");
         long startMs = System.currentTimeMillis();
 
+        boolean leaveOnMap = false;
         try {
             // Overnight stamina misses were Myriad Bazaar / other full-screen shops where the
             // HUD can is not visible. Dismiss those before tapping stamina.
@@ -217,6 +232,13 @@ public class StaminaHelper {
             }
 
             ensureStaminaDialogOpen();
+            if (hudStaminaUi.onUncoveredMap()) {
+                leaveOnMap = true;
+                String snapshot = retainStaminaOcrFailureSnapshot();
+                emitWarn("Stamina dialog did not open after the HUD taps (elapsed "
+                        + (System.currentTimeMillis() - startMs) + "ms); " + snapshot);
+                return;
+            }
 
             Integer reading = hudStaminaUi.readStamina(STAMINA_OCR_ATTEMPTS, STAMINA_OCR_RETRY_MS);
             if (reading == null && hudStaminaUi.dismissWelcomeBack(true)) {
@@ -224,10 +246,19 @@ public class StaminaHelper {
                 if (!hudStaminaUi.isStaminaDialogOpen()) {
                     ensureStaminaDialogOpen();
                 }
-                reading = hudStaminaUi.readStamina(STAMINA_OCR_ATTEMPTS, STAMINA_OCR_RETRY_MS);
+                reading = hudStaminaUi.onUncoveredMap()
+                        ? null
+                        : hudStaminaUi.readStamina(STAMINA_OCR_ATTEMPTS, STAMINA_OCR_RETRY_MS);
+            } else if (reading == null && hudStaminaUi.onUncoveredMap()) {
+                // A reward or transition after Welcome back can look like the fraction row.
+                emitInfo("Stamina dialog closed during the read; reopening it");
+                if (retapIgnoredHud()) {
+                    reading = hudStaminaUi.readStamina(STAMINA_OCR_ATTEMPTS, STAMINA_OCR_RETRY_MS);
+                }
             }
 
             if (reading == null) {
+                leaveOnMap = hudStaminaUi.onUncoveredMap();
                 String header = readHudHeaderText();
                 String snapshot = retainStaminaOcrFailureSnapshot();
                 emitWarn("Stamina OCR failed after " + STAMINA_OCR_ATTEMPTS + " attempts (elapsed "
@@ -241,10 +272,12 @@ public class StaminaHelper {
             emitWarn("Stamina update error: " + ex.getMessage());
         } finally {
             // Safety navigation back
-            try {
-                hudStaminaUi.cleanup();
-            } catch (Exception ex) {
-                emitDebug("Press-back cleanup error: " + ex.getMessage());
+            if (!leaveOnMap) {
+                try {
+                    hudStaminaUi.cleanup();
+                } catch (Exception ex) {
+                    emitDebug("Press-back cleanup error: " + ex.getMessage());
+                }
             }
         }
     }
@@ -299,7 +332,7 @@ public class StaminaHelper {
 
     /**
      * Tapping the HUD can open a buff tooltip or miss the can. Confirm Obtain more
-     * is open; otherwise Back once and retap before OCR.
+     * is open; otherwise retap, pressing Back first only when something covers the map.
      */
     void ensureStaminaDialogOpen() throws Exception {
         boolean welcomeBackHandled = false;
@@ -314,6 +347,13 @@ public class StaminaHelper {
                 if (!open) {
                     hudStaminaUi.openStaminaDialog(STAMINA_DIALOG_SETTLE_MS);
                     open = hudStaminaUi.isStaminaDialogOpen();
+                }
+            }
+            if (!open && hudStaminaUi.onUncoveredMap()) {
+                open = retapIgnoredHud();
+                if (!open && hudStaminaUi.onUncoveredMap()) {
+                    emitDebug("Stamina Obtain more still closed after " + STAMINA_HUD_RETAPS + " HUD retaps");
+                    return;
                 }
             }
             if (open) {
@@ -334,6 +374,42 @@ public class StaminaHelper {
     }
 
     /**
+     * Just after a character switch the game can ignore the HUD tap and stay on
+     * the map. Wait for a late dialog, then tap again without Back.
+     */
+    private boolean retapIgnoredHud() throws Exception {
+        for (int retap = 1; retap <= STAMINA_HUD_RETAPS; retap++) {
+            pause(STAMINA_HUD_RETAP_WAIT_MS);
+            boolean open = hudStaminaUi.isStaminaDialogOpen();
+            if (hudStaminaUi.dismissWelcomeBack(true)) {
+                emitInfo("Dismissed a late Welcome back dialog; reopening the stamina dialog");
+                open = hudStaminaUi.isStaminaDialogOpen();
+            }
+            if (open) {
+                return true;
+            }
+            if (!hudStaminaUi.onUncoveredMap()) {
+                return false;
+            }
+            emitDebug("Stamina HUD tap was ignored; retapping (" + retap + "/" + STAMINA_HUD_RETAPS + ")");
+            hudStaminaUi.openStaminaDialog(STAMINA_DIALOG_SETTLE_MS);
+            open = hudStaminaUi.isStaminaDialogOpen();
+            if (hudStaminaUi.dismissWelcomeBack(true)) {
+                emitInfo("Dismissed a late Welcome back dialog; reopening the stamina dialog");
+                open = hudStaminaUi.isStaminaDialogOpen();
+            }
+            if (open) {
+                emitInfo("Stamina Obtain more opened after HUD retap " + retap);
+                return true;
+            }
+            if (!hudStaminaUi.onUncoveredMap()) {
+                return false;
+            }
+        }
+        return false;
+    }
+
+    /**
      * Uses Chief Stamina items until the HUD holds at least {@code targetStamina}, opening the
      * Obtain-more dialog from the City or World HUD. The structured result distinguishes a
      * confirmed item shortage from transient OCR or UI failures so callers can schedule safely.
@@ -343,6 +419,10 @@ public class StaminaHelper {
     public StaminaTopUpResult topUpFromHud(int targetStamina, int itemReserve) {
         try {
             ensureStaminaDialogOpen();
+            if (hudStaminaUi.onUncoveredMap()) {
+                emitWarn("Stamina dialog did not open for the top-up");
+                return StaminaTopUpResult.uiNotFound();
+            }
         } catch (Exception ex) {
             emitWarn("Stamina top-up open error: " + ex.getMessage());
         }
@@ -463,7 +543,7 @@ public class StaminaHelper {
         return value;
     }
 
-    private void pause(long ms) {
+    void pause(long ms) {
         try { Thread.sleep(ms); }
         catch (InterruptedException e) { Thread.currentThread().interrupt(); }
     }
@@ -519,7 +599,7 @@ public class StaminaHelper {
             int regenMinutes = staminaRegenerationTime(level, refresh);
             LocalDateTime retry = LocalDateTime.now().plusMinutes(regenMinutes);
             scheduler.deferForStamina(min, refresh, retry);
-            emitWarn("Insufficient (" + level + "/" + min + ") - retry " +
+            emitInfo("Insufficient (" + level + "/" + min + ") - retry " +
                     GameTimeUtils.formatCountdown(retry));
             return false;
         }

@@ -304,6 +304,21 @@ class SidebarRecoveryAdversarialTest {
     }
 
     @Test
+    void retriesAnUnchangedTrekSuppliesCheckOnceWhenTheSidebarStaysOpen() throws Exception {
+        Rig rig = new Rig();
+        rig.backend.current = fixture("sidebar-trek-supplies-stayed-open-20261227");
+        AtomicInteger checkTaps = new AtomicInteger();
+        put(rig.nav, "taps", new TapInteractionService(point -> {
+            if (checkTaps.incrementAndGet() == 2) {
+                rig.backend.current = frame(false);
+            }
+        }, null, millis -> {}));
+
+        assertTrue(rig.nav.navigateTo(SidebarDestination.TUNDRA_TREK_SUPPLIES));
+        assertEquals(2, checkTaps.get());
+    }
+
+    @Test
     void givesUpAfterOneGoRetry() throws Exception {
         Rig rig = new Rig();
         rig.backend.current = fixture("sidebar-research-center-stayed-open-20261227");

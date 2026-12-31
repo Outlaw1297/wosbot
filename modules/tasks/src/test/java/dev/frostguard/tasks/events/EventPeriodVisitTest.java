@@ -47,7 +47,6 @@ class EventPeriodVisitTest {
         assertFalse(EventPeriodVisit.endCountdownUnconfirmed(true, true));
         assertFalse(EventPeriodVisit.endCountdownUnconfirmed(false, false));
         assertEquals(NOW.plusDays(3), EventPeriodVisit.durationFallback(NOW));
-        assertFalse(EventPeriodTemplates.installed(EventPeriodTemplates.MERCENARY_COMPLETION));
         assertFalse(EventPeriodTemplates.installed(EventPeriodTemplates.MERCENARY_END_COUNTDOWN));
     }
 }

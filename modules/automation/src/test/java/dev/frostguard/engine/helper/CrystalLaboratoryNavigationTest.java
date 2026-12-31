@@ -15,6 +15,8 @@ import dev.frostguard.engine.schedule.LaunchPoint;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.List;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
@@ -74,6 +76,7 @@ class CrystalLaboratoryNavigationTest {
         assertEquals(1, navigation.homeRecoveries);
         assertNull(navigation.snapshotType);
         assertEquals("sidebar-navigation-failed", navigation.lastCrystalLabFailureReason());
+        assertTrue(navigation.warnings.contains("Sidebar navigation failed: CRYSTAL_LABORATORY"));
     }
 
     @Test
@@ -86,6 +89,7 @@ class CrystalLaboratoryNavigationTest {
         assertEquals(0, navigation.homeRecoveries);
         assertEquals("destination-absent", navigation.lastCrystalLabFailureReason());
         assertNull(navigation.snapshotType);
+        assertEquals(List.of(), navigation.warnings);
     }
 
     private static final class RecordingNavigation extends NavigationHelper {
@@ -102,12 +106,19 @@ class CrystalLaboratoryNavigationTest {
         private int homeRecoveries;
         private String snapshotType;
         private Path snapshotPath;
+        private final List<String> warnings = new ArrayList<>();
 
         private RecordingNavigation(Path workspace, boolean anchorFound, boolean interfaceVisible) {
             super(null, "review", PROFILE);
             this.workspace = workspace;
             this.anchorFound = anchorFound;
             this.interfaceVisible = interfaceVisible;
+        }
+
+        @Override
+        void broadcastWarn(String msg) {
+            warnings.add(msg);
+            super.broadcastWarn(msg);
         }
 
         @Override

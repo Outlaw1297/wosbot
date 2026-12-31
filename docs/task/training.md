@@ -7,6 +7,11 @@ does not read or tap a remembered position. The row's text box ends 28 px below
 the icon center so it keeps the descenders of the orange `Upgrading` state;
 at 25 px OCR read `Uparading` and the upgrading camp stayed unknown.
 
+Camp timers use the Building Queue countdown parser, which restores one colon
+hidden by the progress bar (`05:4422` is `05:44:22`). An unreadable row is
+retried on fresh frames and is only a warning when it is still unknown after
+those retries.
+
 When a camp row reads `Upgrading`, the same City sidebar can show that camp's
 construction countdown in a Building Queue row titled `<Troop> Camp Upgrading`.
 Training reads that title, then the row timer, and resumes one minute after the
@@ -41,3 +46,5 @@ Saved-frame coverage uses
 `training-sidebar-scrolled-20261215.png`, and
 `training-sidebar-lancer-upgrading-20261216.png`. Live overnight confirmation remains
 outstanding.
+
+After a sidebar row is tapped, the camera gets 1.2 seconds to reach the camp before the camp is tapped.

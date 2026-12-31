@@ -14,6 +14,7 @@ public final class FrameEpochGuard {
 
     private static final ConcurrentHashMap<String, AtomicLong> INPUT_EPOCHS = new ConcurrentHashMap<>();
     private static final ConcurrentHashMap<String, AtomicLong> LAST_CAPTURE_EPOCHS = new ConcurrentHashMap<>();
+    private static final ConcurrentHashMap<String, Long> LAST_INPUT_NANOS = new ConcurrentHashMap<>();
 
     private FrameEpochGuard() {
     }
@@ -22,8 +23,15 @@ public final class FrameEpochGuard {
     public static long onInputDispatched(String deviceIndex) {
         String key = normalize(deviceIndex);
         long nextEpoch = INPUT_EPOCHS.computeIfAbsent(key, ignored -> new AtomicLong(0L)).incrementAndGet();
+        LAST_INPUT_NANOS.put(key, System.nanoTime());
         SettledFrameScope.invalidateCurrent();
         return nextEpoch;
+    }
+
+    /** Returns true when no input was dispatched to the device within the last {@code quietMillis}. */
+    public static boolean isInputSettled(String deviceIndex, long quietMillis) {
+        Long last = LAST_INPUT_NANOS.get(normalize(deviceIndex));
+        return last == null || System.nanoTime() - last >= quietMillis * 1_000_000L;
     }
 
     /** Returns the device's current action epoch (0 before any input). */
@@ -53,11 +61,13 @@ public final class FrameEpochGuard {
         String key = normalize(deviceIndex);
         INPUT_EPOCHS.remove(key);
         LAST_CAPTURE_EPOCHS.remove(key);
+        LAST_INPUT_NANOS.remove(key);
     }
 
     public static void resetAll() {
         INPUT_EPOCHS.clear();
         LAST_CAPTURE_EPOCHS.clear();
+        LAST_INPUT_NANOS.clear();
     }
 
     private static String normalize(String deviceIndex) {

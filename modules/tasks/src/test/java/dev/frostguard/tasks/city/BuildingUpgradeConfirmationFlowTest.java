@@ -45,12 +45,45 @@ class BuildingUpgradeConfirmationFlowTest {
         assertEquals(3, ui.postconditionChecks);
     }
 
+    @Test
+    void confirmsAfterClosingASaleOfferThatCoveredHome() {
+        RecordingUi ui = new RecordingUi(true, true, true, false);
+        ui.saleOffer = true;
+
+        BuildingUpgradeConfirmationFlow.Outcome outcome = BuildingUpgradeConfirmationFlow.run(ui, 2);
+
+        assertEquals(BuildingUpgradeConfirmationFlow.Outcome.CONFIRMED, outcome);
+        assertEquals(1, ui.taps);
+        assertEquals(1, ui.saleDismissals);
+    }
+
+    @Test
+    void staysUnconfirmedWhenHomeIsStillMissingAfterTheSaleOffer() {
+        RecordingUi ui = new RecordingUi(true, true, true);
+        ui.saleOffer = true;
+
+        BuildingUpgradeConfirmationFlow.Outcome outcome = BuildingUpgradeConfirmationFlow.run(ui, 1);
+
+        assertEquals(BuildingUpgradeConfirmationFlow.Outcome.POSTCONDITION_NOT_MET, outcome);
+        assertEquals(1, ui.saleDismissals);
+    }
+
     private static final class RecordingUi implements BuildingUpgradeConfirmationFlow.Ui {
         private final boolean buttonDetected;
         private final Deque<Boolean> dialogStates = new ArrayDeque<>();
         private int taps;
         private int waits;
         private int postconditionChecks;
+        private boolean saleOffer;
+        private int saleDismissals;
+
+        @Override
+        public boolean dismissSaleOffer() {
+            if (saleOffer) {
+                saleDismissals++;
+            }
+            return saleOffer;
+        }
 
         private RecordingUi(boolean buttonDetected, Boolean... dialogStates) {
             this.buttonDetected = buttonDetected;

@@ -52,6 +52,15 @@ class MercenaryFrameTest {
         assertFalse(EventStartCountdown.isLabel(null));
     }
 
+    @Test
+    void recognizesACompletedChallenge() throws Exception {
+        String done = text("completed-20261228", MercenaryCompletion.AREA, MercenaryCompletion.TEXT);
+        String selection = text("difficulty-selection-20261226", MercenaryCompletion.AREA, MercenaryCompletion.TEXT);
+
+        assertTrue(MercenaryCompletion.isCompleted(done), () -> "Read: " + done);
+        assertFalse(MercenaryCompletion.isCompleted(selection), () -> "Read: " + selection);
+    }
+
     private static String text(String frame, AreaData area, OcrSettingsData settings) throws Exception {
         return OcrEngine.recognizeText(raw(frame), area.topLeft(), area.bottomRight(), settings);
     }

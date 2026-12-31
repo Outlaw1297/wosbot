@@ -121,6 +121,13 @@ private boolean reachAllianceScreen() {
 		ImageSearchResultData allianceVerification = templateSearchHelper.locatePattern(
 				TemplatesEnum.ALLIANCE_CHEST_BUTTON,
 				SearchConfigConstants.DEFAULT_SINGLE);
+		if (!allianceVerification.isFound()) {
+			// Power-gain and heal banners briefly cover the Chests button.
+			sleepTask(2000);
+			allianceVerification = templateSearchHelper.locatePattern(
+					TemplatesEnum.ALLIANCE_CHEST_BUTTON,
+					SearchConfigConstants.RESILIENT);
+		}
 		return allianceVerification.isFound();
 	}
 

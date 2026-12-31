@@ -92,10 +92,11 @@ The icon-lookup change came from Miker2k's `fix/training-sidebar-row-lookup`
 and was merged into `nightly-dev` on 16 December 2026.
 
 Trek Supplies is a conditional Daily destination: it is absent after the timed reward has
-already been claimed and on accounts without Dawn Academy. The claim routine treats absence as
-unavailable rather than scanning the unrelated City queues. When present, the existing supply
-icon identifies its row; the routine then accepts either direct claim-panel entry or Dawn Academy
-entry followed by the supply counter.
+already been claimed and on accounts without Dawn Academy. The claim routine waits for the next
+supply refresh when it is absent rather than scanning the unrelated City queues. When present, the
+existing supply icon identifies its row; the routine then accepts either direct claim-panel entry
+or Dawn Academy entry followed by the supply counter. Its green check opens the trek screen, so an
+unchanged check is tapped once more like a Go action.
 
 Saved evidence lives under
 `modules/automation/src/test/resources/navigation/sidebar-update-20260817` and

@@ -11,7 +11,9 @@ availability is OCR on `(338,305)-(565,333)` starting with `0`. When survivors
 remain, OCR for `Enlist` on `(259,722)-(464,764)` and tap that control when
 present, then the bottom confirm. Free-speedup availability is OCR on
 `(585,346)-(622,377)` starting with `(0)`; only that free path is automated.
-Gem-paid enlist is unsupported.
+Gem-paid enlist is unsupported. When the availability OCR stays blank, the
+camera may have jumped away, so Research Center is centered once more and the
+office is tapped again.
 
 ## Scheduling
 

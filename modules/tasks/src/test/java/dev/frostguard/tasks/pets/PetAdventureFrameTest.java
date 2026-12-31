@@ -21,7 +21,9 @@ import dev.frostguard.api.configs.TemplatesEnum;
 import dev.frostguard.api.domain.ImageSearchResultData;
 import dev.frostguard.api.domain.PointData;
 import dev.frostguard.api.domain.RawImageData;
+import dev.frostguard.engine.nav.CommonOCRSettings;
 import dev.frostguard.vision.match.OpenCvPatternLocator;
+import dev.frostguard.vision.ocr.OcrEngine;
 
 /**
  * Saved Pet Adventure frames from 2026-10-01. After Start, In Adventure is
@@ -59,6 +61,24 @@ class PetAdventureFrameTest {
         ImageSearchResultData start = locate("select-pet-picker-open.png", TemplatesEnum.PETS_CHEST_START);
         assertTrue(start.isFound(), () -> "start=" + start.getMatchPercentage());
         assertFalse(locate("select-pet-picker-open.png", TemplatesEnum.PETS_CHEST_SELECT).isFound());
+    }
+
+    @Test
+    void readsTheBusyPetHintWhenEveryPetIsAdventuring() throws Exception {
+        String frame = "select-pet-all-busy-20261228.png";
+        assertFalse(locate(frame, TemplatesEnum.PETS_CHEST_START).isFound());
+        assertFalse(locate(frame, TemplatesEnum.PETS_CHEST_ATTEMPT).isFound());
+        assertFalse(locate(frame, TemplatesEnum.PETS_CHEST_SELECT).isFound());
+
+        String hint = selectPetHint(frame);
+        assertTrue(PetAdventureDecisions.petAdventuringElsewhere(hint), () -> "hint=" + hint);
+        assertFalse(PetAdventureDecisions.insufficientPetPower(hint), () -> "hint=" + hint);
+    }
+
+    @Test
+    void doesNotReadTheBusyPetHintOnAPickerWithStart() throws Exception {
+        String hint = selectPetHint("select-pet-picker-open.png");
+        assertFalse(PetAdventureDecisions.petAdventuringElsewhere(hint), () -> "hint=" + hint);
     }
 
     @Test
@@ -139,6 +159,13 @@ class PetAdventureFrameTest {
                     () -> "idle pin still paired with a timer: " + describe(List.of(chest))
                             + " timers=" + describe(timers));
         }
+    }
+
+    private String selectPetHint(String frame) throws Exception {
+        return OcrEngine.recognizeText(raw(image(frame)),
+                PetAdventureLaunch.SELECT_PET_HINT.topLeft(),
+                PetAdventureLaunch.SELECT_PET_HINT.bottomRight(),
+                CommonOCRSettings.PET_POWER_HINT_SETTINGS);
     }
 
     private ImageSearchResultData locate(String frame, TemplatesEnum template) throws IOException {

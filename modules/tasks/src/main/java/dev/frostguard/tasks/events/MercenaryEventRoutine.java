@@ -18,7 +18,6 @@ import dev.frostguard.engine.nav.SearchConfigConstants;
 import dev.frostguard.engine.helper.NavigationHelper.EventMenu;
 import dev.frostguard.engine.helper.NavigationHelper.EventMenuOpenResult;
 import dev.frostguard.engine.helper.DeploymentHelper;
-import dev.frostguard.engine.diagnostics.MissingTemplateSnapshotSettings;
 import dev.frostguard.tasks.diagnostics.TaskControlSignals;
 import dev.frostguard.tasks.diagnostics.TaskDiagnosticSnapshots;
 import java.awt.Color;
@@ -307,7 +306,7 @@ public class MercenaryEventRoutine extends DelayedTask {
     void respondToOpenedScreen(boolean huntControlPresent) {
         EventPeriodVisit.OpenedScreen screen = EventPeriodVisit.openedScreen(
                 huntControlPresent,
-                EventPeriodTemplates.installed(EventPeriodTemplates.MERCENARY_COMPLETION),
+                !huntControlPresent && MercenaryCompletion.isCompleted(readCompletionText()),
                 false);
         noteEndCountdown(screen == EventPeriodVisit.OpenedScreen.COMPLETED);
         if (screen == EventPeriodVisit.OpenedScreen.ACTIVE) {
@@ -322,14 +321,14 @@ public class MercenaryEventRoutine extends DelayedTask {
             return;
         }
 
-        String line = "Mercenary hunt controls were absent and completion is not confirmed. Retrying at "
-                + stamp(next);
-        String missing = MissingTemplateSnapshotSettings.note(
-                MissingTemplateSnapshotSettings.enabled(),
-                EventPeriodTemplates.MERCENARY_COMPLETION,
-                () -> diagnosticSnapshot("completion-template"));
-        logWarning(missing.isEmpty() ? line + "." : line + "; " + missing + ".");
+        logWarning("Mercenary hunt controls were absent and completion is not confirmed. Retrying at "
+                + stamp(next) + "; " + diagnosticSnapshot("hunt-controls") + ".");
         reschedule(next);
+    }
+
+    String readCompletionText() {
+        return stringHelper.attemptRecognition(MercenaryCompletion.AREA, 2, 300L, MercenaryCompletion.TEXT,
+                MercenaryCompletion::isCompleted, text -> text);
     }
 
     /** An announced event has no controls yet, so the next visit is its start instead of a short retry. */

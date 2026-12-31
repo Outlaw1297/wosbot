@@ -27,7 +27,21 @@ When the requested book is missing and its level counterpart is visible, the
 order is not enacted and is checked again after its own cooldown, without
 pausing the queue.
 
-A missing shelf-icon match with no visible counterpart nameplate is treated as
-unavailable and retried later rather than as a false enact success. Orders
+Every account moves from the older shelf to the newer one, so a level-paired
+order missing from a shelf with at least two readable nameplates is also an
+informational skip with the same recheck, even when its counterpart was not
+read. Rush Job, Comprehensive Care, and Double Time are on both shelves. When
+one of those is missing, or the shelf itself cannot be read, the order is
+treated as unavailable and retried later rather than as a false enact success. Orders
 without a level counterpart, including Comprehensive Care, use the same
-nameplate read to open the book when the icon template misses. 
+nameplate read to open the book when the icon template misses.
+
+The Alliance Help shortcut at (535, 1135) lies over the bottom-right book's
+nameplate. A queued help tap during the opening transition opened Festivities
+or Dawn Alliance Commendation instead of leaving the shelf, so Chief Order
+refuses injections. The detail title at `(215, 565)-(505, 620)` identifies an
+open order page. When the requested icon is missing and such a page is open,
+the visit backs out to the shelf once. A page titled with a different order is
+never enacted; the visit reselects once and otherwise retries later. An
+unreadable title keeps the normal enact checks, because only some of the
+titles have been seen on saved frames. Frames are in `modules/tasks/src/test/resources/chieforder`.

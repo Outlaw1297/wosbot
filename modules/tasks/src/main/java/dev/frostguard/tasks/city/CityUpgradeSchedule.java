@@ -11,6 +11,8 @@ final class CityUpgradeSchedule {
     /** A missing building prerequisite rarely changes within minutes. */
     static final int PREREQUISITE_RETRY_HOURS = 2;
 
+    static final int FOLLOW_CITY_UPGRADE_MINUTES = 5;
+
     private CityUpgradeSchedule() {
     }
 
@@ -25,6 +27,12 @@ final class CityUpgradeSchedule {
 
     static LocalDateTime resourceShortfallPark(LocalDateTime now) {
         return now.plusHours(RESOURCE_SHORTFALL_PARK_HOURS);
+    }
+
+    /** Keeps the standalone furnace task just behind the City Upgrade visit that already covers it. */
+    static LocalDateTime followCityUpgrade(LocalDateTime now, LocalDateTime cityUpgradeNext) {
+        LocalDateTime base = cityUpgradeNext == null || cityUpgradeNext.isBefore(now) ? now : cityUpgradeNext;
+        return base.plusMinutes(FOLLOW_CITY_UPGRADE_MINUTES);
     }
 
     static LocalDateTime prerequisiteRetry(LocalDateTime now) {

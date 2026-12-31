@@ -85,6 +85,57 @@ class WorldSearchStripTest {
         assertEquals(2, seek.edgeStableConfirmations());
     }
 
+    @Test
+    void retapsTheSearchButtonOnceWhenTheWorldMapStaysVisible() {
+        OpenProbe probe = new OpenProbe(2);
+
+        assertTrue(WorldSearchStrip.open(probe));
+        assertEquals(2, probe.taps);
+    }
+
+    @Test
+    void reportsAClosedSearchPanelWhenTheWorldMapNeverLeaves() {
+        OpenProbe probe = new OpenProbe(Integer.MAX_VALUE);
+
+        assertFalse(WorldSearchStrip.open(probe));
+        assertEquals(2, probe.taps);
+    }
+
+    @Test
+    void opensTheSearchPanelWithASingleTap() {
+        OpenProbe probe = new OpenProbe(1);
+
+        assertTrue(WorldSearchStrip.open(probe));
+        assertEquals(1, probe.taps);
+    }
+
+    private static final class OpenProbe implements WorldSearchStrip.OpenHost {
+        private final int tapsNeeded;
+        private int taps;
+
+        private OpenProbe(int tapsNeeded) {
+            this.tapsNeeded = tapsNeeded;
+        }
+
+        @Override
+        public void tapOpenButton() {
+            taps++;
+        }
+
+        @Override
+        public void settle(long millis) {
+        }
+
+        @Override
+        public boolean mapToggleVisible() {
+            return taps < tapsNeeded;
+        }
+
+        @Override
+        public void info(String message) {
+        }
+    }
+
     private static final class SelectionProbe implements WorldSearchStrip.SelectionHost {
         private final byte[] encoded = resource("polar-selected-beside-beasts-20261227");
         private final RawImageData frame = rgbaFrame(ImageIO.read(new ByteArrayInputStream(encoded)));

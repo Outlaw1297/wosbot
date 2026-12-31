@@ -6,6 +6,7 @@ import dev.frostguard.data.repository.ProfileRepository;
 import dev.frostguard.api.configs.ConfigurationKeyEnum;
 import dev.frostguard.api.configs.TpMessageSeverityEnum;
 import dev.frostguard.api.configs.TpDailyTaskEnum;
+import dev.frostguard.engine.calibration.FrameEpochGuard;
 import dev.frostguard.engine.emulator.EmulatorController;
 import dev.frostguard.engine.error.HomeNotFoundException;
 import dev.frostguard.vision.logging.ProfileContextLogger;
@@ -419,6 +420,8 @@ public abstract class DelayedTask implements Runnable, Delayed, StaminaWaitSched
 
     // ── interruptible sleep with injection ───────────────────────────
 
+    private static final long INJECTION_INPUT_SETTLE_MS = 1_500L;
+
     protected void sleepTask(long millis) {
         checkPreemption();
         if (millis > 0L) {
@@ -431,7 +434,10 @@ public abstract class DelayedTask implements Runnable, Delayed, StaminaWaitSched
                 long left = deadline - System.currentTimeMillis();
                 if (left <= 0) break;
 
+                // Right after an input the old screen can still be visible, so an injected
+                // tap would land on the screen that is opening.
                 if (!isInjecting && acceptsInjections()
+                        && FrameEpochGuard.isInputSettled(EMULATOR_NUMBER, INJECTION_INPUT_SETTLE_MS)
                         && !BearTrapProtectionPolicy.isFullPauseActive(profile)) {
                     InjectionRule pending = GlobalMonitorService.getInstance()
                             .pollPendingInjection(profile.getId());

@@ -45,6 +45,11 @@ public class IntelScreenHelper {
         nav.ensureCorrectScreenLocation(LaunchPoint.ANY);
         SidebarRowLookup lighthouseLookup = nav.findSidebarDestinationRowWithStatus(
                 SidebarDestination.LIGHTHOUSE_INTEL);
+        if (lighthouseLookup.status() == SidebarRowLookup.Status.SIDEBAR_UNAVAILABLE) {
+            // A scan swipe can occasionally leave the panel; the retry returns to the map first.
+            log.info("Daily sidebar scan for Lighthouse Intel was interrupted; retrying once from the map");
+            lighthouseLookup = nav.findSidebarDestinationRowWithStatus(SidebarDestination.LIGHTHOUSE_INTEL);
+        }
         ImageSearchResultData lighthouseRow = requireSidebarReady(lighthouseLookup);
         if (!lighthouseLookup.isFound()) {
             log.info("Lighthouse Intel row icon is absent after the bounded Daily scan; "
@@ -78,6 +83,11 @@ public class IntelScreenHelper {
 
         enterIntelFromWilderness();
         return true;
+    }
+
+    /** Drops the colon of the "Refreshes In:" label when the cooldown crop picks it up. */
+    public static String cooldownText(String ocrText) {
+        return ocrText == null ? null : ocrText.trim().replaceFirst("^:\\s*", "");
     }
 
     static ImageSearchResultData requireSidebarReady(SidebarRowLookup lookup) {

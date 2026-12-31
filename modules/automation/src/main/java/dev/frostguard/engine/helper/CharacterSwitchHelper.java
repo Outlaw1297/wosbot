@@ -568,7 +568,8 @@ public class CharacterSwitchHelper {
         return needName && !blank(live.name()) && namesMatch(live.name(), wantName);
     }
 
-    // The ID row's copy icon is often read as one extra trailing digit.
+    // The ID row's copy icon is often read as one extra trailing digit. A profile
+    // frame can also glue one stray digit onto each end of the same ID.
     static boolean idsMatch(String ocrId, String expectedId) {
         String live = digitsOnly(ocrId);
         String want = digitsOnly(expectedId);
@@ -578,7 +579,11 @@ public class CharacterSwitchHelper {
         if (live.equals(want)) {
             return true;
         }
-        return live.startsWith(want) && live.length() - want.length() == 1;
+        int extra = live.length() - want.length();
+        if (extra == 1) {
+            return live.startsWith(want) || live.endsWith(want);
+        }
+        return extra == 2 && live.substring(1, live.length() - 1).equals(want);
     }
 
     static boolean looksLikeIdLeak(String ocrText) {

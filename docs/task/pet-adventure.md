@@ -37,6 +37,11 @@ A confirmed gate closes Select Pet and the treasure spot with two Backs and
 tries the next lower chest tier. The refused tier is skipped for the rest of
 the visit. When no chest could be started, the task parks six hours.
 
+The same red line reads `This pet is adventuring elsewhere.` when the picker
+has no free pet. On the 2026-12-28 and 2026-12-29 frames every listed pet was
+`In Adventure`, so no lower chest is tried and the task waits the usual two
+hours for the running adventures.
+
 The alliance treasure visit opens this same map. When stored stamina is
 zero or at least 10, it starts idle chests before it opens Ally Treasure.
 A start that cannot be confirmed does not change the alliance reset; the

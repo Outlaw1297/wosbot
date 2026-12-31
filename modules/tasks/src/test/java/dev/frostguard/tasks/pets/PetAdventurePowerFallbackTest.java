@@ -82,6 +82,34 @@ class PetAdventurePowerFallbackTest {
         assertEquals(0, map.stamina);
     }
 
+    @Test
+    void stopsWithoutSpendingWhenEveryPetIsAdventuring() {
+        FakeMap map = new FakeMap(EnumSet.of(RED, PURPLE), EnumSet.of(RED, PURPLE));
+        map.hint = "This pet is adventuring elsewhere.";
+        Set<TemplatesEnum> blocked = EnumSet.noneOf(TemplatesEnum.class);
+
+        Result result = PetAdventureLaunch.startFirstIdle(map, blocked);
+
+        assertEquals(Outcome.NO_FREE_PET, result.outcome());
+        assertFalse(result.unverified());
+        assertEquals(List.of(RED), map.opened);
+        assertEquals(Set.of(), blocked);
+        assertEquals(0, map.stamina);
+        assertEquals(0, map.backs);
+    }
+
+    @Test
+    void keepsAnUnrecognizedHintUnknown() {
+        FakeMap map = new FakeMap(EnumSet.of(RED), EnumSet.of(RED));
+        map.hint = "";
+
+        Result result = PetAdventureLaunch.startFirstIdle(map, EnumSet.noneOf(TemplatesEnum.class));
+
+        assertEquals(Outcome.UNKNOWN, result.outcome());
+        assertEquals("start-status", result.snapshotType());
+        assertEquals(0, map.stamina);
+    }
+
     private enum Screen { MAP, SPOT, SELECT, RUNNING }
 
     private static final class FakeMap implements PetAdventureLaunch.Host {
@@ -91,6 +119,7 @@ class PetAdventurePowerFallbackTest {
         private Screen screen = Screen.MAP;
         private TemplatesEnum current;
         private boolean ignoreBack;
+        private String hint = "10,000 Pet Power required! Current: 7,200";
         private int backs;
         private int stamina;
 
@@ -151,7 +180,7 @@ class PetAdventurePowerFallbackTest {
 
         @Override
         public String readPetPowerHint() {
-            return screen == Screen.SELECT && gated.contains(current) ? "10,000 Pet Power required! Current: 7,200" : "";
+            return screen == Screen.SELECT && gated.contains(current) ? hint : "";
         }
 
         private static int x(TemplatesEnum template) {

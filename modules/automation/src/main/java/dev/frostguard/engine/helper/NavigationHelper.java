@@ -19,6 +19,7 @@ import dev.frostguard.engine.error.ProfileInReconnectStateException;
 import dev.frostguard.engine.schedule.LoggedInElsewherePolicy;
 import dev.frostguard.engine.input.TapInteractionService;
 import dev.frostguard.engine.nav.ButtonConstants;
+import dev.frostguard.engine.nav.WorldSearchStrip;
 import dev.frostguard.engine.nav.CommonGameAreas;
 import dev.frostguard.engine.nav.CommonOCRSettings;
 import dev.frostguard.engine.nav.HorizontalStripSeeker;
@@ -31,6 +32,7 @@ import dev.frostguard.engine.schedule.LaunchPoint;
 import dev.frostguard.engine.service.LoggingService;
 import dev.frostguard.vision.logging.ProfileContextLogger;
 import dev.frostguard.vision.convert.ImageConverter;
+import dev.frostguard.vision.match.OpenCvPatternLocator;
 
 import java.time.Instant;
 
@@ -97,12 +99,24 @@ public class NavigationHelper {
     private static final long ALLIANCE_POWER_ROW_LOAD_MS = 500;
     static final AreaData CRYSTAL_LAB_TUTORIAL_DISMISSAL = AreaData.of(470, 890, 490, 910);
     static final AreaData CRYSTAL_LAB_BUILDING_ANCHOR = AreaData.of(330, 600, 500, 780);
+    // Clear city frames score about 99. Snow wash drops the mono score into the
+    // 30s-80s, while color stays at or above 71 on the saved storm frames. Non-lab
+    // views in this same region stayed at or below 49 mono and 46 color.
+    static final int CRYSTAL_LAB_ANCHOR_MONO_THRESHOLD = 90;
+    static final int CRYSTAL_LAB_ANCHOR_SNOW_THRESHOLD = 60;
     private static final int CRYSTAL_LAB_NAVIGATION_ATTEMPTS = 2;
+    private static final String CRYSTAL_LAB_DESTINATION_ABSENT = "destination-absent";
     private static final int CRYSTAL_LAB_ANCHOR_CHECKS = 3;
     private static final int CRYSTAL_LAB_UI_CHECKS = 3;
     private static final long CRYSTAL_LAB_CHECK_DELAY_MS = 500L;
     private static final long CRYSTAL_LAB_CITY_SETTLE_MS = 1_000L;
     private static final long BUILDING_NAVIGATION_SETTLE_MS = 500L;
+    private static final long SURVIVOR_STATUS_OPEN_SETTLE_MS = 1_200L;
+    private static final int FARM_ENTRY_SCROLL_ATTEMPTS = 3;
+    private static final int FARM_PAN_ATTEMPTS = 3;
+    // A slow drag limits the City camera's inertia.
+    private static final int FARM_PAN_DURATION_MS = 1_000;
+    private static final long FARM_PAN_SETTLE_MS = 1_000L;
 
     private final TemplateSearchHelper searcher;
     private final EmulatorController emu;
@@ -209,18 +223,20 @@ public class NavigationHelper {
         ensureCorrectScreenLocation(LaunchPoint.HOME);
         broadcastInfo("Navigating through Survivor Status to " + destination.displayName());
         tapSurvivorStatusEntry();
-        waitForBuildingTransition();
+        waitForSurvivorStatusOpen();
 
         if (destination == BuildingDestination.BAKERY) {
             swipeToBakeryEntry();
             waitForBuildingTransition();
         } else if (destination == BuildingDestination.FARM) {
-            swipeToFarmEntry();
-            waitForBuildingTransition();
-            if (!isFarmEntryVisible()) {
+            if (!scrollUntilFarmEntryVisible()) {
+                // Capture before Back so the frame still shows the Survivor Status list.
+                String snapshot = farmExpected
+                        ? retainDiagnosticSnapshot("buildingnavigation", "farm-entry-missing") : null;
                 pressBackFromSurvivorStatus();
                 if (farmExpected) {
-                    broadcastWarn("Farm entry was not confirmed after the bounded Survivor Status scroll");
+                    broadcastWarn("Farm entry was not confirmed after the bounded Survivor Status scroll; "
+                            + snapshot);
                 } else {
                     broadcastInfo("Farm entry was not confirmed; Farm is optional for this visit.");
                 }
@@ -234,9 +250,59 @@ public class NavigationHelper {
         waitForBuildingTransition();
         tapBuildingUnfocusArea(destination);
         waitForBuildingTransition();
+        if (!isCityAnchorVisible()) {
+            waitForBuildingTransition();
+            if (!isCityAnchorVisible()) {
+                broadcastInfo(destination.displayName()
+                        + " stayed covered after leaving focused mode; pressing Back once");
+                pressBackFromSurvivorStatus();
+                waitForBuildingTransition();
+            }
+        }
         broadcastInfo("Building navigation completed without an action confirmation: "
                 + destination.displayName());
         return true;
+    }
+
+    /**
+     * Pans the City from the Bakery view until the Farm's reward is on screen.
+     * Returns the Farm anchor, or null when the Farm cannot be brought into view.
+     */
+    public PointData panToFarmFromBakery() {
+        ensureCorrectScreenLocation(LaunchPoint.HOME);
+        ImageSearchResultData anchor = locateFarmAnchor();
+        if (!anchor.isFound()) {
+            broadcastInfo("Farm building is not visible beside the Bakery");
+            return null;
+        }
+        for (int pan = 1; pan <= FARM_PAN_ATTEMPTS && !FarmCityView.rewardInView(anchor.getPoint()); pan++) {
+            broadcastInfo("Panning the City toward the Farm, attempt " + pan + "/" + FARM_PAN_ATTEMPTS
+                    + "; anchor=" + anchor.getPoint());
+            panCity(CommonGameAreas.FARM_PAN_FROM, FarmCityView.panTarget(anchor.getPoint()));
+            waitForFarmPan();
+            anchor = locateFarmAnchor();
+            if (!anchor.isFound()) {
+                broadcastInfo("Farm building was lost after panning the City");
+                return null;
+            }
+        }
+        if (!FarmCityView.rewardInView(anchor.getPoint())) {
+            broadcastInfo("Farm reward area stayed off screen after panning; anchor=" + anchor.getPoint());
+            return null;
+        }
+        return anchor.getPoint();
+    }
+
+    ImageSearchResultData locateFarmAnchor() {
+        return searcher.locatePatternMono(FarmCityView.anchorTemplate(), FarmCityView.anchorSearch());
+    }
+
+    void panCity(PointData from, PointData to) {
+        emu.swipeScreen(device, from, to, FARM_PAN_DURATION_MS);
+    }
+
+    void waitForFarmPan() {
+        interruptibleWait(FARM_PAN_SETTLE_MS);
     }
 
     void tapSurvivorStatusEntry() {
@@ -278,12 +344,32 @@ public class NavigationHelper {
         taps.tapInside(destination.unfocusArea());
     }
 
+    boolean isCityAnchorVisible() {
+        return searcher.locatePattern(TemplatesEnum.GAME_HOME_FURNACE,
+                SearchConfigConstants.DEFAULT_SINGLE).isFound();
+    }
+
     void pressBackFromSurvivorStatus() {
         emu.pressBack(device);
     }
 
     void waitForBuildingTransition() {
         interruptibleWait(BUILDING_NAVIGATION_SETTLE_MS);
+    }
+
+    void waitForSurvivorStatusOpen() {
+        interruptibleWait(SURVIVOR_STATUS_OPEN_SETTLE_MS);
+    }
+
+    boolean scrollUntilFarmEntryVisible() {
+        for (int scroll = 1; scroll <= FARM_ENTRY_SCROLL_ATTEMPTS; scroll++) {
+            swipeToFarmEntry();
+            waitForBuildingTransition();
+            if (isFarmEntryVisible()) {
+                return true;
+            }
+        }
+        return false;
     }
 
     /** Completes the Crystal Laboratory city transition after its Daily sidebar destination is selected. */
@@ -293,12 +379,12 @@ public class NavigationHelper {
         for (int attempt = 1; attempt <= CRYSTAL_LAB_NAVIGATION_ATTEMPTS; attempt++) {
             SidebarRowLookup.Status sidebarStatus = crystalLabSidebarProbe();
             if (sidebarStatus == SidebarRowLookup.Status.DESTINATION_ABSENT) {
-                // Overnight retries kept hammering accounts where the Daily row is absent
-                // (locked / not unlocked). Surface that distinctly so the routine can park.
-                finalFailure = "destination-absent";
+                // The Daily row is missing while the building is locked, and can be hidden
+                // once today's mission is complete. Surface that distinctly so the routine can park.
                 broadcastInfo("Crystal Laboratory row is absent from the Daily sidebar after a completed scan");
                 closeSidebarQuietly();
-                break;
+                lastCrystalLabFailureReason = CRYSTAL_LAB_DESTINATION_ABSENT;
+                return false;
             }
             if (!navigateToDirectSidebarDestination(SidebarDestination.CRYSTAL_LABORATORY)) {
                 finalFailure = "sidebar-navigation-failed";
@@ -321,8 +407,7 @@ public class NavigationHelper {
                 }
             }
 
-            if (attempt < CRYSTAL_LAB_NAVIGATION_ATTEMPTS
-                    && !"destination-absent".equals(finalFailure)) {
+            if (attempt < CRYSTAL_LAB_NAVIGATION_ATTEMPTS) {
                 broadcastWarn("Crystal Laboratory navigation attempt " + attempt + "/"
                         + CRYSTAL_LAB_NAVIGATION_ATTEMPTS + " was not confirmed; recovering Home");
                 ensureCorrectScreenLocation(LaunchPoint.HOME);
@@ -331,7 +416,6 @@ public class NavigationHelper {
 
         String snapshot = finalFailure == null
                 || "sidebar-navigation-failed".equals(finalFailure)
-                || "destination-absent".equals(finalFailure)
                 ? "snapshot=not-applicable"
                 : retainCrystalLabDiagnosticSnapshot(finalFailure);
         broadcastWarn("Crystal Laboratory navigation failed after " + CRYSTAL_LAB_NAVIGATION_ATTEMPTS
@@ -361,13 +445,46 @@ public class NavigationHelper {
     }
 
     ImageSearchResultData locateCrystalLabBuildingAnchor() {
-        return searcher.locatePatternMono(TemplatesEnum.CRYSTAL_LAB_BUILDING_ANCHOR,
-                TemplateSearchHelper.SearchConfig.builder()
-                        .withArea(CRYSTAL_LAB_BUILDING_ANCHOR)
-                        .withMaxAttempts(CRYSTAL_LAB_ANCHOR_CHECKS)
-                        .withDelay(CRYSTAL_LAB_CHECK_DELAY_MS)
-                        .withThreshold(90)
-                        .build());
+        ImageSearchResultData anchor = searcher.locatePatternMono(TemplatesEnum.CRYSTAL_LAB_BUILDING_ANCHOR,
+                crystalLabAnchorSearch(CRYSTAL_LAB_ANCHOR_MONO_THRESHOLD));
+        if (anchor != null && anchor.isFound()) {
+            return anchor;
+        }
+        // Snowfall stays on even when the game's weather display is reduced, and it
+        // washes the mono gem below 90 while the same region stays distinctive in color.
+        ImageSearchResultData snow = searcher.locatePattern(TemplatesEnum.CRYSTAL_LAB_BUILDING_ANCHOR,
+                crystalLabAnchorSearch(CRYSTAL_LAB_ANCHOR_SNOW_THRESHOLD));
+        if (snow != null && snow.isFound()) {
+            broadcastDebug("Crystal Laboratory anchor confirmed in color after the mono search missed");
+        }
+        return snow;
+    }
+
+    static ImageSearchResultData matchCrystalLabBuildingAnchor(byte[] frame) {
+        ImageSearchResultData anchor = OpenCvPatternLocator.locatePatternMono(
+                frame,
+                TemplatesEnum.CRYSTAL_LAB_BUILDING_ANCHOR,
+                CRYSTAL_LAB_BUILDING_ANCHOR.topLeft(),
+                CRYSTAL_LAB_BUILDING_ANCHOR.bottomRight(),
+                CRYSTAL_LAB_ANCHOR_MONO_THRESHOLD);
+        if (anchor != null && anchor.isFound()) {
+            return anchor;
+        }
+        return OpenCvPatternLocator.locatePattern(
+                frame,
+                TemplatesEnum.CRYSTAL_LAB_BUILDING_ANCHOR,
+                CRYSTAL_LAB_BUILDING_ANCHOR.topLeft(),
+                CRYSTAL_LAB_BUILDING_ANCHOR.bottomRight(),
+                CRYSTAL_LAB_ANCHOR_SNOW_THRESHOLD);
+    }
+
+    private static TemplateSearchHelper.SearchConfig crystalLabAnchorSearch(int threshold) {
+        return TemplateSearchHelper.SearchConfig.builder()
+                .withArea(CRYSTAL_LAB_BUILDING_ANCHOR)
+                .withMaxAttempts(CRYSTAL_LAB_ANCHOR_CHECKS)
+                .withDelay(CRYSTAL_LAB_CHECK_DELAY_MS)
+                .withThreshold(threshold)
+                .build();
     }
 
     boolean isCrystalLabInterfaceVisible() {
@@ -409,6 +526,10 @@ public class NavigationHelper {
     }
 
     String retainCrystalLabDiagnosticSnapshot(String type) {
+        return retainDiagnosticSnapshot("crystallaboratory", type);
+    }
+
+    String retainDiagnosticSnapshot(String activity, String type) {
         try {
             RawImageData frame = captureCrystalLabDiagnosticFrame();
             try {
@@ -416,7 +537,7 @@ public class NavigationHelper {
             } catch (RuntimeException failure) {
                 return "snapshot=unavailable; reason=capture-returned-no-valid-frame";
             }
-            return diagnosticSnapshotStore().write(frame, "crystallaboratory", profile, type, Instant.now())
+            return diagnosticSnapshotStore().write(frame, activity, profile, type, Instant.now())
                     .map(path -> "snapshot=" + path)
                     .orElse("snapshot=unavailable; reason=write-failed");
         } catch (RuntimeException failure) {
@@ -430,6 +551,34 @@ public class NavigationHelper {
      */
     public void collapseExpandedMarchPanelIfPresent() {
         sidebar.collapseExpandedMarchPanelIfPresent();
+    }
+
+    /** Opens the world search panel and returns false when the world map stays visible. */
+    public boolean openWorldSearchPanel() {
+        collapseExpandedMarchPanelIfPresent();
+        return WorldSearchStrip.open(new WorldSearchStrip.OpenHost() {
+            @Override
+            public void tapOpenButton() {
+                taps.tapInside(WorldSearchStrip.OPEN_BUTTON);
+            }
+
+            @Override
+            public void settle(long millis) {
+                interruptibleWait(millis);
+            }
+
+            @Override
+            public boolean mapToggleVisible() {
+                SettledFrameScope.invalidateCurrent();
+                return searcher.locatePattern(TemplatesEnum.GAME_HOME_WORLD,
+                        SearchConfigConstants.DEFAULT_SINGLE).isFound();
+            }
+
+            @Override
+            public void info(String message) {
+                broadcastInfo(message);
+            }
+        });
     }
 
     public boolean openSidebarSection(SidebarSection section) {
@@ -453,6 +602,9 @@ public class NavigationHelper {
             reached = navigateToWildernessIntel(destination);
         } else if (destination == SidebarDestination.CRYSTAL_LABORATORY) {
             reached = navigateToCrystalLaboratory();
+            if (!reached && CRYSTAL_LAB_DESTINATION_ABSENT.equals(lastCrystalLabFailureReason)) {
+                return false;
+            }
         } else {
             reached = navigateToDirectSidebarDestination(destination);
         }
@@ -470,15 +622,21 @@ public class NavigationHelper {
     public boolean centerOnResearchCenter() {
         for (int attempt = 1; attempt <= 2; attempt++) {
             if (!navigateToSidebarDestination(SidebarDestination.RESEARCH_CENTER)) {
-                return false;
+                if (attempt == 2) {
+                    return false;
+                }
+                // The Go retry can still leave the City sidebar open. Close it so the
+                // second centering pass starts from a fresh City section.
+                broadcastDebug("Research Center sidebar navigation failed; closing the sidebar and retrying once");
+                closeSidebar();
+                continue;
             }
             String title = "";
             for (int check = 0; check < 2; check++) {
                 if (check > 0) {
-                    interruptibleWait(800L);
+                    waitForResearchCenterTitle();
                 }
-                SettledFrameScope.invalidateCurrent();
-                title = ResearchCenterAnchor.readTitle(SettledFrameScope.currentOrCapture(emu, device));
+                title = readResearchCenterTitle();
                 if (ResearchCenterAnchor.isResearchCenter(title)) {
                     return true;
                 }
@@ -487,6 +645,15 @@ public class NavigationHelper {
                     + "/2, titleOcr='" + title + "'");
         }
         return false;
+    }
+
+    String readResearchCenterTitle() {
+        SettledFrameScope.invalidateCurrent();
+        return ResearchCenterAnchor.readTitle(SettledFrameScope.currentOrCapture(emu, device));
+    }
+
+    void waitForResearchCenterTitle() {
+        interruptibleWait(800L);
     }
 
     boolean navigateToDirectSidebarDestination(SidebarDestination destination) {
@@ -512,7 +679,7 @@ public class NavigationHelper {
                             + pass + "/" + MAX_INTEL_NAV_PASSES);
                     return true;
                 }
-                broadcastWarn("Wilderness Intel shortcut absent, pass " + pass + "/"
+                broadcastInfo("Wilderness Intel shortcut absent, pass " + pass + "/"
                         + MAX_INTEL_NAV_PASSES);
                 if (!waitForIntelTransition(350)) {
                     return false;
@@ -531,7 +698,7 @@ public class NavigationHelper {
                 broadcastInfo("Intel destination verified after Wilderness shortcut");
                 return true;
             }
-            broadcastWarn("Wilderness Intel shortcut did not open the Intel map, pass " + pass
+            broadcastInfo("Wilderness Intel shortcut did not open the Intel map, pass " + pass
                     + "/" + MAX_INTEL_NAV_PASSES);
             if (!waitForIntelTransition(400)) {
                 return false;
@@ -1156,9 +1323,9 @@ public class NavigationHelper {
                 if (w.isFound() && isStableScreenAnchorFlow(TemplatesEnum.GAME_HOME_WORLD)) {
                     checkpoint.run();
                     taps.tapInside(w);
-                    interruptibleWait(2000);
-                    if (searcher.locatePattern(TemplatesEnum.GAME_HOME_FURNACE,
-                            SearchConfigConstants.DEFAULT_SINGLE).isFound()) return finishOnMap(target);
+                    if (awaitMapToggle(TemplatesEnum.GAME_HOME_FURNACE, TemplatesEnum.GAME_HOME_WORLD, checkpoint)) {
+                        return finishOnMap(target);
+                    }
                 }
             } else if (target == LaunchPoint.WORLD && atHome) {
                 ImageSearchResultData h = searcher.locatePattern(TemplatesEnum.GAME_HOME_FURNACE,
@@ -1166,9 +1333,9 @@ public class NavigationHelper {
                 if (h.isFound() && isStableScreenAnchorFlow(TemplatesEnum.GAME_HOME_FURNACE)) {
                     checkpoint.run();
                     taps.tapInside(h);
-                    interruptibleWait(2000);
-                    if (searcher.locatePattern(TemplatesEnum.GAME_HOME_WORLD,
-                            SearchConfigConstants.DEFAULT_SINGLE).isFound()) return finishOnMap(target);
+                    if (awaitMapToggle(TemplatesEnum.GAME_HOME_WORLD, TemplatesEnum.GAME_HOME_FURNACE, checkpoint)) {
+                        return finishOnMap(target);
+                    }
                 }
             }
 
@@ -1199,6 +1366,13 @@ public class NavigationHelper {
      */
     public boolean dismissQuitGameDialogIfPresent() {
         return QuitDialogGuard.dismissIfPresent(emu, device);
+    }
+
+    private boolean awaitMapToggle(TemplatesEnum destination, TemplatesEnum origin, Runnable checkpoint) {
+        return MapToggleTransition.await(
+                () -> searcher.locatePattern(destination, SearchConfigConstants.DEFAULT_SINGLE).isFound(),
+                () -> searcher.locatePattern(origin, SearchConfigConstants.DEFAULT_SINGLE).isFound(),
+                this::interruptibleWait, checkpoint);
     }
 
     // Require one immediate re-check before tapping a home/world anchor to reduce transient mis-taps.
@@ -1238,7 +1412,7 @@ public class NavigationHelper {
         logs.emit(TpMessageSeverityEnum.INFO, "NavigationHelper", accountName, msg);
     }
 
-    private void broadcastWarn(String msg) {
+    void broadcastWarn(String msg) {
         log.warn(accountName + " - " + msg);
         logs.emit(TpMessageSeverityEnum.WARNING, "NavigationHelper", accountName, msg);
     }

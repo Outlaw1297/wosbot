@@ -14,6 +14,11 @@ final class IntelMarchAvailabilityPolicy {
     /** Re-check a full queue at least hourly, in case a march is recalled early. */
     static final Duration MAX_FULL_QUEUE_WAIT = Duration.ofHours(1);
     private static final Duration MIN_FULL_QUEUE_WAIT = Duration.ofMinutes(1);
+    /** Longest wait for one of this visit's own beast marches before Intel leaves instead. */
+    static final Duration MAX_IN_VISIT_WAIT = Duration.ofSeconds(90);
+    static final int MAX_IN_VISIT_WAITS = 3;
+    /** Covers the battle and the march slot freeing after the travel x2 estimate. */
+    static final Duration OWN_BEAST_RETURN_GRACE = Duration.ofSeconds(5);
 
     private IntelMarchAvailabilityPolicy() {
     }
@@ -118,6 +123,56 @@ final class IntelMarchAvailabilityPolicy {
             return validQueueRelease;
         }
         return validQueueRelease.isBefore(validBeastReturn) ? validQueueRelease : validBeastReturn;
+    }
+
+    /**
+     * A beast march sent by this visit frees its slot at a known time, so a full
+     * queue is held until then. Returns null when no such march is still out.
+     */
+    static LocalDateTime ownBeastRelease(LocalDateTime now, List<LocalDateTime> knownBeastReturns) {
+        if (knownBeastReturns == null) {
+            return null;
+        }
+        return knownBeastReturns.stream()
+                .filter(candidate -> futureOrNull(now, candidate) != null)
+                .min(LocalDateTime::compareTo)
+                .map(release -> release.plus(OWN_BEAST_RETURN_GRACE))
+                .orElse(null);
+    }
+
+    /**
+     * Whether to wait inside this visit for an own beast march. Leaving re-enables
+     * auto-join, and a shared bot may not return to this profile for a long time.
+     */
+    static boolean waitsInVisit(LocalDateTime now, LocalDateTime release, boolean ownBeast, int waitsSoFar) {
+        if (!ownBeast || release == null || waitsSoFar >= MAX_IN_VISIT_WAITS) {
+            return false;
+        }
+        return Duration.between(now, release).compareTo(MAX_IN_VISIT_WAIT) <= 0;
+    }
+
+    /**
+     * A Deploy miss with a free slot is usually a queue that was full at Attack and
+     * freed while Deploy was polled. Returns when to try again after an own beast
+     * march that was still out at Attack, or null when there is no such short wait.
+     */
+    static LocalDateTime deployMissRelease(
+            LocalDateTime attackedAt, LocalDateTime now, List<LocalDateTime> knownBeastReturns, int waitsSoFar) {
+        LocalDateTime release = ownBeastRelease(attackedAt, knownBeastReturns);
+        if (release == null) {
+            return null;
+        }
+        LocalDateTime earliest = now.plus(OWN_BEAST_RETURN_GRACE);
+        if (release.isBefore(earliest)) {
+            release = earliest;
+        }
+        return waitsInVisit(now, release, true, waitsSoFar) ? release : null;
+    }
+
+    /** Next run when only held beasts remain; never sooner than a minute from now. */
+    static LocalDateTime heldBeastRetry(LocalDateTime now, LocalDateTime release) {
+        LocalDateTime earliest = now.plus(MIN_FULL_QUEUE_WAIT);
+        return release == null || release.isBefore(earliest) ? earliest : release;
     }
 
     private static LocalDateTime futureOrNull(LocalDateTime now, LocalDateTime candidate) {

@@ -1,6 +1,8 @@
 package dev.frostguard.tasks.economy;
 
 import java.util.Locale;
+import java.util.function.BooleanSupplier;
+import java.util.function.Supplier;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
@@ -10,6 +12,16 @@ final class StorehouseCountdown {
     private static final Pattern CLOCK = Pattern.compile("^(?:(\\d{1,2})d)?(\\d{2}):?(\\d{2}):?(\\d{2})$");
 
     private StorehouseCountdown() {
+    }
+
+    /** Reads the countdown, and once more when the Overview panel opened over it during the read. */
+    static String readUncovered(Supplier<String> read, BooleanSupplier closeOverview) {
+        closeOverview.getAsBoolean();
+        String timer = read.get();
+        if (timer == null && closeOverview.getAsBoolean()) {
+            timer = read.get();
+        }
+        return timer;
     }
 
     /** Returns {@code [Nd]HH:MM:SS}, or null when the text is not a complete countdown. */

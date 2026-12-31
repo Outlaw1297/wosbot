@@ -99,6 +99,13 @@ public final class CommonOCRSettings {
     public static final OcrSettingsData SPENT_STAMINA_SETTINGS =
             buildSpentStaminaConfig();
 
+    // Keeps the glyph's dark outline; the isolated mask often loses a lone "9".
+    public static final OcrSettingsData SPENT_STAMINA_PLAIN_SETTINGS = OcrSettingsData.builder()
+            .textLayout(TextLayout.SINGLE_LINE)
+            .isolateForeground(false)
+            .allowedGlyphs("0123456789")
+            .build();
+
     // Mystery Shop badge counter: near-white digits, optional thousands comma.
     // Measured glyphs are about (232, 235, 238), inside the channel tolerance of white.
     public static final OcrSettingsData MYSTERY_BADGE_BALANCE_SETTINGS =

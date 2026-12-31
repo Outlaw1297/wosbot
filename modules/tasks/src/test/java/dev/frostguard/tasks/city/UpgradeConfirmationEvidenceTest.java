@@ -19,6 +19,7 @@ import org.junit.jupiter.api.Test;
 
 import dev.frostguard.api.configs.TemplatesEnum;
 import dev.frostguard.api.domain.ImageSearchResultData;
+import dev.frostguard.api.domain.RawImageData;
 import dev.frostguard.engine.helper.FurnacePanelDetector.Matcher;
 import dev.frostguard.vision.match.OpenCvPatternLocator;
 
@@ -80,6 +81,14 @@ class UpgradeConfirmationEvidenceTest {
         }
     }
 
+    @Test
+    void recognizesTheSaleOfferThatFollowsAnUpgrade() throws IOException {
+        assertTrue(UpgradeConfirmationEvidence.isSaleOffer(new Frame("upgrade-sale-offer-20261228.png").raw()));
+        for (String fixture : new String[] {READY, PREREQUISITE, COVERED}) {
+            assertFalse(UpgradeConfirmationEvidence.isSaleOffer(new Frame(fixture).raw()), fixture);
+        }
+    }
+
     private static final class Frame {
         private final byte[] encoded;
         private final BufferedImage image;
@@ -89,6 +98,21 @@ class UpgradeConfirmationEvidenceTest {
                 encoded = Objects.requireNonNull(stream, fixture).readAllBytes();
             }
             image = ImageIO.read(new ByteArrayInputStream(encoded));
+        }
+
+        private RawImageData raw() {
+            byte[] rgba = new byte[image.getWidth() * image.getHeight() * 4];
+            int offset = 0;
+            for (int y = 0; y < image.getHeight(); y++) {
+                for (int x = 0; x < image.getWidth(); x++) {
+                    int rgb = image.getRGB(x, y);
+                    rgba[offset++] = (byte) ((rgb >> 16) & 0xFF);
+                    rgba[offset++] = (byte) ((rgb >> 8) & 0xFF);
+                    rgba[offset++] = (byte) (rgb & 0xFF);
+                    rgba[offset++] = (byte) 0xFF;
+                }
+            }
+            return RawImageData.capture(rgba, image.getWidth(), image.getHeight(), 32);
         }
 
         private Matcher color() {

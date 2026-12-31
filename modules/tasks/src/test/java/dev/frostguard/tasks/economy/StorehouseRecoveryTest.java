@@ -34,6 +34,28 @@ class StorehouseRecoveryTest {
     }
 
     @Test
+    void rereadsTheCountdownWhenTheOverviewPanelOpenedDuringTheRead() {
+        var reads = new java.util.ArrayDeque<String>();
+        reads.add("");
+        reads.add("00:40:12");
+        var overview = new java.util.ArrayDeque<>(java.util.List.of(false, true));
+
+        assertEquals("00:40:12", StorehouseCountdown.readUncovered(
+                () -> StorehouseCountdown.normalize(reads.removeFirst()), overview::removeFirst));
+    }
+
+    @Test
+    void doesNotRereadAnUncoveredUnreadableCountdown() {
+        var reads = new java.util.concurrent.atomic.AtomicInteger();
+
+        assertNull(StorehouseCountdown.readUncovered(() -> {
+            reads.incrementAndGet();
+            return null;
+        }, () -> false));
+        assertEquals(1, reads.get());
+    }
+
+    @Test
     void repairsIncompleteCountdownSeparators() {
         assertEquals("00:40:12", StorehouseCountdown.normalize("0040:12"));
         assertEquals("00:19:41", StorehouseCountdown.normalize("00:1941"));

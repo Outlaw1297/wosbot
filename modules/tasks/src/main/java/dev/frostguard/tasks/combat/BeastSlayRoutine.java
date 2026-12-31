@@ -102,11 +102,7 @@ public class BeastSlayRoutine extends DelayedTask {
 
 			sleepTask(6000);
 			// Open the creature search menu
-			navigationHelper.collapseExpandedMarchPanelIfPresent();
-			tapInside(new PointData(25, 850), new PointData(67, 898));
-			sleepTask(1500);
-
-			String tabFailure = selectBeastTab();
+			String tabFailure = navigationHelper.openWorldSearchPanel() ? selectBeastTab() : "search-panel-closed";
 			if (tabFailure != null) {
 				String snapshot = TaskDiagnosticSnapshots.capture(
 						emuManager, EMULATOR_NUMBER, "beasthunting", tabFailure, profile);
@@ -134,6 +130,12 @@ public class BeastSlayRoutine extends DelayedTask {
 				if (deploymentHelper.hasNoDeployableTroops()) {
 					logWarning("No deployable troops are available for Beast Hunting.");
 					pressBack();
+					updateReschedule(LocalDateTime.now().plusMinutes(5));
+					break;
+				}
+				if (!templateSearchHelper.locatePattern(
+						TemplatesEnum.DEPLOY_BUTTON, SearchConfigConstants.SINGLE_WITH_RETRIES).isFound()) {
+					logWarning("Deploy button not found; the formation screen did not open after Attack.");
 					updateReschedule(LocalDateTime.now().plusMinutes(5));
 					break;
 				}

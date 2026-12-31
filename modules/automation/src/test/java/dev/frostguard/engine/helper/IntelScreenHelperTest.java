@@ -1,5 +1,6 @@
 package dev.frostguard.engine.helper;
 
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -41,6 +42,20 @@ class IntelScreenHelperTest {
         assertThrows(HomeNotFoundException.class, helper::enterIntelFromDailyIfAvailable);
         assertTrue(navigation.locationChecked);
         assertFalse(navigation.closeCalled);
+        assertEquals(2, navigation.lookups);
+    }
+
+    @Test
+    void retriesAnInterruptedDailyScanOnce() {
+        RecordingNavigationHelper navigation =
+                new RecordingNavigationHelper(SidebarRowLookup.sidebarUnavailable());
+        navigation.retryLookup = SidebarRowLookup.fromRow(null);
+        IntelScreenHelper helper = new IntelScreenHelper(
+                null, "review", null, navigation, PROFILE);
+
+        assertFalse(helper.enterIntelFromDailyIfAvailable());
+        assertEquals(2, navigation.lookups);
+        assertTrue(navigation.closeCalled);
     }
 
     @Test
@@ -72,6 +87,8 @@ class IntelScreenHelperTest {
 
     private static final class RecordingNavigationHelper extends NavigationHelper {
         private final SidebarRowLookup lookup;
+        private SidebarRowLookup retryLookup;
+        private int lookups;
         private boolean locationChecked;
         private boolean sidebarLookupCalled;
         private boolean closeCalled;
@@ -92,7 +109,8 @@ class IntelScreenHelperTest {
         public SidebarRowLookup findSidebarDestinationRowWithStatus(
                 SidebarDestination destination) {
             sidebarLookupCalled = true;
-            return lookup;
+            lookups++;
+            return lookups > 1 && retryLookup != null ? retryLookup : lookup;
         }
 
         @Override

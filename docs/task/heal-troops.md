@@ -6,7 +6,8 @@ Nightly Dev custom Heal task. Troop Training remains a separate military task.
 ## Navigation and controls
 
 Reach Research Center and confirm its selected title, then tap the Infirmary near `(436, 394)` on the centered
-city view (custom Heal task). Chief's House is up-right of that building; east
+city view (custom Heal task). If the City sidebar stays open after the Research
+Center Go retry, centering closes the sidebar and tries once more. Chief's House is up-right of that building; east
 offsets open Chief Order. Romulus uses a nearby Infirmary area for camera flight;
 do not merge those taps until live frames prove they are the same building hit.
 
@@ -19,7 +20,12 @@ Speedup, Heal at y=860-958), plus the countdown on the progress bar at
 `(325,632)-(435,659)` with plain digit OCR, then white isolation. The Research
 Center radial shows Finish and Speedup at the same places, so busy also needs
 the Infirmary title or the Heal caption. Busy evidence schedules past the
-countdown and must not tap Heal again.
+countdown and must not tap Heal again. The title is read with white isolation,
+because the button-label preset garbled or missed it on many saved frames.
+
+A tap from the centered Research Center view occasionally throws the camera far
+across the city. Each alternate Infirmary offset therefore starts from a newly
+centered Research Center, and an open Overview panel is closed first.
 
 An upgrading Infirmary shows the same Finish/Speedup/Heal hexes, with its
 progress bar about 24px lower. When only that lower bar is present, Heal is

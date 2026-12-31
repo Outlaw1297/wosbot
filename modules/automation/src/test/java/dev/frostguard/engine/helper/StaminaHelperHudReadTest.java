@@ -149,7 +149,66 @@ class StaminaHelperHudReadTest {
         assertEquals(80, service.findCurrentStamina(9308L).orElseThrow());
     }
 
+    @Test
+    void retapsAnIgnoredHudTapWithoutPressingBack() {
+        StaminaService service = StaminaService.getServices();
+        RecordingHudUi ui = new RecordingHudUi(90);
+        ui.mapBehind = true;
+        ui.openOnAttempt = 2;
+        StaminaHelper helper = new NoWaitStaminaHelper(service, 9309L, ui);
+
+        helper.updateStaminaFromHud();
+
+        assertEquals(List.of("open-hud", "dialog-closed", "dialog-closed",
+                "open-hud", "dialog-open", "read", "cleanup"), ui.events);
+        assertEquals(90, service.findCurrentStamina(9309L).orElseThrow());
+    }
+
+    @Test
+    void leavesTheMapAloneWhenTheHudNeverOpens() {
+        StaminaService service = StaminaService.getServices();
+        RecordingHudUi ui = new RecordingHudUi(95);
+        ui.mapBehind = true;
+        ui.openOnAttempt = Integer.MAX_VALUE;
+        SnapshotStaminaHelper helper = new SnapshotStaminaHelper(service, 9310L, ui, workspace);
+
+        helper.updateStaminaFromHud();
+
+        assertEquals(4, ui.dialogOpenCount);
+        assertEquals(0, ui.ocrCount);
+        assertEquals(0, ui.cleanupCount);
+        assertEquals(1, helper.captureCount);
+        assertTrue(service.findCurrentStamina(9310L).isEmpty());
+    }
+
+    @Test
+    void reopensADialogThatClosedDuringTheRead() {
+        StaminaService service = StaminaService.getServices();
+        RecordingHudUi ui = new RecordingHudUi(85);
+        ui.mapBehind = true;
+        ui.closeOnFirstRead = true;
+        StaminaHelper helper = new NoWaitStaminaHelper(service, 9311L, ui);
+
+        helper.updateStaminaFromHud();
+
+        assertEquals(List.of("open-hud", "dialog-open", "read", "dialog-closed",
+                "open-hud", "dialog-open", "read", "cleanup"), ui.events);
+        assertEquals(85, service.findCurrentStamina(9311L).orElseThrow());
+    }
+
+    private static final class NoWaitStaminaHelper extends StaminaHelper {
+        private NoWaitStaminaHelper(StaminaService persistence, Long accountKey, RecordingHudUi ui) {
+            super(persistence, accountKey, ui);
+        }
+
+        @Override
+        void pause(long ms) {
+        }
+    }
+
     private static final class RecordingHudUi implements StaminaHelper.HudStaminaUi {
+        private boolean mapBehind;
+        private boolean closeOnFirstRead;
         private boolean welcomeBack;
         private boolean welcomeBackOnFirstOpen;
         private boolean welcomeBackOnFirstRead;
@@ -202,11 +261,20 @@ class StaminaHelperHudReadTest {
             if (failRead) {
                 throw new IllegalStateException("simulated OCR failure");
             }
+            if (closeOnFirstRead && ocrCount == 1) {
+                openOnAttempt = dialogOpenCount + 1;
+                return null;
+            }
             if (welcomeBackOnFirstRead && ocrCount == 1) {
                 welcomeBack = true;
                 hudBlocked = true;
             }
             return welcomeBack || hudBlocked ? null : reading;
+        }
+
+        @Override
+        public boolean onUncoveredMap() {
+            return mapBehind && dialogOpenCount < openOnAttempt;
         }
 
         @Override
@@ -228,6 +296,10 @@ class StaminaHelperHudReadTest {
             super(persistence, accountKey, ui);
             this.ui = ui;
             this.snapshots = new DiagnosticSnapshotStore(workspace);
+        }
+
+        @Override
+        void pause(long ms) {
         }
 
         @Override

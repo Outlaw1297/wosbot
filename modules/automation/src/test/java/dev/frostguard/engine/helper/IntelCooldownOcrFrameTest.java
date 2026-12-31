@@ -35,6 +35,14 @@ class IntelCooldownOcrFrameTest {
                 Duration.ofMinutes(25).plusSeconds(41));
     }
 
+    @Test
+    void ignoresTheLabelColonInFrontOfTheCooldown() throws Exception {
+        assertCooldown(
+                "/intel/marker-map-cooldown-leading-colon-20261228.png",
+                CommonGameAreas.INTEL_COOLDOWN_WITH_MARKERS_OCR_AREA,
+                Duration.ofHours(1).plusMinutes(53).plusSeconds(11));
+    }
+
     private void assertCooldown(String resource, AreaData area, Duration expected) throws Exception {
         BufferedImage image = ImageIO.read(Objects.requireNonNull(getClass().getResourceAsStream(resource)));
         RawImageData frame = rgbaFrame(image);
@@ -45,7 +53,7 @@ class IntelCooldownOcrFrameTest {
                 area.bottomRight(),
                 CommonOCRSettings.INTEL_COOLDOWN_SETTINGS);
 
-        assertEquals(expected, GameTimeUtils.parseDuration(text));
+        assertEquals(expected, GameTimeUtils.parseDuration(IntelScreenHelper.cooldownText(text)));
     }
 
     private RawImageData rgbaFrame(BufferedImage image) {

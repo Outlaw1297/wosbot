@@ -16,7 +16,10 @@ overview is not a missing-button failure. After the nameplate tap, the stage
 is polled for 8 seconds before a missing Quick Challenge, Raid, or Challenge
 is treated as unfinished and retried in one hour. The 9 November 2026 run
 tapped the purple plate at (461, 341) and searched again about 1.5 seconds
-later, while the overview was still on screen. When no stage control appears,
+later, while the overview was still on screen. On 28 December 2026 the first
+tap was ignored 13 times out of 81, and waiting never opened the stage. If the
+same nameplate is still shown two seconds into the wait, it is tapped once
+more. When no stage control appears,
 a `labyrinth/stage-controls-missing` snapshot is kept before leaving the stage.
 A challenge that started and failed is not repeated in the same visit.
 
@@ -28,11 +31,14 @@ does. A weekly Quick Deploy explanation can cover the page: the 9 November 2026
 frame matches the label at (513, 792) with an empty checkbox near (191, 712).
 That box is checked, then the dialog's Quick Deploy is tapped.
 
-A squad below capacity can raise a Confirmation after Deploy. It is accepted
-only when its text is about troops or squads and the buttons are Cancel and a
-blue confirm. Any other Confirmation is kept as
-`labyrinth/deploy-confirmation-unknown` and dismissed. No saved frame of the
-accepted prompt exists yet.
+A squad below capacity can raise a Confirmation after Deploy, even after Quick
+Deploy filled the squads. The 28 December 2026 frames show "Some of your squads
+still have available capacity ... Continue anyway?" with one centered blue
+Continue. That prompt is accepted and Continue is tapped. A troop or squad
+prompt with Cancel and a blue confirm is also accepted. Any other Confirmation
+is kept as `labyrinth/deploy-confirmation-unknown` and dismissed. A
+Confirmation still open after the confirm tap is kept as
+`labyrinth/deploy-confirmation-unchanged` and the area is not counted.
 
 After Deploy, the visit waits for that button to leave. A still-visible Deploy
 page gets one retry; if it remains, the area is not counted completed and a

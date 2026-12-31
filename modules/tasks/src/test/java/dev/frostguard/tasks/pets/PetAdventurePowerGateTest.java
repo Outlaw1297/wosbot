@@ -21,4 +21,19 @@ class PetAdventurePowerGateTest {
         assertFalse(PetAdventureDecisions.insufficientPetPower(""));
         assertFalse(PetAdventureDecisions.insufficientPetPower(null));
     }
+
+    @Test
+    void recognizesTheBusyPetHint() {
+        assertTrue(PetAdventureDecisions.petAdventuringElsewhere("This pet is adventuring elsewhere."));
+        assertTrue(PetAdventureDecisions.petAdventuringElsewhere("This pet is adventuring else where"));
+    }
+
+    @Test
+    void keepsThePowerGateApartFromTheBusyPetHint() {
+        assertFalse(PetAdventureDecisions.petAdventuringElsewhere(
+                "300,000 Pet Power required! Current: 60,480"));
+        assertFalse(PetAdventureDecisions.petAdventuringElsewhere("In Adventure"));
+        assertFalse(PetAdventureDecisions.petAdventuringElsewhere(""));
+        assertFalse(PetAdventureDecisions.petAdventuringElsewhere(null));
+    }
 }

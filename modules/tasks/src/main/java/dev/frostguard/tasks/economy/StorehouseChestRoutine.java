@@ -465,11 +465,8 @@ public class StorehouseChestRoutine extends DelayedTask {
 
     private StorehouseVisitFlow.CooldownRead readCooldown() {
         logInfo("Neither Storehouse reward bubble is present; reading the cooldown.");
-        OverviewPanel.closeIfOpen(emuManager, EMULATOR_NUMBER);
-        String timer = readBuildingCountdown(buildingCountdownSettings());
-        if (timer == null) {
-            timer = readBuildingCountdown(buildingCountdownWhiteSettings());
-        }
+        String timer = StorehouseCountdown.readUncovered(this::readBuildingCountdown,
+                () -> OverviewPanel.closeIfOpen(emuManager, EMULATOR_NUMBER));
         if (timer == null) {
             logWarning("Storehouse cooldown OCR was unreadable; using the one-hour fallback.");
             return StorehouseVisitFlow.CooldownRead.unreadable("OCR returned no accepted countdown");
@@ -485,6 +482,11 @@ public class StorehouseChestRoutine extends DelayedTask {
         } catch (RuntimeException invalid) {
             return StorehouseVisitFlow.CooldownRead.invalid("Countdown could not be parsed: " + timer);
         }
+    }
+
+    private String readBuildingCountdown() {
+        String timer = readBuildingCountdown(buildingCountdownSettings());
+        return timer != null ? timer : readBuildingCountdown(buildingCountdownWhiteSettings());
     }
 
     private String readBuildingCountdown(OcrSettingsData settings) {

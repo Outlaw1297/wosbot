@@ -51,6 +51,33 @@ class BuildingQueueTimerTest {
     }
 
     @Test
+    void restoresOneMissingColon() {
+        assertEquals(Duration.ofDays(9).plusHours(1).plusMinutes(42).plusSeconds(49),
+                BuildingQueueTimer.parse("9d0142:49"));
+        assertEquals(Duration.ofDays(1).plusHours(2).plusMinutes(48).plusSeconds(45),
+                BuildingQueueTimer.parse("1d 0248:45"));
+        assertEquals(QUEUE_2, BuildingQueueTimer.parse("Id10:2323"));
+        assertEquals(QUEUE_1, BuildingQueueTimer.parse("1752:44"));
+    }
+
+    @Test
+    void readsTheSavedDayTimerWhoseColonWasLost() throws Exception {
+        RawImageData frame = frame("/city/building-queue-day-timer-missing-colon-20261228.png");
+
+        assertEquals(Duration.ofDays(9).plusHours(1).plusMinutes(42).plusSeconds(49),
+                BuildingQueueTimer.parse(read(frame, QUEUE_1_TOP_LEFT, QUEUE_1_BOTTOM_RIGHT)));
+    }
+
+    @Test
+    void missingColonStillNeedsAValidClockAndDayCount() {
+        assertNull(BuildingQueueTimer.parse("d1023:23"));
+        assertNull(BuildingQueueTimer.parse("9d2542:49"));
+        assertNull(BuildingQueueTimer.parse("9d0172:49"));
+        assertNull(BuildingQueueTimer.parse("9d01:4279"));
+        assertNull(BuildingQueueTimer.parse("9d014:249"));
+    }
+
+    @Test
     void nonTimerTextIsNotAClock() {
         assertNull(BuildingQueueTimer.parse(null));
         assertNull(BuildingQueueTimer.parse(""));
@@ -78,8 +105,12 @@ class BuildingQueueTimerTest {
     }
 
     private static RawImageData frame() throws Exception {
+        return frame(FIXTURE);
+    }
+
+    private static RawImageData frame(String fixture) throws Exception {
         BufferedImage image;
-        try (InputStream in = BuildingQueueTimerTest.class.getResourceAsStream(FIXTURE)) {
+        try (InputStream in = BuildingQueueTimerTest.class.getResourceAsStream(fixture)) {
             image = ImageIO.read(new ByteArrayInputStream(in.readAllBytes()));
         }
         int width = image.getWidth();

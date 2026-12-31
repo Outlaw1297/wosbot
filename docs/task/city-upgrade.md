@@ -31,15 +31,18 @@ digits-only read of `1d 10:23:23` becomes `d102323` and is rejected. The
 shows queue 1 `17:52:44` and queue 2 `1d 10:23:23`. Miker2k authored that
 day-count fix on `fix/upgrade-queue-day-timer`; it was merged into
 `nightly-dev` with the training camp trees on 16 December 2026.
-The menu handle closes a menu that is already open. A later visit then reads
-the city instead of the busy timers and reports the queue unknown. When the
-building-queue header is already on screen, that handle is not tapped.
-Selected city buildings without the menu can still hold about 2000 navy
-pixels in the header box, so the open threshold stays at 2400 navy pixels
-(open fixture ~2716). When every queue stays UNKNOWN after that check, the
-visit taps the handle once, rereads, and if still unreadable schedules a
-five-minute retry with a `queues-unreadable` snapshot instead of a one-hour
-busy fallback.
+The progress bar can hide one colon, as in `9d0142:49`. That colon is restored
+only when all six clock digits, the other colon, and any day count are present
+and form a valid clock
+(`modules/tasks/src/test/resources/city/building-queue-day-timer-missing-colon-20261228.png`).
+Prioritise Furnace opens the queues with the same City sidebar navigation as
+City Upgrade, so an already open sidebar is reused and the Daily tab is
+switched away from. The earlier navy-header check mistook some city
+backgrounds for an open menu and then tapped city buildings. An unreadable row
+is reread after a short pause that lets floating text clear. When every queue
+stays UNKNOWN, the sidebar is closed and reopened once, which also returns the
+list to the top. Unknown queues are reported only after the final read, and a
+still unreadable visit continues with the left-sidebar building upgrades.
 City Upgrade Furnace and Prioritise Furnace are chosen ahead of every other
 due task except Initialize and Skip Tutorial. An older Beast Hunting, Arena,
 or Bear Trap visit does not run while an upgrade is already due. The furnace
@@ -63,6 +66,11 @@ used for the left-sidebar building upgrades. It does not stop for a missing
 furnace. A furnace upgrade that does start is the visit. When every queue is
 busy, the visit waits for the shortest busy queue and does not open the
 furnace or the other buildings.
+
+The Prioritise Furnace setting both enables that furnace-first check inside
+City Upgrade Furnace and queues a standalone task. When both settings are on,
+the standalone task only follows five minutes behind City Upgrade Furnace, so
+one visit covers both. It runs on its own when City Upgrade Furnace is off.
 
 A city around furnace 7 has no left sidebar, so its queues cannot be read and a
 tap on the queue handle selects a building. Two Home frames without the handle
@@ -99,8 +107,7 @@ stays inside the city view, so the right-side event icons and the bottom bar
 are not tap targets.
 
 If the queue menu is still open after the row tap, shown by a sidebar Go arrow
-beside the rows, that row is tapped once more. The navy header check is not
-used here because some city backgrounds exceed its threshold.
+beside the rows, that row is tapped once more.
 
 The selected-building menu is classified from its Details button, which is
 always leftmost and stays clear of the guide hand. Its position fixes the
@@ -142,7 +149,10 @@ confirmation and Home transition failures. Captures precede recovery under
 
 Obtain more with a grey `Replenish All` means owned items cannot cover the
 shortfall. City Upgrade and Prioritise Furnace park for six hours instead of
-retrying or tapping gem `Buy & Use`. The blue Replenish All template stays the
+retrying or tapping gem `Buy & Use`. Obtain more without any Replenish All
+control, as for Fire Crystals and Refined Fire Crystals, parks the same way.
+These shortfalls are logged as information with the reason and the retained
+`resources-shortfall-parked` frame. The blue Replenish All template stays the
 enabled tap target; grey fill is classified from button-region color counts.
 Saved-frame coverage uses
 `obtain-more-replenish-disabled-20261207.png` (grey) and
@@ -180,3 +190,5 @@ until the full countdown. Finish, Speedup, and Train are not tapped. The upgrade
 threshold stays at 90.
 The portrait and the lower chat strip are removed from the fixture. Live
 confirmation of this handoff remains outstanding.
+
+An upgrade can open the Advanced Crystal Sale offer over the city. When the confirmation is gone and Home has not returned, that offer's "Event Remaining" label is read and the offer is closed with Back. Its purchase button is never tapped. The upgrade counts only once Home is visible.

@@ -146,6 +146,10 @@ public final class SidebarNavigator {
             return ImageSearchResultData.miss();
         }
         AreaData area = rowActionAreaFor(rowIcon);
+        // Trek Supplies' green check opens the trek screen, so an unchanged check is an ignored tap.
+        if (destination == SidebarDestination.TUNDRA_TREK_SUPPLIES) {
+            return locateRowAction(destination, area, frame);
+        }
         for (TemplatesEnum template : SidebarRowAction.GO.templates()) {
             ImageSearchResultData go = emu.locatePattern(device, frame, template,
                     area.topLeft(), area.bottomRight(), ROW_ACTION_THRESHOLD);

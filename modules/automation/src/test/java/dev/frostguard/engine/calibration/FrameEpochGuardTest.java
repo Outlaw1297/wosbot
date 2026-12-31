@@ -63,6 +63,17 @@ class FrameEpochGuardTest {
         assertTrue(FrameEpochGuard.isLastCaptureCurrent("dev-b"));
     }
 
+    @Test
+    void inputIsUnsettledOnlyOnTheDeviceThatJustReceivedIt() {
+        assertTrue(FrameEpochGuard.isInputSettled("dev-a", 1_500L));
+
+        FrameEpochGuard.onInputDispatched("dev-a");
+
+        assertFalse(FrameEpochGuard.isInputSettled("dev-a", 60_000L));
+        assertTrue(FrameEpochGuard.isInputSettled("dev-a", 0L));
+        assertTrue(FrameEpochGuard.isInputSettled("dev-b", 60_000L));
+    }
+
     private static RawImageData dummyFrame(int fill) {
         byte[] data = new byte[16 * 16 * 4];
         java.util.Arrays.fill(data, (byte) fill);

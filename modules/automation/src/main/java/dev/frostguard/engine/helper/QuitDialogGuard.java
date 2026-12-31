@@ -29,6 +29,8 @@ public final class QuitDialogGuard {
     private static final long SETTLE_MS = 350L;
     private static final int MAX_DISMISS_ATTEMPTS = 2;
     private static final long POST_TAP_WAIT_MS = 500L;
+    // On a busy emulator the dialog can stay drawn for a few seconds after Cancel was accepted.
+    static final int CLOSE_POLLS = 5;
     static final int DETECTION_THRESHOLD = 90;
     static final PointData CANCEL_BUTTON = CommonGameAreas.QUIT_GAME_DIALOG_CANCEL;
 
@@ -56,30 +58,25 @@ public final class QuitDialogGuard {
     static boolean dismissIfPresent(String device, Function<String, ImageSearchResultData> locateDialog,
                                     Runnable tapCancel, LongConsumer sleeper) {
         sleeper.accept(SETTLE_MS);
-        boolean dismissed = false;
+        if (!locateDialog.apply(device).isFound()) {
+            return false;
+        }
         for (int attempt = 1; attempt <= MAX_DISMISS_ATTEMPTS; attempt++) {
-            ImageSearchResultData dialog = locateDialog.apply(device);
-            if (!dialog.isFound()) {
-                if (attempt > 1) {
-                    log.info("Quit-game dialog on {} confirmed dismissed after {} attempt(s).",
-                            device, attempt - 1);
-                }
-                return dismissed;
-            }
             log.info("Quit-game dialog detected on {} (attempt {}/{}); tapping Cancel.",
                     device, attempt, MAX_DISMISS_ATTEMPTS);
             tapCancel.run();
-            dismissed = true;
-            sleeper.accept(POST_TAP_WAIT_MS);
+            for (int poll = 0; poll < CLOSE_POLLS; poll++) {
+                sleeper.accept(POST_TAP_WAIT_MS);
+                if (!locateDialog.apply(device).isFound()) {
+                    log.info("Quit-game dialog on {} confirmed dismissed after {} attempt(s).",
+                            device, attempt);
+                    return true;
+                }
+            }
         }
-        if (locateDialog.apply(device).isFound()) {
-            log.warn("Quit-game dialog still visible on {} after {} dismiss attempts; aborting.",
-                    device, MAX_DISMISS_ATTEMPTS);
-            throw QuitDialogStuckException.afterAttempts(device, MAX_DISMISS_ATTEMPTS);
-        }
-        log.info("Quit-game dialog on {} confirmed dismissed after {} attempt(s).",
+        log.warn("Quit-game dialog still visible on {} after {} dismiss attempts; aborting.",
                 device, MAX_DISMISS_ATTEMPTS);
-        return true;
+        throw QuitDialogStuckException.afterAttempts(device, MAX_DISMISS_ATTEMPTS);
     }
 
     private static void realSleep(long ms) {

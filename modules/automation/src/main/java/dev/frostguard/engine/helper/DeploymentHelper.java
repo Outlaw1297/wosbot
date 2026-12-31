@@ -2,7 +2,10 @@ package dev.frostguard.engine.helper;
 
 import dev.frostguard.api.configs.TemplatesEnum;
 import dev.frostguard.api.domain.AccountDescriptor;
+import dev.frostguard.api.domain.AreaData;
 import dev.frostguard.api.domain.ImageSearchResultData;
+import dev.frostguard.api.domain.OcrSettingsData;
+import dev.frostguard.engine.diagnostics.DiagnosticSnapshotStore;
 import dev.frostguard.api.domain.RawImageData;
 import dev.frostguard.engine.emulator.EmulatorController;
 import dev.frostguard.engine.input.TapInteractionService;
@@ -19,6 +22,7 @@ import dev.frostguard.vision.ocr.OcrEngine;
 
 import java.awt.image.BufferedImage;
 import java.time.Duration;
+import java.time.Instant;
 
 /**
  * Reads the deployment screen every marching routine shares.
@@ -45,6 +49,7 @@ public class DeploymentHelper {
     private final ResilientOcrExecutor<Integer> integerReader;
     private final ResilientOcrExecutor<Duration> durationReader;
     private final ProfileContextLogger log;
+    private final AccountDescriptor profile;
 
     public DeploymentHelper(EmulatorController emuManager, String emulatorNumber,
                             TemplateSearchHelper templateSearchHelper,
@@ -58,6 +63,7 @@ public class DeploymentHelper {
         this.integerReader = integerReader;
         this.durationReader = durationReader;
         this.log = new ProfileContextLogger(DeploymentHelper.class, profile);
+        this.profile = profile;
     }
 
     /**
@@ -71,25 +77,67 @@ public class DeploymentHelper {
 
         long travelSeconds = readTravelTimeSeconds();
 
-        Integer readCost = integerReader.attemptRecognition(
-                CommonGameAreas.SPENT_STAMINA_OCR_AREA,
-                3, 100L,
-                CommonOCRSettings.SPENT_STAMINA_SETTINGS,
-                txt -> RegexNumberParser.conformsTo(txt, CommonOCRSettings.NUMBER_PATTERN),
-                txt -> RegexNumberParser.extractByPattern(txt, CommonOCRSettings.NUMBER_PATTERN));
-        boolean fallback = readCost == null || readCost < 1 || readCost > maxPlausibleStaminaCost;
+        Integer readCost = readCost(CommonGameAreas.SPENT_STAMINA_OCR_AREA, 3,
+                CommonOCRSettings.SPENT_STAMINA_SETTINGS);
+        if (!plausible(readCost, maxPlausibleStaminaCost)) {
+            Integer plain = readCost(CommonGameAreas.SPENT_STAMINA_PLAIN_OCR_AREA, 1,
+                    CommonOCRSettings.SPENT_STAMINA_PLAIN_SETTINGS);
+            if (plausible(plain, maxPlausibleStaminaCost)
+                    && plain.equals(readCost(CommonGameAreas.SPENT_STAMINA_PLAIN_CHECK_OCR_AREA, 1,
+                            CommonOCRSettings.SPENT_STAMINA_PLAIN_SETTINGS))) {
+                log.info("Deployment stamina cost " + plain + " read by the secondary OCR pass");
+                readCost = plain;
+            }
+        }
+        boolean fallback = !plausible(readCost, maxPlausibleStaminaCost);
         int staminaCost = fallback ? maxPlausibleStaminaCost : readCost;
 
         if (fallback) {
             log.warn("Deployment stamina cost "
-                    + (readCost == null ? "unreadable" : readCost)
-                    + " is out of range [1.." + maxPlausibleStaminaCost + "]; assuming "
-                    + maxPlausibleStaminaCost);
+                    + (readCost == null ? "unreadable" : readCost + " is out of range [1.."
+                            + maxPlausibleStaminaCost + "]")
+                    + "; assuming " + maxPlausibleStaminaCost + "; " + retainCostFailureSnapshot());
         }
         log.info("Deployment screen: travelSeconds=" + travelSeconds
                 + " staminaCost=" + staminaCost
                 + " staminaFallback=" + fallback);
         return new DeploymentScreenRead(travelSeconds, staminaCost, fallback);
+    }
+
+    private Integer readCost(AreaData area, int attempts, OcrSettingsData settings) {
+        return integerReader.attemptRecognition(
+                area,
+                attempts, 100L,
+                settings,
+                txt -> RegexNumberParser.conformsTo(txt, CommonOCRSettings.NUMBER_PATTERN),
+                txt -> RegexNumberParser.extractByPattern(txt, CommonOCRSettings.NUMBER_PATTERN));
+    }
+
+    private static boolean plausible(Integer cost, int maxPlausibleStaminaCost) {
+        return cost != null && cost >= 1 && cost <= maxPlausibleStaminaCost;
+    }
+
+    String retainCostFailureSnapshot() {
+        try {
+            DiagnosticSnapshotStore store = diagnosticSnapshotStore();
+            if (!store.isEnabled()) {
+                return "snapshot=disabled";
+            }
+            return store.write(captureDiagnosticFrame(), "deployment", profile, "stamina-cost-unreadable",
+                            Instant.now())
+                    .map(path -> "snapshot=" + path)
+                    .orElse("snapshot=unavailable; reason=write-failed");
+        } catch (RuntimeException failure) {
+            return "snapshot=unavailable; reason=" + failure.getClass().getSimpleName();
+        }
+    }
+
+    DiagnosticSnapshotStore diagnosticSnapshotStore() {
+        return DiagnosticSnapshotStore.forCurrentWorkspace();
+    }
+
+    RawImageData captureDiagnosticFrame() {
+        return emu.captureScreen(device);
     }
 
     public long readTravelTimeSeconds() {
@@ -166,7 +214,7 @@ public class DeploymentHelper {
         if (!popup.isFound()) {
             return false;
         }
-        log.warn("March queue full popup at " + popup.getPoint() + " score=" + popup.getMatchScore());
+        log.info("March queue full popup at " + popup.getPoint() + " score=" + popup.getMatchScore());
         taps.tapNear(CommonGameAreas.RALLY_MARCH_QUEUE_FULL_CLOSE, TapJitterPolicy.DEFAULT_POINT_JITTER_RADIUS);
         return true;
     }

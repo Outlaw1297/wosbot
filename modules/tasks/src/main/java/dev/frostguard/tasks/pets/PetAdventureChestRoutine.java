@@ -46,6 +46,7 @@ import java.util.Set;
  * <b>Scheduling Strategy:</b>
  * <ul>
  * <li>After starting chests (attempts remaining): 2 hours (for completion)</li>
+ * <li>Every pet already adventuring: 2 hours</li>
  * <li>After exhausting attempts: Next game reset</li>
  * <li>Pet Adventure row absent from the Daily sidebar: 2 hours, or the game reset if sooner</li>
  * <li>Navigation failure: 15 minutes retry</li>
@@ -333,7 +334,9 @@ public class PetAdventureChestRoutine extends DelayedTask {
 			if (result == ChestStartResult.STARTED) {
 				foundAnyChest = true;
 				startedAny = true;
-			} else if (result == ChestStartResult.NO_ATTEMPTS || result == ChestStartResult.UNKNOWN) {
+			} else if (result == ChestStartResult.NO_ATTEMPTS
+					|| result == ChestStartResult.NO_FREE_PET
+					|| result == ChestStartResult.UNKNOWN) {
 				return;
 			}
 
@@ -389,6 +392,15 @@ public class PetAdventureChestRoutine extends DelayedTask {
 					sleepTask(500);
 				}
 				return ChestStartResult.NO_ATTEMPTS;
+			}
+			case NO_FREE_PET -> {
+				LocalDateTime nextCheck = noFreePetRecheck(LocalDateTime.now());
+				logInfo("Every available pet is already adventuring. Next check at "
+						+ nextCheck.format(DATETIME_FORMATTER));
+				reschedule(nextCheck);
+				pressBack();
+				sleepTask(500);
+				return ChestStartResult.NO_FREE_PET;
 			}
 			case UNKNOWN -> {
 				if (result.unverified()) {
@@ -457,8 +469,8 @@ public class PetAdventureChestRoutine extends DelayedTask {
 				try {
 					return emuManager.readText(
 							EMULATOR_NUMBER,
-							new PointData(80, 980),
-							new PointData(640, 1040),
+							PetAdventureLaunch.SELECT_PET_HINT.topLeft(),
+							PetAdventureLaunch.SELECT_PET_HINT.bottomRight(),
 							dev.frostguard.engine.nav.CommonOCRSettings.PET_POWER_HINT_SETTINGS,
 							true);
 				} catch (Exception exception) {
@@ -527,6 +539,11 @@ public class PetAdventureChestRoutine extends DelayedTask {
 		return now.plusHours(CHEST_COMPLETION_HOURS);
 	}
 
+	/** Busy pets free up only when their running adventures finish. */
+	static LocalDateTime noFreePetRecheck(LocalDateTime now) {
+		return now.plusHours(CHEST_COMPLETION_HOURS);
+	}
+
 	/** A running adventure may still finish, so the row is checked again before the reset. */
 	static LocalDateTime absentRowRecheck(LocalDateTime now, LocalDateTime nextReset) {
 		LocalDateTime recheck = now.plusHours(CHEST_COMPLETION_HOURS);
@@ -567,6 +584,9 @@ public class PetAdventureChestRoutine extends DelayedTask {
 
 		/** No daily attempts remaining (task rescheduled) */
 		NO_ATTEMPTS,
+
+		/** Every pet is already adventuring (task rescheduled). */
+		NO_FREE_PET,
 
 		/** Chest not found or could not be started */
 		NOT_FOUND,

@@ -24,12 +24,21 @@ this is an unverified navigation result until live validation confirms it.
 ## Farm
 
 The Farm entry is below the initial Survivor Status viewport. The helper opens
-the dialog, performs one measured list swipe, and OCRs the expected Farm label
-in its named region before touching the Farm entry. If that read is missing or
-invalid, it presses Android Back once to dismiss the dialog and returns
-`false`; it does not tap a possible stale or shifted row. On confirmation, it
+the dialog, waits for the list to settle, and swipes up to three times until the
+Farm label is OCR-confirmed in its named region. A swipe sent while the dialog
+is still opening leaves the list at the top. If the Farm read is still missing
+after those swipes, it presses Android Back once to dismiss the dialog and
+returns `false`; it does not tap a possible stale or shifted row. A required Farm miss
+first saves a `buildingnavigation/farm-entry-missing` frame of the list. On confirmation, it
 selects Farm, presses **Go**, and taps the named neutral area to leave focused
 mode.
+
+## Leaving focused mode
+
+The unfocus tap can leave the City covered. If the City anchor is still absent
+after one more settle, the helper presses Android Back once before returning.
+On one live account this happened on 61 of 142 Bakery visits, and none of those
+visits collected the reward.
 
 ## Task Builder
 

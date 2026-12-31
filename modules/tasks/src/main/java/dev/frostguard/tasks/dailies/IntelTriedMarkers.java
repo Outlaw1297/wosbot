@@ -31,6 +31,14 @@ final class IntelTriedMarkers {
         tried.add(new PointData(point));
     }
 
+    /** Lets a marker that was only blocked by a full march queue be tried again. */
+    void release(PointData point) {
+        if (point == null) {
+            return;
+        }
+        tried.removeIf(prior -> prior.manhattanDistanceTo(point) <= PROXIMITY_RADIUS_PX);
+    }
+
     boolean contains(PointData point) {
         if (point == null) {
             return false;

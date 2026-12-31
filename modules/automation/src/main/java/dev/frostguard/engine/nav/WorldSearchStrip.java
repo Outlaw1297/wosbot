@@ -49,7 +49,40 @@ public final class WorldSearchStrip {
         void info(String message);
     }
 
+    public static final AreaData OPEN_BUTTON = AreaData.of(25, 850, 67, 898);
+
+    public interface OpenHost {
+        void tapOpenButton();
+
+        void settle(long millis);
+
+        /** The open search panel covers the City/World toggle. */
+        boolean mapToggleVisible();
+
+        void info(String message);
+    }
+
     private WorldSearchStrip() {
+    }
+
+    /**
+     * Opens the world search panel. Returns false when the world map is still
+     * shown after one retap, so callers do not swipe the map instead of the strip.
+     */
+    public static boolean open(OpenHost host) {
+        for (int attempt = 1; attempt <= 2; attempt++) {
+            host.tapOpenButton();
+            host.settle(2000L);
+            if (!host.mapToggleVisible()) {
+                return true;
+            }
+            host.settle(1000L);
+            if (!host.mapToggleVisible()) {
+                return true;
+            }
+            host.info("World search panel did not open after tap " + attempt + "/2");
+        }
+        return false;
     }
 
     /**

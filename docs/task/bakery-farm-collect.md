@@ -83,7 +83,8 @@ it yet. Other new buildings are covered only through the Bakery's grouped
 collection.
 
 Coin acquisition, furniture purchases, building construction, free city
-panning, direct navigation to every other building, and collection rules not
+panning beyond the Bakery-to-Farm drag, direct navigation to every other
+building, and collection rules not
 described above are out of scope.
 
 # Task design: navigation, states, steps, exits, and rescheduling
@@ -97,9 +98,14 @@ unfocused and does not itself prove a reward action.
 
 ## Navigation to the Farm
 
-Farm navigation uses the shared [City building navigation](building-navigation.md)
-helper with the `FARM` destination. The Farm row is OCR-confirmed after its
-bounded Survivor Status scroll. An unconfirmed row ends navigation safely
+The Farm stands left of and below the Bakery. After the Bakery visit,
+`NavigationHelper.panToFarmFromBakery()` finds the Farm's barn roof and drags
+the City up to three times until the reward area left of that roof is on
+screen. The reward is then searched relative to the roof. If the roof is not
+found or cannot be brought into view, Farm navigation falls back to the shared
+[City building navigation](building-navigation.md) helper with the `FARM`
+destination. The Farm row is OCR-confirmed after up to three Survivor Status
+scrolls. An unconfirmed row ends navigation safely
 without touching it; it is retryable only when the operator declares Farm
 present in the task controls.
 
@@ -194,7 +200,8 @@ The built-in daily-collection phase, its control checkboxes, in-memory visit
 state, single rescheduling decision, counters, and diagnostic handling are
 implemented. The construction phase is intentionally unsupported and remains
 with the player. The Bakery and Farm indicators use dedicated bundled
-templates, named search zones, and their own color-search settings. Automated
+templates, named search zones, and their own color-search settings. The Bakery
+zone leaves room for the rocking icon, which the earlier box clipped. Automated
 mapping and redacted real-frame tests cover visible reward indicators. Live
 manual validation confirms the navigation sequence, including Bakery after
 Farm.

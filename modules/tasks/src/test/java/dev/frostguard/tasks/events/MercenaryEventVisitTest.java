@@ -85,8 +85,21 @@ class MercenaryEventVisitTest {
         assertTrue(routine.scheduledAt.isAfter(LocalDateTime.now().plusMinutes(4)));
         assertTrue(routine.scheduledAt.isBefore(LocalDateTime.now().plusMinutes(6)));
         assertTrue(routine.warnings.get(0).contains("completion is not confirmed"));
-        assertFalse(routine.warnings.get(0).contains("snapshot="));
+        assertTrue(routine.warnings.get(0).contains("snapshot="));
         assertFalse(routine.warnings.get(0).contains("Mercenary hunt completed"));
+        assertEquals(1, routine.snapshots);
+    }
+
+    @Test
+    void completedChallengeWaitsUntilTheDailyReset() {
+        TestRoutine routine = new TestRoutine();
+        routine.completionText = "Challenge at Difficulty Fearless Initiation-Insane completed";
+
+        routine.respondToOpenedScreen(false);
+
+        assertEquals(GameTimeUtils.dailyResetTime(), routine.scheduledAt);
+        assertTrue(routine.infos.get(0).contains("Mercenary hunt completed"));
+        assertTrue(routine.warnings.isEmpty());
         assertEquals(0, routine.snapshots);
     }
 
@@ -132,10 +145,16 @@ class MercenaryEventVisitTest {
         private LocalDateTime scheduledAt;
         private int snapshots;
         private String startLabel;
+        private String completionText;
         private Duration startTimer;
 
         private TestRoutine() {
             super(new AccountDescriptor(1L, "Test", "1", true, 1L, 30L), TpDailyTaskEnum.MERCENARY_EVENT);
+        }
+
+        @Override
+        String readCompletionText() {
+            return completionText;
         }
 
         @Override

@@ -32,6 +32,9 @@ private static final PointData TRAINING_CAMP_TAP_MIN_VALUE = new PointData(310, 
 
 private static final PointData TRAINING_CAMP_TAP_MAX_VALUE = new PointData(450, 730);
 
+// Camp taps sent before the camera arrived opened Chief Order or landed on empty ground.
+private static final int CAMP_CAMERA_SETTLE_MS = 1200;
+
 private static final PointData MINISTRY_CONFIRM_MIN_VALUE = new PointData(440, 770);
 
 private static final PointData MINISTRY_CONFIRM_MAX_VALUE = new PointData(580, 800);
@@ -695,8 +698,7 @@ private Integer extractMaxTroopCountFlow() {
                 marchHelper.openLeftMenuCitySection(true);
                 AreaData areaToTap = TrainingSidebarRow.textArea(scanSidebarForRow(queue.type()));
                 if (areaToTap != null) {
-                    tapInside(areaToTap.topLeft(), areaToTap.bottomRight(), 1, 500);
-                    tapInside(TRAINING_CAMP_TAP_MIN_VALUE, TRAINING_CAMP_TAP_MAX_VALUE, 10, 100);
+                    openCampFromRow(areaToTap);
                     if (openUpTrainingInterface()) {
                         inTrainingInterface = true;
                     }
@@ -705,6 +707,11 @@ private Integer extractMaxTroopCountFlow() {
                 logInfo(routineLogTrainingLine("Switching to tab: " + queue.type().name()));
                 switchTrainingTab(queue.type());
                 sleepTask(500); // UI transition delay
+                if (!campTitleMatches(queue.type())) {
+                    logInfo(routineLogTrainingLine("Camp tab did not change; tapping " + queue.type().name() + " again."));
+                    switchTrainingTab(queue.type());
+                    sleepTask(800);
+                }
             }
 
             if (inTrainingInterface) {
@@ -712,7 +719,8 @@ private Integer extractMaxTroopCountFlow() {
             }
 
             if (!trainingStartedSuccessfully) {
-                logWarning(routineLogTrainingLine("Multi-tab flow failed for " + queue.type().name() + ". Falling back to single queue flow."));
+                // The single queue flow warns itself when it cannot start training either.
+                logInfo(routineLogTrainingLine("Multi-tab flow failed for " + queue.type().name() + ". Falling back to single queue flow."));
                 
                 // Reset state by forcing a menu close (which acts as a generic back/reset in many cases)
                 marchHelper.closeLeftMenu();
@@ -725,6 +733,22 @@ private Integer extractMaxTroopCountFlow() {
                 trainSingleQueueFlow(queue);
             }
         }
+    }
+
+    private boolean campTitleMatches(TroopTypeShape type) {
+        String title = stringHelper.attemptRecognition(
+                new PointData(140, 24), new PointData(580, 72), 1, 0L,
+                dev.frostguard.engine.nav.CommonOCRSettings.SURVIVOR_STATUS_BUILDING_NAME_SETTINGS,
+                text -> text != null, text -> text);
+        if (title == null) {
+            return false;
+        }
+        String lower = title.toLowerCase(Locale.ROOT);
+        return switch (type) {
+            case INFANTRY -> lower.contains("infantry");
+            case LANCER -> lower.contains("lancer");
+            case MARKSMAN -> lower.contains("marksman");
+        };
     }
 
     private void switchTrainingTab(TroopTypeShape type) {
@@ -818,7 +842,8 @@ private void logUnresolvedQueuesFlow(List<Integer> unknownIndices) {
                     .map(index -> enabledTroopTypes.get(index).name())
                     .toList();
             logWarning(routineLogTrainingLine("After " + MAX_QUEUE_STATUS_RETRIES_LIMIT
-                    + " retries, queue state is still unknown for " + unknownNames));
+                    + " retries, queue state is still unknown for " + unknownNames
+                    + "; " + unresolvedQueueSnapshot));
         } else {
             logInfo(routineLogTrainingLine("All queues finished cleanly identified after retries."));
         }
@@ -1107,19 +1132,21 @@ private QueueSlot inspectForTrainingTime(
                         3,
                         10,
                         ocrPreset,
-                        GameTimeUtils::isAcceptedFormat,
-                        text -> LocalDateTime.now().plus(GameTimeUtils.parseDuration(text)));
+                        text -> TrainingSidebarRow.timer(text) != null,
+                        text -> LocalDateTime.now().plus(TrainingSidebarRow.timer(text)));
 
                 if (readyAt != null) {
                     logInfo(routineLogTrainingLine(troopType + " training ready at: " + readyAt.format(DATETIME_FORMATTER)));
                     return new QueueSlot(troopType, QueueMood.TRAINING, readyAt);
                 }
             } catch (Exception e) {
+                TaskControlSignals.rethrowControlSignal(e);
                 logWarning(routineLogTrainingLine("Error extracting training time: " + e.getMessage()));
             }
         }
 
-        logRetryableWarning(routineLogTrainingLine("Could not determine state for " + troopType.name() + " queue"));
+        // Unknown rows are retried; only a row still unknown afterwards is a warning.
+        logInfo(routineLogTrainingLine("Could not determine state for " + troopType.name() + " queue"));
         return new QueueSlot(troopType, QueueMood.UNKNOWN, null);
     }
 
@@ -1221,9 +1248,7 @@ private void trainSingleQueueFlow(QueueSlot queue) {
         }
 
         logInfo(routineLogTrainingLine("Preparing to train " + queue.type().name()));
-        tapInside(areaToTap.topLeft(), areaToTap.bottomRight(), 1, 500);
-
-        tapInside(TRAINING_CAMP_TAP_MIN_VALUE, TRAINING_CAMP_TAP_MAX_VALUE, 10, 100);
+        openCampFromRow(areaToTap);
 
         if (!openUpTrainingInterface()) {
             manageTrainingButtonNotFound(queue);
@@ -1231,6 +1256,11 @@ private void trainSingleQueueFlow(QueueSlot queue) {
         }
 
         performTrainingForQueue(queue);
+    }
+
+private void openCampFromRow(AreaData row) {
+        tapInside(row.topLeft(), row.bottomRight(), 1, CAMP_CAMERA_SETTLE_MS);
+        tapInside(TRAINING_CAMP_TAP_MIN_VALUE, TRAINING_CAMP_TAP_MAX_VALUE, 10, 100);
     }
 
 private void resetTabPositionFlow() {

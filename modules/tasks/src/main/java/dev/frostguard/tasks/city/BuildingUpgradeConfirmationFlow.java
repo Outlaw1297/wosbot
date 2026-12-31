@@ -14,6 +14,11 @@ final class BuildingUpgradeConfirmationFlow {
         void waitForTransition();
 
         boolean isConfirmationPending();
+
+        /** Closes a sale offer shown after the upgrade and returns whether one was closed. */
+        default boolean dismissSaleOffer() {
+            return false;
+        }
     }
 
     private BuildingUpgradeConfirmationFlow() {
@@ -24,13 +29,22 @@ final class BuildingUpgradeConfirmationFlow {
             return Outcome.BUTTON_NOT_FOUND;
         }
 
-        for (int attempt = 0; attempt < postconditionAttempts; attempt++) {
+        if (settled(ui, postconditionAttempts)) {
+            return Outcome.CONFIRMED;
+        }
+        if (ui.dismissSaleOffer() && settled(ui, postconditionAttempts)) {
+            return Outcome.CONFIRMED;
+        }
+        return Outcome.POSTCONDITION_NOT_MET;
+    }
+
+    private static boolean settled(Ui ui, int attempts) {
+        for (int attempt = 0; attempt < attempts; attempt++) {
             ui.waitForTransition();
             if (!ui.isConfirmationPending()) {
-                return Outcome.CONFIRMED;
+                return true;
             }
         }
-
-        return Outcome.POSTCONDITION_NOT_MET;
+        return false;
     }
 }

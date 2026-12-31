@@ -5,8 +5,12 @@ import java.awt.image.BufferedImage;
 import dev.frostguard.api.configs.TemplatesEnum;
 import dev.frostguard.api.domain.AreaData;
 import dev.frostguard.api.domain.ImageSearchResultData;
+import dev.frostguard.api.domain.OcrSettingsData;
 import dev.frostguard.api.domain.PointData;
+import dev.frostguard.api.domain.RawImageData;
 import dev.frostguard.engine.helper.FurnacePanelDetector.Matcher;
+import dev.frostguard.vision.ocr.OcrEngine;
+import dev.frostguard.vision.ocr.OcrException;
 
 /** Confirmation dialog states that the plain blue Upgrade label match misses. */
 final class UpgradeConfirmationEvidence {
@@ -26,7 +30,27 @@ final class UpgradeConfirmationEvidence {
     private static final int MIN_BUTTON_PIXELS = 12_000;
     private static final int MIN_HAND_PIXELS = 1_500;
 
+    private static final AreaData SALE_OFFER_REMAINING = AreaData.of(200, 930, 520, 975);
+    private static final OcrSettingsData SALE_OFFER_TEXT = OcrSettingsData.assembler()
+            .textLayout(OcrSettingsData.TextLayout.SINGLE_LINE)
+            .build();
+
     private UpgradeConfirmationEvidence() {
+    }
+
+    /** Whether the paid sale offer that can follow an upgrade covers the city. */
+    static boolean isSaleOffer(RawImageData frame) {
+        if (frame == null) {
+            return false;
+        }
+        try {
+            String text = OcrEngine.recognizeText(frame, SALE_OFFER_REMAINING.topLeft(),
+                    SALE_OFFER_REMAINING.bottomRight(), SALE_OFFER_TEXT);
+            String letters = text == null ? "" : text.toLowerCase(java.util.Locale.ROOT).replaceAll("[^a-z]", "");
+            return letters.contains("eventremain");
+        } catch (OcrException | RuntimeException exception) {
+            return false;
+        }
     }
 
     /**

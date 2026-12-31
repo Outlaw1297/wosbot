@@ -80,10 +80,16 @@ Intel Beast deployment follows these constraints:
 
 - attempt deployment without a March Queue pre-scan;
 - after Attack, settle about 1.5 seconds then poll the Deploy template for
-  several seconds before recording a miss; keep a
-  `intel/deploy-missing-after-attack` snapshot on that miss;
-- a Deploy miss with Wilderness `Marching N/N` saturated is a full queue, not an
-  unknown miss. The game shows no popup then. Read `MARCH_PANEL_COUNT_ROW`
+  several seconds before recording a miss. If Attack is still showing, tap it
+  once more. Keep a `intel/deploy-missing-after-attack` snapshot on a final miss;
+- hold queued injections while a Beast is being deployed. Since 2026-12-20,
+  7 of 75 such deployments that ran an Alliance Help injection missed Deploy;
+- a Deploy miss without a full-queue signal usually follows an own Beast march
+  (32 of 34 misses since 2026-12-20). Wait for that march under the in-visit
+  bound, otherwise try the Beast once more per visit from the Intel map;
+- a full queue shows either the shared March Queue full popup or no popup at
+  all. A Deploy miss with Wilderness `Marching N/N` saturated is a full queue,
+  not an unknown miss. Read `MARCH_PANEL_COUNT_ROW`
   `(40,222)`–`(270,254)` with white single-line OCR, then the legacy
   `(15,300)`–`(300,370)` box; only a read containing the word `Marching` counts.
   The panel is translucent, so `MARCHES_AREA_HEADER` and the collapse-caret
@@ -91,11 +97,18 @@ Intel Beast deployment follows these constraints:
   13–17 December 2026 the band read 282 full queues and 11 with a free slot;
   before it, no logged miss produced a `Marching` read (213 of about 250 were
   empty), so every full queue was an unknown miss retried in 5 minutes;
-- on a full queue, read the March Queue and hold Beasts until the earliest
+- on either full-queue signal, hold Beasts and continue Survivor and Journey
+  missions in the same run. The blocked Beast marker may be tried again;
+- when a Beast march from this visit is due back within 90 seconds, hold until
+  that return plus 5 seconds and wait in the same visit, at most three times.
+  On 2026-12-28 and 2026-12-29, 193 of 268 full queues had such a march out,
+  usually due back within a minute. Leaving then re-enabled auto-join;
+- otherwise read the March Queue and hold Beasts until the earliest
   possible release: a returning march's countdown, or a gathering march's work
   countdown as a lower bound. Clamp to 1–60 minutes; any slot without such a
   countdown, an idle slot, or an unreadable queue falls back to 5 minutes.
-  Survivor and Journey missions continue in the same run. Fixtures in
+  When only held Beasts remain, the next run is scheduled at that release,
+  no sooner than a minute. Fixtures in
   `modules/tasks/src/test/resources/intel/`: `march-panel-full-6of6-20261216.png`,
   `march-panel-full-2of2-20261216.png`, `march-panel-free-slot-5of6-20261215.png`,
   and `deploy-missing-marching-full-20261214.png`;
@@ -135,3 +148,5 @@ Wilderness Intel shortcut, and the Hero's Journey victory screen. Full-queue
 and no-troops deployment states reuse `DeploymentHelper`; forcing those states
 on a live account remains optional because it can interfere with unrelated
 marches.
+
+A leading colon from the "Refreshes In:" label is dropped before the cooldown is parsed. An interrupted Daily sidebar scan for Lighthouse Intel is retried once. When Attack is missing and the View button is still shown, View is tapped once more. A Journey battle that still shows its Auto control at the result deadline gets up to 45 more seconds.

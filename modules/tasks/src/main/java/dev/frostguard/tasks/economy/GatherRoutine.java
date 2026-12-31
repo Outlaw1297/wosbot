@@ -91,8 +91,6 @@ public class GatherRoutine extends DelayedTask {
     };
 
     // PointData Constants (UI)
-    private static final PointData SEARCH_BTN_TL = new PointData(25, 850);
-    private static final PointData SEARCH_BTN_BR = new PointData(67, 898);
     private static final PointData LEVEL_DISPLAY_TL = new PointData(78, 991);
     private static final PointData LEVEL_DISPLAY_BR = new PointData(474, 1028);
     private static final PointData LEVEL_SLIDER_START = new PointData(435, 1052);
@@ -665,7 +663,7 @@ public class GatherRoutine extends DelayedTask {
                         GatherSameTargetRetryPolicy.MAX_NODE_ATTEMPTS));
 
                 if (!openSearchMenu()) {
-                    return retryLater(GatherDeployResult.BLOCKED);
+                    return GatherDeployResult.BLOCKED;
                 }
                 if (!selectTile(type)) {
                     return retryLater(GatherDeployResult.BLOCKED);
@@ -713,9 +711,10 @@ public class GatherRoutine extends DelayedTask {
     }
 
     private boolean openSearchMenu() {
-        navigationHelper.collapseExpandedMarchPanelIfPresent();
-        tapInside(SEARCH_BTN_TL, SEARCH_BTN_BR);
-        sleepTask(2000);
+        if (!navigationHelper.openWorldSearchPanel()) {
+            logWarning("World search panel stayed closed; Gather was not started.");
+            return false;
+        }
         // Rewind left once so later right-seek does not miss tiles that opened mid-strip.
         HorizontalStripSeeker.Config strip = WorldSearchStrip.SEEK;
         swipe(strip.leftFrom(), strip.leftTo(), strip.durationMs());
@@ -809,6 +808,11 @@ public class GatherRoutine extends DelayedTask {
         return true;
     }
 
+    private boolean gatherFormationOpened() {
+        return templateSearchHelper.locatePattern(TemplatesEnum.GATHER_DEPLOY_BUTTON,
+                SearchConfig.builder().withMaxAttempts(2).build()).isFound();
+    }
+
     private GatherDeployResult deployMarchAction(GatherType type, int level) {
         ImageSearchResultData btn = templateSearchHelper.locatePattern(TemplatesEnum.GAME_HOME_SHORTCUTS_FARM_GATHER,
                 SearchConfig.builder().build());
@@ -820,6 +824,20 @@ public class GatherRoutine extends DelayedTask {
 
         tapInside(btn);
         sleepTask(1000);
+        if (!gatherFormationOpened()) {
+            navigationHelper.collapseExpandedMarchPanelIfPresent();
+            ImageSearchResultData gatherAgain = templateSearchHelper.locatePattern(
+                    TemplatesEnum.GAME_HOME_SHORTCUTS_FARM_GATHER, SearchConfig.builder().build());
+            if (gatherAgain.isFound()) {
+                logInfo("Gather formation did not open; tapping Gather again.");
+                tapInside(gatherAgain);
+                sleepTask(1000);
+            }
+            if (!gatherFormationOpened()) {
+                logWarning("Gather formation did not open after the node tap. Cancelling gather deployment.");
+                return GatherDeployResult.BLOCKED;
+            }
+        }
 
         ImageSearchResultData hero = templateSearchHelper.locatePattern(type.preferredHero,
                 SearchConfig.builder().withCoordinates(new PointData(51, 231), new PointData(295, 649)).build());

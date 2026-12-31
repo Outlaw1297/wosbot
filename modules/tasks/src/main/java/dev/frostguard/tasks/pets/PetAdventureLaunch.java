@@ -4,6 +4,7 @@ import java.util.List;
 import java.util.Set;
 
 import dev.frostguard.api.configs.TemplatesEnum;
+import dev.frostguard.api.domain.AreaData;
 import dev.frostguard.api.domain.ImageSearchResultData;
 import dev.frostguard.api.domain.PointData;
 import dev.frostguard.engine.helper.TemplateSearchHelper.SearchConfig;
@@ -15,6 +16,9 @@ import dev.frostguard.engine.helper.TemplateSearchHelper.SearchConfig;
 final class PetAdventureLaunch {
 
     static final int STAMINA_PER_CHEST = 10;
+
+    /** Red hint line that replaces Start on the Select Pet overlay. */
+    static final AreaData SELECT_PET_HINT = AreaData.of(80, 980, 640, 1040);
 
     /**
      * The pet picker can finish opening well after the Select Pet tap: saved
@@ -47,6 +51,7 @@ final class PetAdventureLaunch {
         NOT_FOUND,
         NO_ATTEMPTS,
         INSUFFICIENT_POWER,
+        NO_FREE_PET,
         UNKNOWN
     }
 
@@ -83,7 +88,7 @@ final class PetAdventureLaunch {
 
         void info(String message);
 
-        /** OCR of the Select Pet power-requirement strip; empty when unavailable. */
+        /** OCR of the Select Pet hint strip; empty when unavailable. */
         String readPetPowerHint();
 
         default void back() {
@@ -199,9 +204,14 @@ final class PetAdventureLaunch {
         if (afterSelect.noAttempts()) {
             return Result.of(Outcome.NO_ATTEMPTS);
         }
-        if (PetAdventureDecisions.insufficientPetPower(host.readPetPowerHint())) {
+        String hint = host.readPetPowerHint();
+        if (PetAdventureDecisions.insufficientPetPower(hint)) {
             host.info("Pet Adventure blocked: insufficient pet power for " + chestTemplate);
             return Result.of(Outcome.INSUFFICIENT_POWER);
+        }
+        if (PetAdventureDecisions.petAdventuringElsewhere(hint)) {
+            host.info("No free pet for " + chestTemplate + ": " + hint.trim());
+            return Result.of(Outcome.NO_FREE_PET);
         }
         return Result.unknown(
                 "neither Start nor No Attempts was detected for " + chestTemplate, "start-status");

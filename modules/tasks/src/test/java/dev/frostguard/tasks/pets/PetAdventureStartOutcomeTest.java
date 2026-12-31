@@ -22,6 +22,13 @@ class PetAdventureStartOutcomeTest {
     }
 
     @Test
+    void waitsForRunningAdventuresWhenNoPetIsFree() {
+        LocalDateTime now = LocalDateTime.of(2026, 12, 28, 12, 0);
+
+        assertEquals(now.plusHours(2), PetAdventureChestRoutine.noFreePetRecheck(now));
+    }
+
+    @Test
     void treatsATimerUnderThePinAsAnOccupiedChest() {
         PointData chest = new PointData(180, 360);
         ImageSearchResultData timer = ImageSearchResultData.hit(175, 450, 95);

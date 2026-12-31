@@ -111,8 +111,11 @@ class CharacterSwitchHelperTest {
     void characterIdConfirmsTheAccountWhenTheNameIsMisread() {
         assertTrue(CharacterSwitchHelper.idsMatch("2388289376", "238828937"));
         assertTrue(CharacterSwitchHelper.idsMatch("ID: 238828937", "238828937"));
+        assertTrue(CharacterSwitchHelper.idsMatch("12388289376", "238828937"));
+        assertTrue(CharacterSwitchHelper.idsMatch("6238828937", "238828937"));
         assertFalse(CharacterSwitchHelper.idsMatch("230865030", "238828937"));
         assertFalse(CharacterSwitchHelper.idsMatch("238828937", "2388289376"));
+        assertFalse(CharacterSwitchHelper.idsMatch("99123882893788", "238828937"));
 
         var misreadName = new CharacterSwitchHelper.LiveCharacter("[REX]L!l M!ke", "2388289376");
         assertTrue(CharacterSwitchHelper.identityMatches(misreadName, "Lil Mike", "238828937"));

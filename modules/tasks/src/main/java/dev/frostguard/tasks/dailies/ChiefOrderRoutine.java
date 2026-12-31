@@ -10,6 +10,7 @@ import java.util.regex.Pattern;
 import dev.frostguard.api.configs.TemplatesEnum;
 import dev.frostguard.api.configs.TpDailyTaskEnum;
 import dev.frostguard.api.domain.AccountDescriptor;
+import dev.frostguard.api.domain.AreaData;
 import dev.frostguard.api.domain.ImageSearchResultData;
 import dev.frostguard.api.domain.OcrSettingsData;
 import dev.frostguard.api.domain.OcrSettingsData.TextLayout;
@@ -79,6 +80,13 @@ public ChiefOrderRoutine(AccountDescriptor profile, TpDailyTaskEnum tpTask, Chie
 	}
 
 @Override
+	protected boolean acceptsInjections() {
+		// The Alliance Help shortcut sits over the bottom-right book, so a queued
+		// help tap during the opening transition opens that book instead.
+		return false;
+	}
+
+@Override
 	protected void execute() {
 		logInfo(routineLogChiefOrderLine("Initiating Chief Order : " + chiefOrderType.getDescription() +
 				" (Cooldown: " + chiefOrderType.getCooldownHours() + " hours)"));
@@ -89,21 +97,35 @@ public ChiefOrderRoutine(AccountDescriptor profile, TpDailyTaskEnum tpTask, Chie
 		}
 
 		try {
-			OrderSelection selection = chooseOrderType();
-			if (selection == OrderSelection.NOT_ON_SHELF) {
-				skipUntilLevelCounterpartChanges();
-				return;
-			}
-			if (selection != OrderSelection.SELECTED) {
-				manageTaskFailure("Order type not available (likely on cooldown)");
-				return;
+			EnactResult result = EnactResult.WRONG_ORDER;
+			for (int attempt = 0; attempt < 2 && result == EnactResult.WRONG_ORDER; attempt++) {
+				if (attempt > 0) {
+					pressBack();
+				}
+				OrderSelection selection = chooseOrderType();
+				if (selection == OrderSelection.NOT_ON_SHELF) {
+					skipUntilLevelCounterpartChanges(shelfLevelNote());
+					return;
+				}
+				if (selection == OrderSelection.ABSENT_FROM_SHELF) {
+					skipUntilLevelCounterpartChanges(chiefOrderType.getDescription()
+							+ " is not on this shelf.");
+					return;
+				}
+				if (selection != OrderSelection.SELECTED) {
+					manageTaskFailure(chiefOrderType.getDescription()
+							+ " button not detected or currently on cooldown");
+					return;
+				}
+				result = enactOrderFlow();
 			}
 
-			switch (enactOrderFlow()) {
+			switch (result) {
 				case ENACTED -> queueNextRun();
 				case BLOCKED -> {
 					// The book was opened and left unused. The next check is already scheduled.
 				}
+				case WRONG_ORDER -> manageTaskFailure("A different order page opened twice");
 				case FAILED -> manageTaskFailure("Failed to enact order");
 			}
 		} finally {
@@ -223,6 +245,17 @@ private OrderSelection chooseOrderType() {
 		ImageSearchResultData orderButton = locateShelfIcon(chiefOrderType.getTemplate());
 
 		if (!orderButton.isFound()) {
+			String title = readDetailTitle();
+			if (ChiefOrderShelfNames.namesAnyOrder(title)) {
+				logInfo(routineLogChiefOrderLine("The '" + title.trim()
+						+ "' page was open instead of the shelf. Returning to the shelf."));
+				pressBack();
+				sleepTask(1500);
+				orderButton = locateShelfIcon(chiefOrderType.getTemplate());
+			}
+		}
+
+		if (!orderButton.isFound()) {
 			return resolveMissingIcon();
 		}
 
@@ -266,6 +299,19 @@ void openShelfBook(PointData point) {
 		tapNear(point);
 	}
 
+	private boolean reopenShelfBookIfStillVisible() {
+		for (int index = 0; index < SHELF_NAMEPLATES.length; index++) {
+			String caption = readShelfCaption(index);
+			if (ChiefOrderShelfNames.mentions(caption, chiefOrderType)) {
+				logInfo(routineLogChiefOrderLine(chiefOrderType.getDescription()
+						+ " book was still on the shelf. Opening it again."));
+				openShelfBook(bookTap(index));
+				return true;
+			}
+		}
+		return false;
+	}
+
 private ChiefOrderType levelCounterpart() {
 		return switch (chiefOrderType) {
 			case CRUNCH_TIME -> ChiefOrderType.URGENT_MOBILIZATION;
@@ -282,10 +328,14 @@ private OrderSelection resolveMissingIcon() {
 			return OrderSelection.NOT_ON_SHELF;
 		}
 		int ownSlot = -1;
+		int namedBooks = 0;
 		for (int index = 0; index < SHELF_NAMEPLATES.length; index++) {
 			String caption = readShelfCaption(index);
 			if (captionIsLevelCounterpart(caption, counterpart)) {
 				return OrderSelection.NOT_ON_SHELF;
+			}
+			if (ChiefOrderShelfNames.namesAnyOrder(caption)) {
+				namedBooks++;
 			}
 			if (ChiefOrderShelfNames.mentions(caption, chiefOrderType)) {
 				ownSlot = index;
@@ -299,8 +349,13 @@ private OrderSelection resolveMissingIcon() {
 			sleepTask(1500);
 			return OrderSelection.SELECTED;
 		}
-		logWarning(routineLogChiefOrderLine(chiefOrderType.getDescription() +
-				" button not detected or currently on cooldown"));
+		// A level-paired order is expected to be missing on one side of the upgrade.
+		// Other readable nameplates prove the shelf itself was open.
+		boolean levelPaired = counterpart != null
+				|| chiefOrderType == ChiefOrderType.DAWN_ALLIANCE_COMMENDATION;
+		if (levelPaired && namedBooks >= 2) {
+			return OrderSelection.ABSENT_FROM_SHELF;
+		}
 		return OrderSelection.UNAVAILABLE;
 	}
 
@@ -312,12 +367,12 @@ private boolean captionIsLevelCounterpart(String caption, ChiefOrderType counter
 				&& ChiefOrderShelfNames.mentionsFestivities(caption);
 	}
 
-private void skipUntilLevelCounterpartChanges() {
+private void skipUntilLevelCounterpartChanges(String note) {
 		pressBack();
 		sleepTask(1000);
 		LocalDateTime nextCheck = currentTime().plusHours(chiefOrderType.getCooldownHours());
 		reschedule(nextCheck);
-		logInfo(routineLogChiefOrderLine(shelfLevelNote()
+		logInfo(routineLogChiefOrderLine(note
 				+ " Order was not enacted. Next check at " + nextCheck));
 	}
 
@@ -348,6 +403,7 @@ private String levelCounterpartDescription() {
 private enum OrderSelection {
 		SELECTED,
 		NOT_ON_SHELF,
+		ABSENT_FROM_SHELF,
 		UNAVAILABLE
 	}
 
@@ -367,15 +423,40 @@ LocalDateTime currentTime() {
 		return LocalDateTime.now();
 	}
 
+static final AreaData DETAIL_TITLE = AreaData.of(215, 565, 505, 620);
+
+static final OcrSettingsData DETAIL_TITLE_TEXT = OcrSettingsData.builder()
+		.textLayout(TextLayout.TEXT_BLOCK)
+		.allowedGlyphs("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ ")
+		.build();
+
+String readDetailTitle() {
+		String text = stringHelper.attemptRecognition(
+				DETAIL_TITLE.topLeft(), DETAIL_TITLE.bottomRight(), 1, 0L, DETAIL_TITLE_TEXT,
+				Objects::nonNull, value -> value);
+		return text == null ? "" : text;
+	}
+
 private enum EnactResult {
 		ENACTED,
 		BLOCKED,
+		WRONG_ORDER,
 		FAILED
 	}
 
 private EnactResult enactOrderFlow() {
 		sleepTask(1500);
 
+		String title = readDetailTitle();
+		if (!ChiefOrderShelfNames.mentions(title, chiefOrderType) && reopenShelfBookIfStillVisible()) {
+			sleepTask(1500);
+			title = readDetailTitle();
+		}
+		if (ChiefOrderShelfNames.namesOtherOrder(title, chiefOrderType)) {
+			logInfo(routineLogChiefOrderLine("The '" + title.trim() + "' page opened instead of "
+					+ chiefOrderType.getDescription() + ". Leaving it unused."));
+			return EnactResult.WRONG_ORDER;
+		}
 
 		logInfo(routineLogChiefOrderLine("Scanning for Chief Order Enact button"));
 

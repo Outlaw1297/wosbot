@@ -68,6 +68,17 @@ class HealInfirmaryBusyFrameTest {
     }
 
     @Test
+    void recognizesABusyInfirmaryWhoseTitleTheButtonPresetGarbles() throws IOException {
+        BiFunction<AreaData, OcrSettingsData, String> ocr = reader("/city/heal-infirmary-busy-title-20261227.png");
+        String radial = HealTroopsRoutine.infirmaryRadialText(ocr);
+        String countdown = HealTroopsRoutine.busyCountdown(ocr);
+
+        assertTrue(radial.contains("Infirmary"), () -> "radial='" + radial + "'");
+        assertTrue(HealTroopsRoutine.isBusyInfirmaryEvidence(radial, countdown));
+        assertEquals(Duration.ofHours(1).plusMinutes(40).plusSeconds(22), TrainingCampBusyRead.fullClock(countdown));
+    }
+
+    @Test
     void researchCenterFinishAndSpeedupAreNotABusyInfirmary() throws IOException {
         BiFunction<AreaData, OcrSettingsData, String> ocr = reader(RESEARCH_CENTER_RADIAL);
         String radial = HealTroopsRoutine.infirmaryRadialText(ocr);

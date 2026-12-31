@@ -7,9 +7,11 @@ import dev.frostguard.api.configs.TpDailyTaskEnum;
 import dev.frostguard.api.domain.AccountDescriptor;
 import dev.frostguard.api.domain.AreaData;
 import dev.frostguard.api.domain.PointData;
+import dev.frostguard.engine.helper.OverviewPanel;
 import dev.frostguard.engine.nav.CommonOCRSettings;
 import dev.frostguard.engine.schedule.DelayedTask;
 import dev.frostguard.engine.schedule.LaunchPoint;
+import dev.frostguard.tasks.diagnostics.TaskControlSignals;
 import dev.frostguard.tasks.diagnostics.TaskDiagnosticSnapshots;
 import dev.frostguard.vision.ocr.OcrException;
 
@@ -52,23 +54,19 @@ public class EnlistmentRoutine extends DelayedTask {
 
     private MilitaryBuildingSchedule.VisitOutcome visitEnlistmentOffice() {
         if (!navigationHelper.centerOnResearchCenter()) {
-            logWarning("Enlistment could not reach Research Center.");
-            capture("research-center-miss");
+            warnWithCapture("Enlistment could not reach Research Center.", "research-center-miss");
             return MilitaryBuildingSchedule.VisitOutcome.UNKNOWN;
         }
 
-        // Wait for the sidebar camera flight to finish centering Research Center before tapping Enlistment Office.
-        sleepTask(CAMERA_MOVE_SETTLE_MS);
-
-        tapInside(ENLISTMENT_OFFICE_TAP);
-        sleepTask(BUILDING_SETTLE_MS);
-
-        String available = readOcr(AVAILABLE_COUNT_OCR);
+        String available = openEnlistmentOffice();
         if (available == null || available.isBlank()) {
-            // First tap can be absorbed dismissing the Research Center selection/Speedup hand.
-            tapInside(ENLISTMENT_OFFICE_TAP);
-            sleepTask(BUILDING_SETTLE_MS);
-            available = readOcr(AVAILABLE_COUNT_OCR);
+            // The office tap can throw the camera far from Research Center.
+            logInfo("Enlistment Office did not open; recentering on Research Center for one retry.");
+            OverviewPanel.closeIfOpen(emuManager, EMULATOR_NUMBER);
+            navigationHelper.ensureCorrectScreenLocation(LaunchPoint.HOME, this::checkPreemption);
+            if (navigationHelper.centerOnResearchCenter()) {
+                available = openEnlistmentOffice();
+            }
         }
         if (MilitaryBuildingSchedule.startsWithZero(available)) {
             logInfo("Enlistment found nobody to enlist (OCR '" + safe(available) + "').");
@@ -77,8 +75,7 @@ public class EnlistmentRoutine extends DelayedTask {
             return MilitaryBuildingSchedule.VisitOutcome.IDLE;
         }
         if (available == null || available.isBlank()) {
-            logWarning("Enlistment available-count OCR was unreadable.");
-            capture("available-count-unreadable");
+            warnWithCapture("Enlistment available-count OCR was unreadable.", "available-count-unreadable");
             pressBack();
             sleepTask(ACTION_SETTLE_MS);
             return MilitaryBuildingSchedule.VisitOutcome.UNKNOWN;
@@ -113,6 +110,24 @@ public class EnlistmentRoutine extends DelayedTask {
         return MilitaryBuildingSchedule.VisitOutcome.ACTION_DISPATCHED;
     }
 
+    private String openEnlistmentOffice() {
+        // Wait for the sidebar camera flight to finish centering Research Center before tapping Enlistment Office.
+        sleepTask(CAMERA_MOVE_SETTLE_MS);
+        OverviewPanel.closeIfOpen(emuManager, EMULATOR_NUMBER);
+
+        tapInside(ENLISTMENT_OFFICE_TAP);
+        sleepTask(BUILDING_SETTLE_MS);
+
+        String available = readOcr(AVAILABLE_COUNT_OCR);
+        if (available == null || available.isBlank()) {
+            // First tap can be absorbed dismissing the Research Center selection/Speedup hand.
+            tapInside(ENLISTMENT_OFFICE_TAP);
+            sleepTask(BUILDING_SETTLE_MS);
+            available = readOcr(AVAILABLE_COUNT_OCR);
+        }
+        return available;
+    }
+
     private void finish(MilitaryBuildingSchedule.VisitOutcome outcome) {
         int interval = intConfig(ConfigurationKeyEnum.ENLISTMENT_INTERVAL_MINUTES_INT, DEFAULT_INTERVAL_MINUTES);
         int idleHours = intConfig(ConfigurationKeyEnum.ENLISTMENT_IDLE_HOURS_INT, DEFAULT_IDLE_HOURS);
@@ -142,18 +157,17 @@ public class EnlistmentRoutine extends DelayedTask {
                     CommonOCRSettings.STARTUP_EXIT_HINT_SETTINGS,
                     false);
         } catch (OcrException | java.io.IOException | RuntimeException exception) {
+            TaskControlSignals.rethrowControlSignal(exception);
             logDebug("Enlistment OCR unavailable: " + exception.getMessage());
             return "";
         }
     }
 
-    private void capture(String situation) {
+    private void warnWithCapture(String message, String situation) {
         String snapshot = TaskDiagnosticSnapshots.capture(
                 emuManager, EMULATOR_NUMBER, "enlistment", situation,
                 emuManager.peekLastFrame(EMULATOR_NUMBER), profile);
-        if (!snapshot.isBlank()) {
-            logWarning("Enlistment diagnostic: " + snapshot);
-        }
+        logWarning(snapshot.isBlank() ? message : message + " " + snapshot);
     }
 
     private static String safe(String text) {

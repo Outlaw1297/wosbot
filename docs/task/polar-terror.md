@@ -11,8 +11,8 @@ layout on accounts without Expert Bonus. If that position has no count, the Expe
 tried for this read without saving a layout. Operators can set `Exists` or `Missing` when the Expert
 lifecycle is known.
 
-The Polar Terror tab on the world search strip is confirmed by its selection brackets before the level
-is set. An ignored tap left the Beasts tab selected, and its Reward Details has no Special Rewards.
+A world-map object popup is closed before the search panel is opened. The Polar Terror tab on the world search strip is confirmed by its selection brackets before the level
+is set. Some profiles cannot select level 1; if the selector stops while moving down, the hunt uses that lowest selectable level. An ignored tap left the Beasts tab selected, and its Reward Details has no Special Rewards.
 
 In Special Rewards mode, the first successful count read becomes an in-memory budget for that task visit.
 Each confirmed rally consumes one unit; failed, cancelled, and contested attempts do not. A zero budget
@@ -31,3 +31,5 @@ queue changes nothing.
 While rallies are out, the next visit is at most 45 seconds away when this is the only enabled profile.
 With several enabled profiles the predicted return is kept, because each extra visit costs an account
 switch.
+
+The world search panel covers the City/World toggle. If that toggle is still visible after the search button tap, the button is tapped once more. A panel that stays closed is not swiped, because the strip swipes would drag the world map.

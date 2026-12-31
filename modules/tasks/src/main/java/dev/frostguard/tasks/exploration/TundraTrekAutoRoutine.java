@@ -273,7 +273,7 @@ public class TundraTrekAutoRoutine extends DelayedTask {
         logInfo("Selecting Idle");
         tapNear(IDLE_LABEL);
         sleepTask(1_000);
-        if (!idleDialogVisible()) {
+        if (!waitForIdleDialog()) {
             logInfo("Idle did not open a confirm dialog.");
             return false;
         }
@@ -351,6 +351,18 @@ public class TundraTrekAutoRoutine extends DelayedTask {
         boolean matched = text.contains(expected);
         logInfo("Trek control OCR '" + text + "' expected " + expected + " matched=" + matched);
         return matched;
+    }
+
+    private boolean waitForIdleDialog() {
+        for (int attempt = 1; attempt <= 3; attempt++) {
+            if (idleDialogVisible()) {
+                return true;
+            }
+            if (attempt < 3) {
+                sleepTask(700);
+            }
+        }
+        return false;
     }
 
     private boolean idleDialogVisible() {

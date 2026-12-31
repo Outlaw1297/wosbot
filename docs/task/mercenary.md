@@ -12,3 +12,8 @@ Soon" with a countdown and no hunt controls. The label is read first, because a
 running event shows its remaining time in the same format. The next visit is one
 minute after the countdown. A countdown that cannot be read stays a five-minute
 retry with a `start-countdown` frame. Evidence: five frames of 2026-12-24/25.
+
+After the last level, the hunt controls are replaced by "Challenge at
+Difficulty ... completed". That text confirms completion, and the next visit is
+the next UTC daily reset. Evidence: six frames of 2026-12-28. Any other screen
+without hunt controls stays a five-minute retry with a `hunt-controls` frame.

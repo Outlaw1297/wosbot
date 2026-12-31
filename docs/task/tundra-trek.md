@@ -31,3 +31,14 @@ stays on the trek screen, and the top `remaining/100` counter is what marks
 completion. When Idle and Auto are both unavailable after the trek screen opens,
 park for six hours with an `idle-auto-unavailable` snapshot instead of a
 ten-minute hammer.
+
+## Trek Supplies
+
+Free Trek Supplies refresh at 08:00 and 20:00 UTC. The Daily row's green check
+opens the trek screen, and the supply counter at the top opens the Claim For
+Free panel. With Hide after mission completion on, a claimed row disappears
+until the next refresh, so a completed scan without the row waits for that
+refresh. The sidebar sometimes closes without leaving the map; the supply
+counter position is the gem balance there, so the row is opened once more
+instead. An unreadable countdown falls back to the next refresh only when the
+panel shows Next Supply and no Claim button.

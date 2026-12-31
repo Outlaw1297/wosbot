@@ -58,18 +58,26 @@ final class PetAdventureDecisions {
      * Live frames read lines such as "300,000 Pet Power required! Current: 60,480".
      */
     static boolean insufficientPetPower(String ocrText) {
-        if (ocrText == null || ocrText.isBlank()) {
-            return false;
-        }
-        String normalized = ocrText.toLowerCase(Locale.ROOT)
-                .replaceAll("[^a-z0-9]+", " ")
-                .trim()
-                .replaceAll("\\s+", " ");
         // Tile overlays often wrap as "Insufficien" / "t Power".
-        String compact = normalized.replace(" ", "");
-        return normalized.contains("pet power required")
-                || normalized.contains("insufficient power")
-                || compact.contains("insufficientpower")
+        String compact = compact(ocrText);
+        return compact.contains("insufficientpower")
                 || compact.contains("petpowerrequired");
+    }
+
+    /**
+     * Select Pet overlay when the picker has no free pet to offer. The picker
+     * opens on a busy pet and shows "This pet is adventuring elsewhere."
+     */
+    static boolean petAdventuringElsewhere(String ocrText) {
+        String compact = compact(ocrText);
+        return compact.contains("adventuringelsewhere")
+                || compact.contains("petisadventuring");
+    }
+
+    private static String compact(String ocrText) {
+        if (ocrText == null) {
+            return "";
+        }
+        return ocrText.toLowerCase(Locale.ROOT).replaceAll("[^a-z0-9]+", "");
     }
 }

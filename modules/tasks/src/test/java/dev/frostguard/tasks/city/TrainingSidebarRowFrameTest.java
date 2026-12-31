@@ -25,7 +25,6 @@ import dev.frostguard.api.domain.PointData;
 import dev.frostguard.api.domain.RawImageData;
 import dev.frostguard.engine.nav.LeftMenuTextSettings;
 import dev.frostguard.engine.nav.SidebarDestination;
-import dev.frostguard.vision.convert.GameTimeUtils;
 import dev.frostguard.vision.match.OpenCvPatternLocator;
 import dev.frostguard.vision.ocr.OcrEngine;
 import dev.frostguard.vision.ocr.OcrException;
@@ -42,6 +41,7 @@ class TrainingSidebarRowFrameTest {
     private static final String SCROLLED = "/city/training-sidebar-scrolled-20261215.png";
     private static final String TIMERS_ONLY = "/city/training-sidebar-timers-20261209.png";
     private static final String LANCER_UPGRADING = "/city/training-sidebar-lancer-upgrading-20261216.png";
+    private static final String MISSING_COLON = "/city/training-sidebar-missing-colon-20261220.png";
 
     @BeforeAll
     static void loadOpenCv() throws IOException {
@@ -85,6 +85,30 @@ class TrainingSidebarRowFrameTest {
                 timer(frame, rowText(png, SidebarDestination.INFANTRY_CAMP)));
         assertEquals(Duration.ofHours(3).plusMinutes(51).plusSeconds(52),
                 timer(frame, rowText(png, SidebarDestination.MARKSMAN_CAMP)));
+    }
+
+    @Test
+    void readsACampTimerWhoseProgressBarHidesOneColon() throws IOException, OcrException {
+        byte[] png = bytes(MISSING_COLON);
+        RawImageData frame = rgbaFrame(png);
+
+        AreaData marksman = rowText(png, SidebarDestination.MARKSMAN_CAMP);
+        String text = OcrEngine.recognizeText(
+                frame, marksman.topLeft(), marksman.bottomRight(), LeftMenuTextSettings.WHITE_DURATION);
+        assertEquals("05:4422", text.trim());
+        assertEquals(Duration.ofHours(5).plusMinutes(44).plusSeconds(22), TrainingSidebarRow.timer(text));
+        assertEquals(Duration.ofHours(5).plusMinutes(43).plusSeconds(12),
+                timer(frame, rowText(png, SidebarDestination.LANCER_CAMP)));
+    }
+
+    @Test
+    void idleCampRowHasNoTimer() throws IOException, OcrException {
+        byte[] png = bytes(MISSING_COLON);
+        AreaData infantry = rowText(png, SidebarDestination.INFANTRY_CAMP);
+        String text = OcrEngine.recognizeText(rgbaFrame(png), infantry.topLeft(), infantry.bottomRight(),
+                LeftMenuTextSettings.WHITE_DURATION);
+
+        assertNull(TrainingSidebarRow.timer(text), () -> "Idle row read as a timer: '" + text + "'");
     }
 
     @Test
@@ -132,8 +156,9 @@ class TrainingSidebarRowFrameTest {
     private static Duration timer(RawImageData frame, AreaData row) throws OcrException {
         String text = OcrEngine.recognizeText(
                 frame, row.topLeft(), row.bottomRight(), LeftMenuTextSettings.WHITE_DURATION);
-        assertTrue(GameTimeUtils.isAcceptedFormat(text), () -> "Timer not accepted: '" + text + "'");
-        return GameTimeUtils.parseDuration(text);
+        Duration remaining = TrainingSidebarRow.timer(text);
+        assertNotNull(remaining, () -> "Timer not accepted: '" + text + "'");
+        return remaining;
     }
 
     private static AreaData rowText(byte[] png, SidebarDestination camp) {

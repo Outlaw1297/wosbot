@@ -1704,7 +1704,7 @@ public class InitializeRoutine extends DelayedTask {
 			if (!searchForHomeScreen()) {
 				// Welcome back can cover home after it was already found. The wait
 				// below dismisses that dialog. A warning here would pause before Confirm.
-				logRetryableWarning("Home screen not visible before character verify attempt "
+				logInfo("Home screen not visible before character verify attempt "
 						+ attempt + "/" + StartupRecoveryPolicy.CHARACTER_VERIFY_ATTEMPTS
 						+ ". Checking startup dialogs before retrying.");
 				if (!waitForHomeScreen()) {

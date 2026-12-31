@@ -45,6 +45,7 @@ public class DailyLabyrinthRoutine extends DelayedTask {
     private static final int DUNGEON_OPEN_DELAY = 1500;
     private static final int STAGE_POLL_MS = 1000;
     private static final int STAGE_OPEN_BUDGET_MS = 8000;
+    private static final int NAMEPLATE_RETAP_AFTER_MS = 2000;
     private static final int BATTLE_COMPLETION_DELAY = 3000;
     private static final int DEPLOY_PAGE_POLLS = 6;
     private static final int DEPLOY_PAGE_POLL_MS = 500;
@@ -138,15 +139,19 @@ public class DailyLabyrinthRoutine extends DelayedTask {
             }
             visited.add(next);
             logInfo("Opening an open labyrinth area at (" + next.getX() + ", " + next.getY() + ").");
-            tapAround(next);
+            tapNameplate(next);
             sleepTask(DUNGEON_OPEN_DELAY);
             challengeAttempted = false;
-            if (waitForOpenedStage()) {
+            if (waitForOpenedStage(next)) {
                 completed++;
             } else {
                 if (!challengeAttempted) {
                     rememberFailure(TaskDiagnosticSnapshots.capture(
                             emuManager, EMULATOR_NUMBER, "labyrinth", "stage-controls-missing", profile));
+                    if (nameplateStillShown(next) != null) {
+                        logInfo("That labyrinth area did not open; " + failureSnapshot + ".");
+                        continue;
+                    }
                     logInfo("That labyrinth area has no challenge ready; " + failureSnapshot + ".");
                 } else {
                     logInfo("That labyrinth area's challenge did not finish.");
@@ -178,24 +183,31 @@ public class DailyLabyrinthRoutine extends DelayedTask {
         return null;
     }
 
-    private List<PointData> openDungeons() {
+    List<PointData> openDungeons() {
         RawImageData frame = emuManager.captureScreen(EMULATOR_NUMBER);
         return LabyrinthOverview.openDungeons(ImageConverter.toBufferedImage(frame));
     }
 
     static PointData unvisited(List<PointData> open, List<PointData> visited) {
         for (PointData dungeon : open) {
-            boolean seen = false;
-            for (PointData previous : visited) {
-                int dx = previous.getX() - dungeon.getX();
-                int dy = previous.getY() - dungeon.getY();
-                if (dx * dx + dy * dy < 80 * 80) {
-                    seen = true;
-                    break;
-                }
-            }
-            if (!seen) {
+            if (visited.stream().noneMatch(previous -> sameDungeon(previous, dungeon))) {
                 return dungeon;
+            }
+        }
+        return null;
+    }
+
+    private static boolean sameDungeon(PointData first, PointData second) {
+        int dx = first.getX() - second.getX();
+        int dy = first.getY() - second.getY();
+        return dx * dx + dy * dy < 80 * 80;
+    }
+
+    /** The nameplate when the overview still shows it, otherwise null. */
+    private PointData nameplateStillShown(PointData dungeon) {
+        for (PointData open : openDungeons()) {
+            if (sameDungeon(open, dungeon)) {
+                return open;
             }
         }
         return null;
@@ -206,9 +218,10 @@ public class DailyLabyrinthRoutine extends DelayedTask {
      * several seconds. One search after the short open delay reports the stage
      * as missing while it is still arriving.
      */
-    boolean waitForOpenedStage() {
+    boolean waitForOpenedStage(PointData dungeon) {
         int waited = 0;
         boolean announced = false;
+        boolean retapChecked = false;
         while (true) {
             if (stageControlsVisible()) {
                 return true;
@@ -216,6 +229,16 @@ public class DailyLabyrinthRoutine extends DelayedTask {
             // A challenge that started and failed is not retried within the same visit.
             if (challengeAttempted || waited >= STAGE_OPEN_BUDGET_MS) {
                 return false;
+            }
+            if (!retapChecked && waited >= NAMEPLATE_RETAP_AFTER_MS) {
+                retapChecked = true;
+                // The first tap is sometimes ignored and the overview stays up.
+                PointData nameplate = nameplateStillShown(dungeon);
+                if (nameplate != null) {
+                    logInfo("The Labyrinth overview is still shown. Tapping the area again at ("
+                            + nameplate.getX() + ", " + nameplate.getY() + ").");
+                    tapNameplate(nameplate);
+                }
             }
             if (!announced) {
                 logInfo("The labyrinth stage is not ready yet. Waiting for the challenge controls.");
@@ -256,6 +279,10 @@ public class DailyLabyrinthRoutine extends DelayedTask {
         logInfo("Claiming labyrinth raid rewards at (" + claim.getX() + ", " + claim.getY() + ").");
         tapAround(claim);
         sleepTask(MENU_NAVIGATION_DELAY);
+    }
+
+    void tapNameplate(PointData point) {
+        tapAround(point);
     }
 
     private void tapAround(PointData point) {
@@ -447,7 +474,7 @@ public class DailyLabyrinthRoutine extends DelayedTask {
         if (!evidence.present()) {
             return true;
         }
-        String seen = "body='" + evidence.body() + "' left='" + evidence.left() + "' right='" + evidence.right() + "'";
+        String seen = evidence.describe();
         if (!evidence.accepted()) {
             String snapshot = TaskDiagnosticSnapshots.capture(frame, "labyrinth", "deploy-confirmation-unknown", profile);
             rememberFailure(snapshot);
@@ -458,8 +485,16 @@ public class DailyLabyrinthRoutine extends DelayedTask {
             return false;
         }
         logInfo("Confirming the Labyrinth deployment prompt (" + seen + ").");
-        tapInside(CommonGameAreas.CONFIRMATION_DIALOG_RIGHT_LABEL);
+        tapInside(evidence.confirm());
         sleepTask(BATTLE_COMPLETION_DELAY);
+        if (LabyrinthDeployConfirmation.inspect(emuManager.captureScreen(EMULATOR_NUMBER)).present()) {
+            warnWithSnapshot("deploy-confirmation-unchanged",
+                    "Labyrinth deployment Confirmation stayed open after its confirm tap; "
+                            + "area is not counted as completed");
+            pressBack();
+            sleepTask(MENU_NAVIGATION_DELAY);
+            return false;
+        }
         if (!confirmDeployLeft()) {
             warnWithSnapshot("deploy-unchanged",
                     "Labyrinth Deploy page returned after its Confirmation; area is not counted as completed");

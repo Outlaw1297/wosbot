@@ -74,8 +74,8 @@ private final CityUpgradeDiagnostics diagnostics = new CityUpgradeDiagnostics();
     diagnostics.bindProfile(profile);
 }
 
-/** Set when Obtain more shows grey Replenish All; parks instead of unresolved failure. */
-private boolean resourceShortfallParked;
+/** Set when missing resources cannot be covered; parks instead of unresolved failure. */
+private String resourceShortfall;
 
 /** Whether the current building action opened from the furnace panel. */
 private boolean furnaceEntry;
@@ -168,11 +168,7 @@ private void executeQueues() {
                     QueueHandlingResult handlingResult = handleQueue(result);
 
                     if (handlingResult.resourceShortfallPark() != null) {
-                        LocalDateTime parkUntil = handlingResult.resourceShortfallPark();
-                        logWarning(routineLogUpgradeBuildingsLine(
-                                "Obtain more shows grey Replenish All. Not spending gems. Next city upgrade at "
-                                        + parkUntil + "."));
-                        this.reschedule(parkUntil);
+                        parkForResourceShortfall(handlingResult.resourceShortfallPark(), resourceShortfall);
                         recoverLocation(LaunchPoint.HOME);
                         marchHelper.closeLeftMenu();
                         return;
@@ -236,6 +232,12 @@ private void executeQueues() {
             }
             deferBasedOnBusyQueues(queueResults);
         }
+    }
+
+void parkForResourceShortfall(LocalDateTime parkUntil, String reason) {
+        this.reschedule(parkUntil);
+        logInfo(routineLogUpgradeBuildingsLine("Not enough resources for the upgrade. Next city upgrade at "
+                + parkUntil + "; " + reason));
     }
 
 @Override
@@ -349,7 +351,7 @@ RepeatedResourceReplenishmentFlow.Result replenishMissingResources() {
     }
 
 private RefillOutcome refillResourcesIfNeededFlow() {
-        resourceShortfallParked = false;
+        resourceShortfall = null;
         var result = replenishMissingResources();
 
         if (result.ready()) {
@@ -361,17 +363,11 @@ private RefillOutcome refillResourcesIfNeededFlow() {
         }
 
         if (result.resourceShortfall()) {
-            resourceShortfallParked = true;
-            retainDiagnostic("resources-shortfall-parked", true);
-            if (result.outcome() == RepeatedResourceReplenishmentFlow.Outcome.REPLENISH_UNAVAILABLE) {
-                logInfo(routineLogUpgradeBuildingsLine(
-                        "Obtain more has no Replenish All control (non-bag currency such as Fire Crystals); "
-                                + "parking upgrade instead of retrying every 5 minutes."));
-            } else {
-                logWarning(routineLogUpgradeBuildingsLine(
-                        "Replenish All is grey on Obtain more. Owned items cannot cover the shortfall; "
-                                + "gem purchases were not used."));
-            }
+            String snapshot = retainDiagnostic("resources-shortfall-parked", true);
+            String reason = result.outcome() == RepeatedResourceReplenishmentFlow.Outcome.REPLENISH_UNAVAILABLE
+                    ? "Obtain more has no Replenish All control (non-bag currency such as Fire Crystals)"
+                    : "Replenish All is grey on Obtain more, so owned items cannot cover it; gems were not spent";
+            resourceShortfall = reason + "; " + snapshot;
             pressBack();
             sleepTask(500);
             return RefillOutcome.RESOURCE_SHORTFALL;
@@ -764,6 +760,19 @@ private FailureReason confirmDetectedBuildingUpgrade() {
                         diagnostics.decision(frame, "confirmation=" + action + "; home=" + home);
                         return action.isFound() || !home.isFound();
                     }
+
+                    @Override
+                    public boolean dismissSaleOffer() {
+                        checkPreemption();
+                        if (!UpgradeConfirmationEvidence.isSaleOffer(emuManager.captureScreen(EMULATOR_NUMBER))) {
+                            return false;
+                        }
+                        logInfo(routineLogUpgradeBuildingsLine(
+                                "A sale offer opened after the upgrade; closing it without purchasing"));
+                        pressBack();
+                        sleepTask(500);
+                        return true;
+                    }
                 }, BUILDING_CONTROL_CHECKS);
         if (outcome == BuildingUpgradeConfirmationFlow.Outcome.CONFIRMED) {
             logInfo(routineLogUpgradeBuildingsLine("Building upgrade confirmed; Home anchor returned"));
@@ -1001,7 +1010,9 @@ private List<UpgradeBuildingsRoutine.QueueReadout> inspectAllQueues() {
                 results.add(result);
 
 
-                logQueueStateFlow(queueIndex, state);
+                if (state.status != UpgradeBuildingsRoutine.QueueMood.UNKNOWN) {
+                    logQueueStateFlow(queueIndex, state);
+                }
 
                 queueIndex++;
             }
@@ -1015,7 +1026,7 @@ private List<UpgradeBuildingsRoutine.QueueReadout> inspectAllQueues() {
                 logInfo(routineLogUpgradeBuildingsLine("Detected " + unknownResults.size()
                         + " queue(s) with UNKNOWN status. Retrying with a new screenshot."));
 
-
+                sleepTask(BuildingQueueTimer.REREAD_DELAY_MS);
                 emuManager.captureScreen(EMULATOR_NUMBER);
 
 
@@ -1089,7 +1100,8 @@ private QueueHandlingResult handleQueue(QueueReadout queueResult) {
                 if (result.failure() == null) {
                     logInfo(routineLogUpgradeBuildingsLine("Recommended building handled; queue="
                             + queueResult.queueNumber() + "; attempt=" + number
-                            + "; outcome=" + (result.result().blocker() == null ? "construction-attempted" : "production-blocked")));
+                            + "; outcome=" + (result.result().resourceShortfallPark() != null ? "resource-shortfall"
+                                    : result.result().blocker() == null ? "construction-attempted" : "production-blocked")));
                 }
                 return result;
             }
@@ -1146,11 +1158,8 @@ private Attempt<QueueHandlingResult> handleQueueAttempt(QueueReadout queueResult
 
         diagnostics.stage("recognize-build-control");
         if (hasUnmetBuildRequirements()) {
-            resourceShortfallParked = true;
-            retainDiagnostic("build-requirements-unmet", true);
-            logInfo(routineLogUpgradeBuildingsLine(
-                    "Opened building shows unmet Build requirements (Obtain links present); "
-                            + "parking instead of retrying CONTROL_NOT_RECOGNIZED."));
+            resourceShortfall = "Opened building shows unmet Build requirements (Obtain links present); "
+                    + retainDiagnostic("build-requirements-unmet", true);
             pressBack();
             sleepTask(500);
             return buildingAttempt(FailureReason.RESOURCES_NOT_OBTAINED, queueResult.queueNumber());
@@ -1303,7 +1312,7 @@ private Attempt<QueueHandlingResult> buildingAttempt(FailureReason failure, int 
             return Attempt.completed(QueueHandlingResult.productionBlocked(new ProductionBlocker(
                     Set.of(), queueNumber, CityUpgradeSchedule.prerequisiteRetry(LocalDateTime.now()))));
         }
-        if (failure == FailureReason.RESOURCES_NOT_OBTAINED && resourceShortfallParked) {
+        if (failure == FailureReason.RESOURCES_NOT_OBTAINED && resourceShortfall != null) {
             return Attempt.completed(QueueHandlingResult.resourceShortfall(
                     CityUpgradeSchedule.resourceShortfallPark(LocalDateTime.now())));
         }
@@ -1327,7 +1336,7 @@ private void recoverLocation(LaunchPoint target) {
         logInfo(routineLogUpgradeBuildingsLine("Recovery confirmed; target=" + target + "; reached=" + reached));
     }
 
-private void retainDiagnostic(String type, boolean retryable) {
+private String retainDiagnostic(String type, boolean retryable) {
         checkPreemption();
         String snapshot = diagnostics.retain(DiagnosticSnapshotStore::forCurrentWorkspace,
                 () -> emuManager.captureScreen(EMULATOR_NUMBER), type);
@@ -1338,5 +1347,6 @@ private void retainDiagnostic(String type, boolean retryable) {
         } else {
             logWarning(message);
         }
+        return snapshot;
     }
 }

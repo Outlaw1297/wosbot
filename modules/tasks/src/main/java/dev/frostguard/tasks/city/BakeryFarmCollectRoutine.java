@@ -4,7 +4,9 @@ import dev.frostguard.api.configs.ConfigurationKeyEnum;
 import dev.frostguard.api.configs.TpDailyTaskEnum;
 import dev.frostguard.api.domain.AccountDescriptor;
 import dev.frostguard.api.domain.ImageSearchResultData;
+import dev.frostguard.api.domain.PointData;
 import dev.frostguard.engine.helper.BuildingRewardDetector;
+import dev.frostguard.engine.helper.FarmCityView;
 import dev.frostguard.engine.helper.NavigationHelper.BuildingDestination;
 import dev.frostguard.engine.nav.CommonGameAreas;
 import dev.frostguard.engine.schedule.DelayedTask;
@@ -203,15 +205,16 @@ public class BakeryFarmCollectRoutine extends DelayedTask {
                 return BakeryFarmCollectFlow.TargetResult.failed(BakeryFarmCollectFlow.FailureReason.TIMEOUT);
             }
             boolean requireFarmEntry = destination != BuildingDestination.FARM || farmExpected;
-            if (!navigationHelper.navigateToBuilding(destination, requireFarmEntry)) {
+            PointData farmAnchor = destination == BuildingDestination.FARM
+                    ? navigationHelper.panToFarmFromBakery() : null;
+            if (farmAnchor == null && !navigationHelper.navigateToBuilding(destination, requireFarmEntry)) {
                 return BakeryFarmCollectFlow.TargetResult.failed(BakeryFarmCollectFlow.FailureReason.NAVIGATION);
             }
             if (timedOut()) {
                 return BakeryFarmCollectFlow.TargetResult.failed(BakeryFarmCollectFlow.FailureReason.TIMEOUT);
             }
 
-            ImageSearchResultData reward = BuildingRewardDetector.detect(destination,
-                    templateSearchHelper::locatePattern);
+            ImageSearchResultData reward = detectReward(destination, farmAnchor);
             if (reward == null) {
                 return BakeryFarmCollectFlow.TargetResult.failed(BakeryFarmCollectFlow.FailureReason.DETECTION);
             }
@@ -227,8 +230,7 @@ public class BakeryFarmCollectRoutine extends DelayedTask {
             if (timedOut()) {
                 return BakeryFarmCollectFlow.TargetResult.failed(BakeryFarmCollectFlow.FailureReason.TIMEOUT);
             }
-            ImageSearchResultData afterClaim = BuildingRewardDetector.detect(destination,
-                    templateSearchHelper::locatePattern);
+            ImageSearchResultData afterClaim = detectReward(destination, farmAnchor);
             if (afterClaim == null) {
                 return BakeryFarmCollectFlow.TargetResult.failed(BakeryFarmCollectFlow.FailureReason.DETECTION);
             }
@@ -240,6 +242,12 @@ public class BakeryFarmCollectRoutine extends DelayedTask {
             sleepTask(REWARD_OVERLAY_EXIT_SETTLE_MS);
             logInfo(destination.displayName() + " reward icon disappeared after the collection tap.");
             return BakeryFarmCollectFlow.TargetResult.confirmed();
+        }
+
+        private ImageSearchResultData detectReward(BuildingDestination destination, PointData farmAnchor) {
+            return farmAnchor != null
+                    ? FarmCityView.detectReward(farmAnchor, templateSearchHelper::locatePattern)
+                    : BuildingRewardDetector.detect(destination, templateSearchHelper::locatePattern);
         }
     }
 }

@@ -781,16 +781,37 @@ private String failureSnapshotType(RallyLaunchOutcome outcome) {
         return "hunt-" + outcome.name().toLowerCase(Locale.ROOT).replace('_', '-');
     }
 
+private void dismissWorldMapPopupIfPresent() {
+        String text = stringHelper.attemptRecognition(
+                CommonGameAreas.WORLD_MAP_POPUP_ACTION.topLeft(),
+                CommonGameAreas.WORLD_MAP_POPUP_ACTION.bottomRight(),
+                1, 0L, CommonOCRSettings.SURVIVOR_STATUS_BUILDING_NAME_SETTINGS,
+                value -> value != null, value -> value);
+        if (text == null) {
+            return;
+        }
+        String lower = text.toLowerCase(Locale.ROOT);
+        if (lower.contains("occupy") || lower.contains("occupied") || lower.contains("teleport")
+                || lower.contains("gather")) {
+            logInfo(routineLogPolarTerrorHuntingLine("Closing a world-map popup before opening search"));
+            pressBack();
+            sleepTask(500);
+        }
+    }
+
 private boolean openUpPolarsMenu(int polarLevel) {
 
         boolean tabSelected = false;
         for (int attempt = 1; attempt <= 2 && !tabSelected; attempt++) {
             navigationHelper.ensureCorrectScreenLocation(getRequiredStartLocation());
+            dismissWorldMapPopupIfPresent();
             logInfo(routineLogPolarTerrorHuntingLine(String.format(
                     "Search panel attempt %d/2: opening world search area", attempt)));
-            navigationHelper.collapseExpandedMarchPanelIfPresent();
-            tapInside(new PointData(25, 850), new PointData(67, 898));
-            sleepTask(2000);
+            if (!navigationHelper.openWorldSearchPanel()) {
+                logInfo(routineLogPolarTerrorHuntingLine(String.format(
+                        "Search panel attempt %d/2: the world search panel stayed closed", attempt)));
+                continue;
+            }
 
             ImageSearchResultData polarTerror = seekPolarTerrorTab();
             tabSelected = polarTerror.isFound() && selectPolarTerrorTab(polarTerror);
@@ -1016,6 +1037,13 @@ private boolean selectPolarLevel(int polarLevel) {
                 return false;
             }
             if (updatedLevel.equals(currentLevel)) {
+                if (polarLevel < currentLevel) {
+                    logInfo(routineLogPolarTerrorHuntingLine(String.format(
+                            "Level selector: lowest selectable level is %d; hunting there instead of %d",
+                            currentLevel, polarLevel)));
+                    polarTerrorLevel = currentLevel;
+                    return true;
+                }
                 logWarning(routineLogPolarTerrorHuntingLine(String.format(
                         "Level selector: stuck at %d while aiming for %d; this profile cannot select that level",
                         currentLevel, polarLevel)));

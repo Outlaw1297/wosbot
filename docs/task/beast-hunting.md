@@ -11,3 +11,6 @@ taps once more if they do not, and otherwise skips the attack.
 The beast popup can open above or below its target. Frostguard taps the
 recognized Attack button, falls back to the upper popup position when it is
 not recognized, and taps once more if Attack is still visible.
+
+If Deploy is still absent after that, the visit warns once and retries in five
+minutes without reading the deployment values.

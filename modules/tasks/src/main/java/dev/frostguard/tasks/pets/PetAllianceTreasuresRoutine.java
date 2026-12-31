@@ -207,6 +207,12 @@ public class PetAllianceTreasuresRoutine extends DelayedTask {
 					returnToMap();
 					return;
 				}
+				case NO_FREE_PET -> {
+					logInfo("Every available pet is already adventuring after starting " + started
+							+ ". Alliance treasure claim will still be checked.");
+					returnToMap();
+					return;
+				}
 				case UNKNOWN -> {
 					logRetryableWarning("Pet adventure start was not confirmed: " + result.reason()
 							+ ". Alliance treasure claim will still be checked.");
@@ -278,8 +284,8 @@ public class PetAllianceTreasuresRoutine extends DelayedTask {
 				try {
 					return emuManager.readText(
 							EMULATOR_NUMBER,
-							new PointData(80, 980),
-							new PointData(640, 1040),
+							PetAdventureLaunch.SELECT_PET_HINT.topLeft(),
+							PetAdventureLaunch.SELECT_PET_HINT.bottomRight(),
 							dev.frostguard.engine.nav.CommonOCRSettings.PET_POWER_HINT_SETTINGS,
 							true);
 				} catch (Exception exception) {

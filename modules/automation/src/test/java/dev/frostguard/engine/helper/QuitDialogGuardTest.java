@@ -64,7 +64,21 @@ class QuitDialogGuardTest {
 
     @Test
     void takesTheSecondAttemptWhenTheFirstCancelTapMisses() {
+        AtomicInteger taps = new AtomicInteger();
+
+        boolean dismissed = assertDoesNotThrow(() -> QuitDialogGuard.dismissIfPresent("dev0",
+                d -> taps.get() < 2 ? ImageSearchResultData.hit(100, 100, 0.95) : ImageSearchResultData.miss(),
+                taps::incrementAndGet, ms -> {}));
+
+        assertTrue(dismissed);
+        assertEquals(2, taps.get());
+    }
+
+    @Test
+    void waitsForASlowCloseInsteadOfTappingCancelAgain() {
         Deque<ImageSearchResultData> script = new ArrayDeque<>(List.of(
+                ImageSearchResultData.hit(100, 100, 0.95),
+                ImageSearchResultData.hit(100, 100, 0.95),
                 ImageSearchResultData.hit(100, 100, 0.95),
                 ImageSearchResultData.hit(100, 100, 0.95),
                 ImageSearchResultData.miss()));
@@ -74,7 +88,7 @@ class QuitDialogGuardTest {
                 d -> script.poll(), taps::incrementAndGet, ms -> {}));
 
         assertTrue(dismissed);
-        assertEquals(2, taps.get());
+        assertEquals(1, taps.get());
     }
 
     @Test

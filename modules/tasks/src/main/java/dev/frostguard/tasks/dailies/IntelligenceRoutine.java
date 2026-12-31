@@ -12,6 +12,7 @@ import dev.frostguard.api.domain.PointData;
 import dev.frostguard.api.domain.TaskStateData;
 import dev.frostguard.engine.helper.TemplateSearchHelper.SearchConfig;
 import dev.frostguard.engine.helper.DeploymentHelper;
+import dev.frostguard.engine.helper.IntelScreenHelper;
 import dev.frostguard.engine.nav.CommonGameAreas;
 import dev.frostguard.engine.nav.CommonOCRSettings;
 import dev.frostguard.engine.nav.SearchConfigConstants;
@@ -39,6 +40,7 @@ import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.function.Consumer;
 import java.util.function.IntPredicate;
+import java.util.function.Supplier;
 import java.util.List;
 
 public class IntelligenceRoutine extends DelayedTask {
@@ -125,8 +127,17 @@ private static final MarchQueueRegion[] MARCH_QUEUE_REGIONS = {
 
 private boolean marchQueueLimitReached;
 
-/** Set when the march panel showed a full queue after Attack; no slot frees before it. */
+/** Set when Attack met a full march queue; no slot frees before it. */
 private LocalDateTime marchQueueFullUntil;
+
+/** Whether {@link #marchQueueFullUntil} is the return of a beast march sent by this visit. */
+private boolean marchQueueHeldByOwnBeast;
+
+private int inVisitMarchWaits;
+
+private boolean deployingBeast;
+
+private boolean deployMissRetried;
 
 private boolean autoJoinDisabledForIntel;
 
@@ -222,6 +233,10 @@ public IntelligenceRoutine(AccountDescriptor profile, TpDailyTaskEnum tpTask) {
 		triedMarkers.reset();
 		viewMissSnapshotTaken = false;
 		marchQueueFullUntil = null;
+		marchQueueHeldByOwnBeast = false;
+		inVisitMarchWaits = 0;
+		deployingBeast = false;
+		deployMissRetried = false;
 
 		try {
 
@@ -269,6 +284,9 @@ public IntelligenceRoutine(AccountDescriptor profile, TpDailyTaskEnum tpTask) {
 		int individualMarkers = 0;
 		while (processingTask) {
 			releaseElapsedIntelMarchesFlow();
+			if (marchQueueFullUntil != null && !marchQueueFullFlow()) {
+				releaseHeldBeasts();
+			}
 			marchQueueLimitReached = intelMarchesRemaining <= 0
 					|| marchQueueFullFlow();
 
@@ -283,6 +301,10 @@ public IntelligenceRoutine(AccountDescriptor profile, TpDailyTaskEnum tpTask) {
 			if (pass == IntelPass.CONTINUE) {
 				individualMarkers++;
 				if (individualMarkers > 12) {
+					if (marchQueueFullFlow()) {
+						scheduleHeldBeasts(LocalDateTime.now());
+						return;
+					}
 					logInfo(routineLogIntelligenceLine(
 							"Individual Intel processing reached its bound. Retrying Intel in 1 minute."));
 					reschedule(LocalDateTime.now().plusMinutes(1));
@@ -370,6 +392,12 @@ private TemplatesEnum[] journeyTemplates() {
 		return true;
 	}
 
+@Override
+	protected boolean acceptsInjections() {
+		// A queued Alliance Help tap can land on the Deploy screen or close the beast panel.
+		return !deployingBeast;
+	}
+
 public record MarchesAvailable(boolean available, LocalDateTime rescheduleTo) {
 	}
 
@@ -410,8 +438,8 @@ private LocalDateTime readCooldownFlow(AreaData area, String layout) {
 				3,
 				200L,
 				CommonOCRSettings.INTEL_COOLDOWN_SETTINGS,
-				GameTimeUtils::isAcceptedFormat,
-				text -> LocalDateTime.now().plus(GameTimeUtils.parseDuration(text)));
+				text -> GameTimeUtils.isAcceptedFormat(IntelScreenHelper.cooldownText(text)),
+				text -> LocalDateTime.now().plus(GameTimeUtils.parseDuration(IntelScreenHelper.cooldownText(text))));
 		if (cooldown != null) {
 			logInfo(routineLogIntelligenceLine("Cooldown timer read from " + layout + " layout."));
 		}
@@ -431,7 +459,14 @@ private MarchesAvailable inspectMarchAvailability() {
 		}
 	}
 
-private boolean shouldProcessBeastsFlow() {
+boolean shouldProcessBeastsFlow() {
+
+		if (marchQueueFullFlow()) {
+			logDebug(routineLogIntelligenceLine("March queue is full. Skipping Beast/Fire Beast until "
+					+ marchQueueFullUntil.format(DATETIME_FORMATTER) + "."));
+			marchQueueLimitReached = true;
+			return false;
+		}
 
 		if (intelMarchesRemaining <= 0) {
 			logInfo(routineLogIntelligenceLine("Internal Intel march counter exhausted (0/" + maxIntelMarches
@@ -754,7 +789,7 @@ private void freeMarchesForManualMissions() {
 	}
 
 private boolean processOneManualMarker() {
-		if (shouldProcessBeastsFlow() && handleBeastIntel()) {
+		if (shouldProcessBeastsFlow() && handleBeastIntel() && (!processingTask || !marchQueueFullFlow())) {
 			return true;
 		}
 		if (survivorCampsEnabled) {
@@ -771,11 +806,48 @@ private boolean processOneManualMarker() {
 				}
 			}
 		}
+		if (marchQueueFullUntil != null) {
+			return awaitHeldBeasts(LocalDateTime.now());
+		}
 		logInfo(routineLogIntelligenceLine(
 				"Intel markers stayed unprocessed. Retrying Intel in 1 minute."));
 		reschedule(LocalDateTime.now().plusMinutes(1));
 		processingTask = false;
 		return false;
+	}
+
+/** Returns true when this visit waited for an own beast march and can go on. */
+boolean awaitHeldBeasts(LocalDateTime now) {
+		if (!marchQueueFullUntil.isAfter(now)) {
+			releaseHeldBeasts();
+			return true;
+		}
+		if (!IntelMarchAvailabilityPolicy.waitsInVisit(
+				now, marchQueueFullUntil, marchQueueHeldByOwnBeast, inVisitMarchWaits)) {
+			scheduleHeldBeasts(now);
+			return false;
+		}
+		inVisitMarchWaits++;
+		long waitMillis = Duration.between(now, marchQueueFullUntil).toMillis() + 1;
+		logInfo(routineLogIntelligenceLine("Waiting " + (waitMillis / 1000)
+				+ "s for this visit's beast march to return (wait " + inVisitMarchWaits + "/"
+				+ IntelMarchAvailabilityPolicy.MAX_IN_VISIT_WAITS + ")."));
+		sleepTask(waitMillis);
+		releaseHeldBeasts();
+		return true;
+	}
+
+private void releaseHeldBeasts() {
+		marchQueueFullUntil = null;
+		marchQueueHeldByOwnBeast = false;
+	}
+
+private void scheduleHeldBeasts(LocalDateTime now) {
+		LocalDateTime retryAt = IntelMarchAvailabilityPolicy.heldBeastRetry(now, marchQueueFullUntil);
+		logInfo(routineLogIntelligenceLine("Only Beast missions remain and the march queue is full. "
+				+ "Retrying Intel at " + retryAt.format(DATETIME_FORMATTER) + "."));
+		reschedule(retryAt);
+		processingTask = false;
 	}
 
 private enum IntelPass {
@@ -1436,20 +1508,72 @@ private void manageRescheduling(boolean anyIntelProcessed, boolean nonBeastIntel
 		return marchQueueFullUntil != null && marchQueueFullUntil.isAfter(LocalDateTime.now());
 	}
 
+	private void deferBeastsForQueuePopupFlow(ImageSearchResultData beast, String evidence) {
+		sleepTask(500);
+		navigationHelper.ensureCorrectScreenLocation(LaunchPoint.WORLD);
+		deferBeastsForFullMarchQueueFlow(beast, evidence);
+	}
+
 	/**
-	 * Attack opens no Deploy screen while every march is out, and the game shows no popup.
-	 * Read the whole queue so beasts wait for the first possible release, and keep the run
-	 * going for Survivor and Journey missions, which need no march.
+	 * Hold beasts until the first possible release and keep the run going for
+	 * Survivor and Journey missions, which need no march.
 	 */
-	private void deferBeastsForFullMarchQueueFlow(String marchHeader) {
-		List<MarchSlotState> slots = marchHelper.readMarchQueue();
-		java.time.Duration wait = IntelMarchAvailabilityPolicy.fullQueueRetry(slots);
-		marchQueueFullUntil = LocalDateTime.now().plus(wait);
-		marchQueueLimitReached = true;
-		logInfo(routineLogIntelligenceLine("Wilderness march panel shows a full queue ('" + marchHeader
-				+ "') after Attack. Beasts wait until " + marchQueueFullUntil.format(DATETIME_FORMATTER)
-				+ " (" + IntelMarchAvailabilityPolicy.describeFullQueueRetry(slots) + ")."));
+	private void deferBeastsForFullMarchQueueFlow(ImageSearchResultData beast, String evidence) {
+		triedMarkers.release(beast.getPoint());
+		holdBeasts(LocalDateTime.now(), evidence, marchHelper::readMarchQueue);
 		intelScreenHelper.returnToIntelFromWilderness();
+	}
+
+	void holdBeasts(LocalDateTime now, String evidence, Supplier<List<MarchSlotState>> queue) {
+		LocalDateTime ownRelease = IntelMarchAvailabilityPolicy.ownBeastRelease(now, intelBeastReturnTimes);
+		String reason;
+		if (IntelMarchAvailabilityPolicy.waitsInVisit(now, ownRelease, true, inVisitMarchWaits)) {
+			marchQueueFullUntil = ownRelease;
+			marchQueueHeldByOwnBeast = true;
+			reason = "a beast march from this visit returns then";
+		} else {
+			List<MarchSlotState> slots = queue.get();
+			LocalDateTime queueRelease = now.plus(IntelMarchAvailabilityPolicy.fullQueueRetry(slots));
+			marchQueueFullUntil = IntelMarchAvailabilityPolicy.resolveNextRelease(
+					now, queueRelease, intelBeastReturnTimes);
+			marchQueueHeldByOwnBeast = false;
+			reason = marchQueueFullUntil.isBefore(queueRelease)
+					? "a beast march from this visit returns then"
+					: IntelMarchAvailabilityPolicy.describeFullQueueRetry(slots);
+		}
+		marchQueueLimitReached = true;
+		logInfo(routineLogIntelligenceLine(evidence + ". Beasts wait until "
+				+ marchQueueFullUntil.format(DATETIME_FORMATTER) + " (" + reason + ")."));
+	}
+
+	/**
+	 * Keeps the visit going after an unexplained Deploy miss. Returns false once the
+	 * bounded retries are spent, leaving the caller to warn and reschedule.
+	 */
+	boolean recoverDeployMiss(PointData beast, LocalDateTime attackedAt, LocalDateTime now, String marchHeader) {
+		String evidence = "Deploy screen did not open after Attack (marchHeaderOcr='" + marchHeader + "')";
+		LocalDateTime release = IntelMarchAvailabilityPolicy.deployMissRelease(
+				attackedAt, now, intelBeastReturnTimes, inVisitMarchWaits);
+		if (release != null) {
+			triedMarkers.release(beast);
+			marchQueueFullUntil = release;
+			marchQueueHeldByOwnBeast = true;
+			marchQueueLimitReached = true;
+			logInfo(routineLogIntelligenceLine(evidence + " while a beast march from this visit was out. "
+					+ "Beasts wait until " + release.format(DATETIME_FORMATTER) + "."));
+			return true;
+		}
+		if (deployMissRetried) {
+			return false;
+		}
+		deployMissRetried = true;
+		triedMarkers.release(beast);
+		logInfo(routineLogIntelligenceLine(evidence + ". Trying the beast once more from the Intel map."));
+		return true;
+	}
+
+	void recordBeastReturn(LocalDateTime returnAt) {
+		intelBeastReturnTimes.add(returnAt);
 	}
 
 	private void releaseElapsedIntelMarchesFlow() {
@@ -1669,7 +1793,7 @@ private void manageRescheduling(boolean anyIntelProcessed, boolean nonBeastIntel
 			logDebug(routineLogIntelligenceLine("Scanning for fire beasts."));
 			if (seekAndProcessGrayscale(TemplatesEnum.INTEL_FIRE_BEAST, this::handleBeast)) {
 				beastFound = true;
-				if (useFlag) {
+				if (useFlag || !processingTask || marchQueueLimitReached) {
 					return true;
 
 				}
@@ -1750,7 +1874,8 @@ private void handleJourney(ImageSearchResultData result) {
 
 		ImageSearchResultData victory = ImageSearchResultData.miss();
 		ImageSearchResultData defeat = ImageSearchResultData.miss();
-		while (System.nanoTime() < deadline) {
+		boolean extended = false;
+		while (true) {
 			victory = templateSearchHelper.locatePattern(
 					TemplatesEnum.EXPLORATION_VICTORY, SearchConfigConstants.DEFAULT_SINGLE);
 			if (victory.isFound()) {
@@ -1760,6 +1885,14 @@ private void handleJourney(ImageSearchResultData result) {
 					TemplatesEnum.EXPLORATION_DEFEAT, SearchConfigConstants.DEFAULT_SINGLE);
 			if (defeat.isFound()) {
 				break;
+			}
+			if (System.nanoTime() >= deadline) {
+				if (extended || !isJourneyBattleRunning()) {
+					break;
+				}
+				extended = true;
+				deadline = System.nanoTime() + IntelJourneyBattle.EXTRA_WAIT_MILLIS * 1_000_000L;
+				logInfo(routineLogIntelligenceLine("Journey battle is still running. Waiting up to 45 more seconds."));
 			}
 			sleepTask(JOURNEY_RESULT_POLL_MILLIS);
 		}
@@ -1789,7 +1922,21 @@ private void handleJourney(ImageSearchResultData result) {
 		StatisticsService.obtain().addToCounter(profile, "Intel Journeys", 1);
 	}
 
-private void handleBeast(ImageSearchResultData beast) {
+private boolean isJourneyBattleRunning() {
+		return stringHelper.attemptRecognition(IntelJourneyBattle.AUTO_AREA, 1, 0L, IntelJourneyBattle.AUTO_TEXT,
+				IntelJourneyBattle::isRunning, text -> text) != null;
+	}
+
+void handleBeast(ImageSearchResultData beast) {
+		deployingBeast = true;
+		try {
+			deployBeast(beast);
+		} finally {
+			deployingBeast = false;
+		}
+	}
+
+void deployBeast(ImageSearchResultData beast) {
 		if (marchQueueLimitReached) {
 			logInfo(routineLogIntelligenceLine("Beast detected but march queue is full. Skipping deployment but marking as detected."));
 			return;
@@ -1813,39 +1960,53 @@ private void handleBeast(ImageSearchResultData beast) {
 
 		ImageSearchResultData attack = templateSearchHelper.locatePattern(TemplatesEnum.INTEL_ATTACK, SearchConfigConstants.SINGLE_WITH_RETRIES);
 		if (!attack.isFound()) {
+			ImageSearchResultData stillOpen = templateSearchHelper.locatePattern(
+					TemplatesEnum.INTEL_VIEW, SearchConfigConstants.DEFAULT_SINGLE);
+			if (stillOpen.isFound()) {
+				logDebug(routineLogIntelligenceLine("Beast popup is still open after View. Tapping View once more."));
+				tapInside(stillOpen);
+				sleepTask(1_000);
+				attack = templateSearchHelper.locatePattern(TemplatesEnum.INTEL_ATTACK, SearchConfigConstants.SINGLE_WITH_RETRIES);
+			}
+		}
+		if (!attack.isFound()) {
 			logWarning(routineLogIntelligenceLine("Could not find the 'Attack' button for the beast. Going back."));
 			pressBack();
 			pressBack();
 
 			return;
 		}
+		LocalDateTime attackedAt = LocalDateTime.now();
 		tapInside(attack);
 		// Deploy UI often arrives after Attack settle; 500ms was too short overnight.
 		sleepTask(1_500);
 		if (deploymentHelper.isMarchQueueFull()) {
-			logInfo(routineLogIntelligenceLine(
-					"March Queue popup confirmed that no slot is available. Retrying in 5 minutes."));
-			reschedule(LocalDateTime.now().plusMinutes(5));
-			marchQueueLimitReached = true;
-			processingTask = false;
+			deferBeastsForQueuePopupFlow(beast, "March Queue popup confirmed that no slot is available");
 			return;
 		}
 
 		ImageSearchResultData deployButton = locateIntelDeployButton();
 		if (!deployButton.isFound()) {
+			ImageSearchResultData stillOpen = templateSearchHelper.locatePattern(
+					TemplatesEnum.INTEL_ATTACK, SearchConfigConstants.DEFAULT_SINGLE);
+			if (stillOpen.isFound()) {
+				logInfo(routineLogIntelligenceLine("Attack was still showing after the tap. Tapping it once more."));
+				tapInside(stillOpen);
+				sleepTask(1_500);
+				deployButton = locateIntelDeployButton();
+			}
+		}
+		if (!deployButton.isFound()) {
 			// Overnight frames often stayed on Wilderness with 6/6 marches and no Deploy UI.
 			// The full-queue popup can appear a beat after Attack; check again before giving up.
 			if (deploymentHelper.isMarchQueueFull()) {
-				logInfo(routineLogIntelligenceLine(
-						"March Queue popup confirmed after Deploy miss. Retrying in 5 minutes."));
-				reschedule(LocalDateTime.now().plusMinutes(5));
-				marchQueueLimitReached = true;
-				processingTask = false;
+				deferBeastsForQueuePopupFlow(beast, "March Queue popup confirmed after Deploy miss");
 				return;
 			}
 			String marchHeader = readMarchPanelHeaderOcr();
 			if (isSaturatedMarchHeader(marchHeader)) {
-				deferBeastsForFullMarchQueueFlow(marchHeader);
+				deferBeastsForFullMarchQueueFlow(beast,
+						"Wilderness march panel shows a full queue ('" + marchHeader + "') after Attack");
 				return;
 			}
 			FormationConfirmationDialog.Evidence formation =
@@ -1855,6 +2016,10 @@ private void handleBeast(ImageSearchResultData beast) {
 						"Formation Confirmation after Attack instead of Deploy; tapping Exit. No march was sent."));
 				tapInside(formation.exit());
 				sleepTask(700);
+			} else if (recoverDeployMiss(beast.getPoint(), attackedAt, LocalDateTime.now(), marchHeader)) {
+				navigationHelper.ensureCorrectScreenLocation(LaunchPoint.WORLD);
+				intelScreenHelper.returnToIntelFromWilderness();
+				return;
 			}
 			String snapshot = TaskDiagnosticSnapshots.capture(
 					emuManager, EMULATOR_NUMBER, "intel", "deploy-missing-after-attack",
@@ -1930,11 +2095,7 @@ private void handleBeast(ImageSearchResultData beast) {
 		tapInside(deploy);
 		sleepTask(1000);
 		if (deploymentHelper.isMarchQueueFull()) {
-			logInfo(routineLogIntelligenceLine(
-					"March Queue became full before Deploy completed. Retrying in 5 minutes."));
-			reschedule(LocalDateTime.now().plusMinutes(5));
-			marchQueueLimitReached = true;
-			processingTask = false;
+			deferBeastsForQueuePopupFlow(beast, "March Queue became full before Deploy completed");
 			return;
 		}
 
@@ -1983,7 +2144,7 @@ private void handleBeast(ImageSearchResultData beast) {
 
 		if (useSmartProcessing) {
 			LocalDateTime rescheduleTime = LocalDateTime.now().plusSeconds(travelTimeSeconds * 2);
-			intelBeastReturnTimes.add(rescheduleTime);
+			recordBeastReturn(rescheduleTime);
 			if (useFlag) {
 				logInfo(routineLogIntelligenceLine("Intel beast march return ETA: "
 						+ GameTimeUtils.formatCountdown(rescheduleTime)

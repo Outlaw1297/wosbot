@@ -6,7 +6,6 @@ package dev.frostguard.tasks.events;
  */
 public final class EventPeriodTemplates {
 
-    public static final String MERCENARY_COMPLETION = "mercenary-completion";
     public static final String MERCENARY_END_COUNTDOWN = "mercenary-end-countdown";
     public static final String HERO_MISSION_COMPLETION = "hero-mission-completion";
     public static final String HERO_MISSION_START_COUNTDOWN = "hero-mission-start-countdown";

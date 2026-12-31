@@ -328,7 +328,8 @@ boolean navigateToCrystalLaboratory() {
         consecutiveNavigationFailures = 0;
         LocalDateTime retryAt = dailyResetTime();
         logInfo(routineLogCrystalLaboratoryLine(
-                "Crystal Laboratory is not listed in the Daily sidebar (likely locked on this account). "
+                "Crystal Laboratory is not listed in the Daily sidebar (locked, or hidden after today's "
+                        + "mission was completed). "
                         + "Parking until daily reset at " + retryAt.format(DATETIME_FORMATTER) + "."));
         reschedule(retryAt);
     }

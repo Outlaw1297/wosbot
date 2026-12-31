@@ -12,6 +12,7 @@ import dev.frostguard.api.domain.AccountDescriptor;
 import dev.frostguard.api.domain.AreaData;
 import dev.frostguard.api.domain.OcrSettingsData;
 import dev.frostguard.api.domain.PointData;
+import dev.frostguard.engine.helper.OverviewPanel;
 import dev.frostguard.engine.nav.CommonOCRSettings;
 import dev.frostguard.engine.nav.LeftMenuTextSettings;
 import dev.frostguard.engine.nav.SearchConfigConstants;
@@ -231,6 +232,18 @@ public class HealTroopsRoutine extends DelayedTask {
         System.arraycopy(INFIRMARY_TAP_ALTERNATES, 0, taps, 1, INFIRMARY_TAP_ALTERNATES.length);
 
         for (int tapIndex = 0; tapIndex < taps.length; tapIndex++) {
+            if (tapIndex > 0) {
+                // A tap can throw the camera far from Research Center, so every
+                // alternate offset starts from a freshly centered view.
+                logInfo("Heal Troops did not select the Infirmary; recentering on Research Center for attempt "
+                        + (tapIndex + 1) + "/" + taps.length + ".");
+                OverviewPanel.closeIfOpen(emuManager, EMULATOR_NUMBER);
+                navigationHelper.ensureCorrectScreenLocation(LaunchPoint.HOME, this::checkPreemption);
+                if (!recenterResearchCenter()) {
+                    return InfirmaryOpenResult.MISS;
+                }
+            }
+            OverviewPanel.closeIfOpen(emuManager, EMULATOR_NUMBER);
             tapInside(taps[tapIndex]);
             sleepTask(BUILDING_SETTLE_MS);
 
@@ -245,28 +258,20 @@ public class HealTroopsRoutine extends DelayedTask {
                 continue;
             }
 
-            for (int attempt = 1; attempt <= MAX_HEAL_PANEL_ATTEMPTS; attempt++) {
+            sleepTask(HEAL_PANEL_POLL_DELAY_MS);
+            result = inspectSelectedInfirmary();
+            if (result != InfirmaryOpenResult.MISS) {
+                return result;
+            }
+            if (tapIndex == 0 && !OverviewPanel.closeIfOpen(emuManager, EMULATOR_NUMBER)) {
+                // First tap can be absorbed dismissing the Research Center selection/hint hand.
+                tapInside(taps[tapIndex]);
+                sleepTask(BUILDING_SETTLE_MS);
                 result = inspectSelectedInfirmary();
                 if (result != InfirmaryOpenResult.MISS) {
                     return result;
                 }
-                if (abortInfirmaryTapForChiefOrder()) {
-                    break;
-                }
-                if (attempt == 1 && tapIndex == 0) {
-                    // First tap can be absorbed dismissing the Research Center selection/hint hand.
-                    tapInside(taps[tapIndex]);
-                    sleepTask(BUILDING_SETTLE_MS);
-                    result = inspectBusyInfirmary();
-                    if (result != InfirmaryOpenResult.MISS) {
-                        return result;
-                    }
-                    if (abortInfirmaryTapForChiefOrder()) {
-                        break;
-                    }
-                } else if (attempt < MAX_HEAL_PANEL_ATTEMPTS) {
-                    sleepTask(HEAL_PANEL_POLL_DELAY_MS);
-                }
+                abortInfirmaryTapForChiefOrder();
             }
         }
         return InfirmaryOpenResult.MISS;
@@ -286,6 +291,9 @@ public class HealTroopsRoutine extends DelayedTask {
      */
     private InfirmaryOpenResult inspectBusyInfirmary() {
         String infirmaryText = infirmaryRadialText(this::readOcr);
+        if (!isInfirmaryText(infirmaryText)) {
+            return InfirmaryOpenResult.MISS;
+        }
         String timerText = busyCountdown(this::readOcr);
         if (!isBusyInfirmaryEvidence(infirmaryText, timerText)) {
             return InfirmaryOpenResult.MISS;
@@ -334,10 +342,7 @@ public class HealTroopsRoutine extends DelayedTask {
         }
     }
 
-    /**
-     * Chief Order absorbs Infirmary taps. Dismiss overlays, then re-center Research Center so
-     * the next offset targets the Infirmary again instead of city Home.
-     */
+    /** Chief Order absorbs Infirmary taps. The next attempt recenters Research Center. */
     private boolean abortInfirmaryTapForChiefOrder() {
         if (!isChiefOrderOpen()) {
             return false;
@@ -345,13 +350,10 @@ public class HealTroopsRoutine extends DelayedTask {
         logWarning("Heal Troops Infirmary tap opened Chief Order instead; dismissing and trying an alternate tap.");
         dismissChiefOrderIfOpen();
         sleepTask(ACTION_SETTLE_MS);
-        if (!recenterResearchCenterAfterChiefOrder()) {
-            logWarning("Heal Troops could not re-center Research Center after Chief Order dismiss.");
-        }
         return true;
     }
 
-    private boolean recenterResearchCenterAfterChiefOrder() {
+    private boolean recenterResearchCenter() {
         navigationHelper.dismissQuitGameDialogIfPresent();
         if (!navigationHelper.centerOnResearchCenter()) {
             return false;
@@ -385,6 +387,11 @@ public class HealTroopsRoutine extends DelayedTask {
     }
 
     private boolean isChiefOrderOpen() {
+        // Chief Order covers the city, so a visible map toggle rules it out cheaply.
+        if (templateSearchHelper.locatePattern(TemplatesEnum.GAME_HOME_FURNACE,
+                SearchConfigConstants.DEFAULT_SINGLE).isFound()) {
+            return false;
+        }
         if (looksLikeInfirmaryRadial()) {
             return false;
         }
@@ -436,15 +443,19 @@ public class HealTroopsRoutine extends DelayedTask {
      * Finish/Speedup at the same positions, so those captions alone are not enough.
      */
     static boolean isBusyInfirmaryEvidence(String infirmaryText, String countdownText) {
-        boolean infirmary = MilitaryBuildingSchedule.containsIgnoreCase(infirmaryText, "infirm")
-                || MilitaryBuildingSchedule.containsIgnoreCase(infirmaryText, "heal");
-        return infirmary
+        return isInfirmaryText(infirmaryText)
                 && (isBusyRadialText(infirmaryText) || TrainingCampBusyRead.fullClock(countdownText) != null);
+    }
+
+    private static boolean isInfirmaryText(String text) {
+        return MilitaryBuildingSchedule.containsIgnoreCase(text, "infirm")
+                || MilitaryBuildingSchedule.containsIgnoreCase(text, "heal");
     }
 
     /** Title plus each caption of the selected building's radial, joined for matching. */
     static String infirmaryRadialText(BiFunction<AreaData, OcrSettingsData, String> ocr) {
-        StringBuilder text = new StringBuilder(safe(ocr.apply(INFIRMARY_TITLE_OCR, CommonOCRSettings.BUTTON_LABEL_SETTINGS)));
+        // White isolation reads the title reliably; the button-label preset often garbles it.
+        StringBuilder text = new StringBuilder(safe(ocr.apply(INFIRMARY_TITLE_OCR, LeftMenuTextSettings.WHITE_SETTINGS)));
         for (AreaData caption : BUSY_RADIAL_CAPTIONS) {
             text.append(' ').append(safe(ocr.apply(caption, CommonOCRSettings.BUTTON_LABEL_SETTINGS)));
         }

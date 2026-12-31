@@ -85,7 +85,7 @@ class IntelMarchHeaderFrameTest {
         assertMarching("/intel/march-panel-full-6of6-20261216.png", "6/6", true);
         assertMarching("/intel/march-panel-full-2of2-20261216.png", "2/2", true);
         assertMarching("/intel/deploy-missing-marching-full-20261214.png", "6/6", true);
-        // A free slot must stay an unexplained Deploy miss, not a full queue.
+        // A free slot is not a saturated queue; the caller decides whether to retry.
         assertMarching("/intel/march-panel-free-slot-5of6-20261215.png", "5/6", false);
     }
 
@@ -95,6 +95,19 @@ class IntelMarchHeaderFrameTest {
         assertTrue(IntelligenceRoutine.isMarchingHeader(text), () -> path + " read '" + text + "'");
         assertTrue(text.replace(" ", "").contains("Marching" + count), () -> path + " read '" + text + "'");
         assertEquals(full, IntelligenceRoutine.isSaturatedMarchHeader(text), () -> path + " read '" + text + "'");
+    }
+
+    @Test
+    void findsAttackStillOpenAfterADeployMiss() throws IOException {
+        byte[] frame = bytes("/intel/deploy-missing-attack-still-open-20261229.png");
+
+        ImageSearchResultData attack = OpenCvPatternLocator.locatePattern(
+                frame, TemplatesEnum.INTEL_ATTACK, new PointData(0, 0), new PointData(720, 1280), 90);
+        ImageSearchResultData deploy = OpenCvPatternLocator.locatePattern(
+                frame, TemplatesEnum.DEPLOY_BUTTON, new PointData(0, 0), new PointData(720, 1280), 90);
+
+        assertTrue(attack.isFound(), () -> "Attack score=" + attack.getMatchScore());
+        assertFalse(deploy.isFound());
     }
 
     @Test

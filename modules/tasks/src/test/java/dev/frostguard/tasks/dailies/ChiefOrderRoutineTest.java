@@ -5,7 +5,9 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.time.LocalDateTime;
+import java.util.ArrayDeque;
 import java.util.ArrayList;
+import java.util.Deque;
 import java.util.EnumSet;
 import java.util.List;
 import java.util.Set;
@@ -186,12 +188,31 @@ class ChiefOrderRoutineTest {
         assertEquals(1, routine.bookOpens);
         assertEquals(1, routine.taps);
         assertEquals(1, routine.backPresses);
-        assertEquals(3, routine.captionReads);
+        assertEquals(9, routine.captionReads);
         assertTrue(routine.searched(TemplatesEnum.CHIEF_ORDER_ENACT_BUTTON));
         assertTrue(routine.infoContains("nameplate matched"));
         assertTrue(routine.infoContains("no sick survivors"));
         assertTrue(routine.infoContains("Order was not enacted"));
         assertFalse(routine.infoContains("activated finished cleanly"));
+    }
+
+    @Test
+    void comprehensiveCareOpensTheBookAgainWhenTheShelfStaysVisible() {
+        ShelfProbe routine = new ShelfProbe(
+                TpDailyTaskEnum.CHIEF_ORDER_COMPREHENSIVE_CARE,
+                ChiefOrderRoutine.ChiefOrderType.COMPREHENSIVE_CARE,
+                EnumSet.of(TemplatesEnum.CHIEF_ORDER_MENU_BUTTON,
+                        TemplatesEnum.CHIEF_ORDER_ENACT_BUTTON));
+        routine.captions[2] = "Comprehensive Care";
+        routine.captionsStayVisible = true;
+        routine.enactStatus = "No sick Survivors in the City";
+        routine.enactEnabled = false;
+
+        routine.execute();
+
+        assertEquals(2, routine.bookOpens);
+        assertTrue(routine.infoContains("Opening it again"));
+        assertTrue(routine.infoContains("Order was not enacted"));
     }
 
     @Test
@@ -211,6 +232,7 @@ class ChiefOrderRoutineTest {
         assertEquals(List.of(NOW.plusHours(4)), routine.scheduledTimes);
         assertEquals(1, routine.bookOpens);
         assertEquals(2, routine.taps);
+        assertEquals(7, routine.captionReads);
         assertTrue(routine.infoContains("activated finished cleanly"));
     }
 
@@ -234,7 +256,110 @@ class ChiefOrderRoutineTest {
         assertFalse(routine.searched(TemplatesEnum.CHIEF_ORDER_ENACT_BUTTON));
     }
 
+    @Test
+    void levelPairedOrderMissingFromAReadableShelfIsOnlyInformational() {
+        ShelfProbe routine = new ShelfProbe(
+                TpDailyTaskEnum.CHIEF_ORDER_CRUNCH_TIME,
+                ChiefOrderRoutine.ChiefOrderType.CRUNCH_TIME,
+                EnumSet.of(TemplatesEnum.CHIEF_ORDER_MENU_BUTTON));
+        routine.captions[1] = "Rush Job";
+        routine.captions[2] = "Comprehensive Care";
+
+        routine.execute();
+
+        assertTrue(routine.warnings.isEmpty());
+        assertEquals(List.of(NOW.plusHours(12)), routine.scheduledTimes);
+        assertTrue(routine.infoContains("Crunch Time is not on this shelf."));
+        assertFalse(routine.searched(TemplatesEnum.CHIEF_ORDER_ENACT_BUTTON));
+    }
+
+    @Test
+    void orderSharedByBothShelvesStaysAWarningWhenMissing() {
+        ShelfProbe routine = new ShelfProbe(
+                TpDailyTaskEnum.CHIEF_ORDER_COMPREHENSIVE_CARE,
+                ChiefOrderRoutine.ChiefOrderType.COMPREHENSIVE_CARE,
+                EnumSet.of(TemplatesEnum.CHIEF_ORDER_MENU_BUTTON));
+        routine.captions[0] = "Crunch Time";
+        routine.captions[1] = "Rush Job";
+
+        routine.execute();
+
+        assertEquals(1, routine.warnings.size());
+        assertEquals(List.of(NOW.plusMinutes(10)), routine.scheduledTimes);
+    }
+
+    @Test
+    void refusesQueuedHomeScreenTaps() {
+        ShelfProbe routine = new ShelfProbe(
+                TpDailyTaskEnum.CHIEF_ORDER_COMPREHENSIVE_CARE,
+                ChiefOrderRoutine.ChiefOrderType.COMPREHENSIVE_CARE,
+                EnumSet.of(TemplatesEnum.CHIEF_ORDER_MENU_BUTTON));
+
+        assertFalse(routine.acceptsInjections());
+    }
+
+    @Test
+    void returnsToTheShelfWhenAnotherOrderPageIsOpen() {
+        ShelfProbe routine = new ShelfProbe(
+                TpDailyTaskEnum.CHIEF_ORDER_COMPREHENSIVE_CARE,
+                ChiefOrderRoutine.ChiefOrderType.COMPREHENSIVE_CARE,
+                EnumSet.of(TemplatesEnum.CHIEF_ORDER_MENU_BUTTON,
+                        TemplatesEnum.CHIEF_ORDER_ENACT_BUTTON));
+        routine.titles.add("Festivities");
+        routine.titles.add("Comprehensive Care");
+        routine.revealAfterBack = TemplatesEnum.CHIEF_ORDER_COMPREHENSIVE_CARE;
+
+        routine.execute();
+
+        assertTrue(routine.warnings.isEmpty());
+        assertEquals(List.of(NOW.plusHours(4)), routine.scheduledTimes);
+        assertEquals(3, routine.taps);
+        assertEquals(2, routine.backPresses);
+        assertEquals(0, routine.captionReads);
+    }
+
+    @Test
+    void reselectsWhenADifferentOrderPageOpens() {
+        ShelfProbe routine = new ShelfProbe(
+                TpDailyTaskEnum.CHIEF_ORDER_COMPREHENSIVE_CARE,
+                ChiefOrderRoutine.ChiefOrderType.COMPREHENSIVE_CARE,
+                EnumSet.of(TemplatesEnum.CHIEF_ORDER_MENU_BUTTON,
+                        TemplatesEnum.CHIEF_ORDER_COMPREHENSIVE_CARE,
+                        TemplatesEnum.CHIEF_ORDER_ENACT_BUTTON));
+        routine.titles.add("Festivities");
+        routine.titles.add("Comprehensive Care");
+
+        routine.execute();
+
+        assertTrue(routine.warnings.isEmpty());
+        assertEquals(List.of(NOW.plusHours(4)), routine.scheduledTimes);
+        assertEquals(4, routine.taps);
+        assertEquals(2, routine.backPresses);
+    }
+
+    @Test
+    void neverEnactsADifferentOrderPage() {
+        ShelfProbe routine = new ShelfProbe(
+                TpDailyTaskEnum.CHIEF_ORDER_COMPREHENSIVE_CARE,
+                ChiefOrderRoutine.ChiefOrderType.COMPREHENSIVE_CARE,
+                EnumSet.of(TemplatesEnum.CHIEF_ORDER_MENU_BUTTON,
+                        TemplatesEnum.CHIEF_ORDER_COMPREHENSIVE_CARE,
+                        TemplatesEnum.CHIEF_ORDER_ENACT_BUTTON));
+        routine.titles.add("Festivities");
+        routine.titles.add("Festivities");
+
+        routine.execute();
+
+        assertEquals(List.of(NOW.plusMinutes(10)), routine.scheduledTimes);
+        assertFalse(routine.searched(TemplatesEnum.CHIEF_ORDER_ENACT_BUTTON));
+        assertEquals(3, routine.taps);
+        assertEquals(1, routine.backPresses);
+        assertEquals(1, routine.warnings.size());
+    }
+
     private static final class ShelfProbe extends ChiefOrderRoutine {
+        private final Deque<String> titles = new ArrayDeque<>();
+        private TemplatesEnum revealAfterBack;
         private final Set<TemplatesEnum> present;
         private final List<TemplatesEnum> searches = new ArrayList<>();
         private final List<LocalDateTime> scheduledTimes = new ArrayList<>();
@@ -247,6 +372,7 @@ class ChiefOrderRoutineTest {
         private int captionReads;
         private int bookOpens;
         private int taps;
+        private boolean captionsStayVisible;
 
         private ShelfProbe(TpDailyTaskEnum task, ChiefOrderType type, Set<TemplatesEnum> present) {
             super(new AccountDescriptor(1L, "Test", "1", true, 1L, 30L), task, type);
@@ -264,6 +390,11 @@ class ChiefOrderRoutineTest {
         }
 
         @Override
+        String readDetailTitle() {
+            return titles.isEmpty() ? "" : titles.removeFirst();
+        }
+
+        @Override
         String readShelfCaption(int index) {
             captionReads++;
             return captions[index];
@@ -277,6 +408,10 @@ class ChiefOrderRoutineTest {
         @Override
         void openShelfBook(PointData point) {
             bookOpens++;
+            if (bookOpens == 1 && captionsStayVisible) {
+                return;
+            }
+            java.util.Arrays.fill(captions, "");
         }
 
         @Override
@@ -301,6 +436,9 @@ class ChiefOrderRoutineTest {
         @Override
         public void pressBack() {
             backPresses++;
+            if (revealAfterBack != null) {
+                present.add(revealAfterBack);
+            }
         }
 
         @Override

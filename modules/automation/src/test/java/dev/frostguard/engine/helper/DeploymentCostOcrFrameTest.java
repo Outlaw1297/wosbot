@@ -9,6 +9,7 @@ import javax.imageio.ImageIO;
 
 import org.junit.jupiter.api.Test;
 
+import dev.frostguard.api.domain.AreaData;
 import dev.frostguard.api.domain.RawImageData;
 import dev.frostguard.engine.nav.CommonGameAreas;
 import dev.frostguard.engine.nav.CommonOCRSettings;
@@ -24,6 +25,22 @@ class DeploymentCostOcrFrameTest {
     @Test
     void singleWordModeReadsRealOneDigitIntelCost() throws Exception {
         assertEquals("9", readStaminaCost("/deployment/intel-beast-formation-20260819.png"));
+    }
+
+    @Test
+    void plainPassesAgreeOnOneAndTwoDigitCosts() throws Exception {
+        assertPlainCost("9", "/deployment/intel-beast-formation-20260819.png");
+        assertPlainCost("22", "/deployment/polar-after-equalize-20260709.png");
+        assertPlainCost("10", "/deployment/attack-cost-10-20261227.png");
+    }
+
+    private void assertPlainCost(String expected, String resource) throws Exception {
+        RawImageData frame = rgbaFrame(image(resource));
+        for (AreaData area : new AreaData[] {CommonGameAreas.SPENT_STAMINA_PLAIN_OCR_AREA,
+                CommonGameAreas.SPENT_STAMINA_PLAIN_CHECK_OCR_AREA}) {
+            assertEquals(expected, OcrEngine.recognizeText(frame, area.topLeft(), area.bottomRight(),
+                    CommonOCRSettings.SPENT_STAMINA_PLAIN_SETTINGS).trim());
+        }
     }
 
     @Test
