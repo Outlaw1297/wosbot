@@ -29,6 +29,7 @@ public enum TpDailyTaskEnum {
     ALLIANCE_MOBILIZATION  (46,  "Alliance Mobilization",        ConfigurationKeyEnum.ALLIANCE_MOBILIZATION_BOOL,              RoutineCategory.ALLIANCE),
     ALLIANCE_MOBILIZATION_REFRESH (50, "Alliance Mobilization Refresh", ConfigurationKeyEnum.MOBILIZATION_REFRESH_SHARED_BOOL, RoutineCategory.ALLIANCE),
     ALLIANCE_PET_TREASURE  (43,  "Alliance Pet Treasure",        ConfigurationKeyEnum.ALLIANCE_PET_TREASURE_BOOL,              RoutineCategory.ALLIANCE),
+    ALLIANCE_SCOUT         (52,  "Alliance Scouting",            null,                                                         RoutineCategory.ALLIANCE),
     ALLIANCE_SHOP          (47,  "Alliance Shop",                null,                                                         RoutineCategory.ALLIANCE),
     ALLIANCE_TECH          (42,  "Alliance Tech",                ConfigurationKeyEnum.ALLIANCE_TECH_BOOL,                      RoutineCategory.ALLIANCE),
     ALLIANCE_TRIUMPH       (45,  "Alliance Triumph",             ConfigurationKeyEnum.ALLIANCE_TRIUMPH_BOOL,                   RoutineCategory.ALLIANCE),

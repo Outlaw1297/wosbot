@@ -41,6 +41,7 @@ the release notes for recent changes.
 ## Alliance, shops, and rewards
 
 - Alliance Tech contribution
+- Scouting a list of cities and saving their troop counts and levels
 - Alliance Gifts and help requests
 - Alliance Shop purchasing priorities
 - Weekly Labyrinth Shop purchases

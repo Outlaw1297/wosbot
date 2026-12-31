@@ -91,6 +91,7 @@ import javafx.stage.FileChooser;
 import javafx.stage.Stage;
 import javafx.animation.*;
 import javafx.util.Duration;
+import dev.frostguard.app.panel.alliance.AllianceScoutLayoutController;
 import dev.frostguard.app.panel.alliance.AllianceShopController;
 import dev.frostguard.app.panel.misc.TelegramLayoutController;
 import dev.frostguard.app.bootstrap.ApplicationLifecycle;
@@ -106,6 +107,7 @@ import org.kordamp.ikonli.materialdesign2.MaterialDesignD;
 import org.kordamp.ikonli.materialdesign2.MaterialDesignF;
 import org.kordamp.ikonli.materialdesign2.MaterialDesignG;
 import org.kordamp.ikonli.materialdesign2.MaterialDesignS;
+import org.kordamp.ikonli.materialdesign2.MaterialDesignM;
 import org.kordamp.ikonli.materialdesign2.MaterialDesignP;
 import org.kordamp.ikonli.materialdesign2.MaterialDesignB;
 import org.kordamp.ikonli.materialdesign2.MaterialDesignH;
@@ -775,6 +777,7 @@ public class LauncherLayoutController implements IProfileLoadListener, StaminaCh
                 new ModuleDefinition("AllianceChampionshipLayout","Alliance Championship",MaterialDesignT.TROPHY_OUTLINE,            AllianceChampionshipLayoutController::new),
                 new ModuleDefinition("AllianceShop",             "Alliance Shop",        MaterialDesignS.SHOPPING_OUTLINE,           AllianceShopController::new),
                 new ModuleDefinition("AllianceMobilizationLayout","Alliance Mobilization",MaterialDesignA.ALARM_LIGHT_OUTLINE,       MobilizationLayoutController::new),
+                new ModuleDefinition("AllianceScoutLayout",      "Alliance Scouting",    MaterialDesignM.MAP_SEARCH_OUTLINE,         AllianceScoutLayoutController::new),
                 new ModuleDefinition("BearTrapLayout",           "Bear Trap",            MaterialDesignT.TOOLS,                      BearTrapLayoutController::new),
                 new ModuleDefinition("BeastHuntingLayout",       "Beast Hunting",        MaterialDesignP.PAW_OUTLINE,                BeastHuntingLayoutController::new),
                 new ModuleDefinition("FishingLayout",            "Fishing Tournament",   MaterialDesignF.FISH,                       FishingLayoutController::new),
