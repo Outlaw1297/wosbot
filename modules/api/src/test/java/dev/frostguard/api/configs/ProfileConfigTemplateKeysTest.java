@@ -14,14 +14,16 @@ class ProfileConfigTemplateKeysTest {
         assertTrue(ProfileConfigTemplateKeys.isTemplateEligible(ConfigurationKeyEnum.ALLIANCE_TECH_OFFSET_INT));
         assertTrue(ProfileConfigTemplateKeys.isTemplateEligible(
                 ConfigurationKeyEnum.CITY_SHIELD_EVENT_START_DATETIME_STRING));
+        assertTrue(ProfileConfigTemplateKeys.isTemplateEligible(
+                ConfigurationKeyEnum.BEAR_TRAP_SCHEDULE_DATETIME_STRING));
+        assertTrue(ProfileConfigTemplateKeys.isTemplateEligible(
+                ConfigurationKeyEnum.BEAR_TRAP_TIMER_2_SCHEDULE_DATETIME_STRING));
     }
 
     @Test
     void excludesSystemAnalyticsAndRuntimeState() {
         assertFalse(ProfileConfigTemplateKeys.isTemplateEligible(ConfigurationKeyEnum.MAX_RUNNING_EMULATORS_INT));
         assertFalse(ProfileConfigTemplateKeys.isTemplateEligible(ConfigurationKeyEnum.STATISTICS_JSON_STRING));
-        assertFalse(ProfileConfigTemplateKeys.isTemplateEligible(
-                ConfigurationKeyEnum.BEAR_TRAP_SCHEDULE_DATETIME_STRING));
         assertFalse(ProfileConfigTemplateKeys.isTemplateEligible(
                 ConfigurationKeyEnum.CITY_UPGRADE_CONSTRUCTION_LOCK_STRING));
         assertFalse(ProfileConfigTemplateKeys.isTemplateEligible(ConfigurationKeyEnum.GIFT_CODE_STATE_JSON));

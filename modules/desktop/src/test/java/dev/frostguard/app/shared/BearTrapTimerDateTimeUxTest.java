@@ -14,6 +14,7 @@ import java.time.ZoneId;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.Map;
 import java.util.concurrent.Callable;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
@@ -284,6 +285,42 @@ class BearTrapTimerDateTimeUxTest {
             assertFalse(view.timer2().isDisabled(), "event timers must remain editable without protection");
             assertTrue(view.participationTrigger().isDisabled());
             assertTrue(changes.isEmpty(), "profile switching must not persist stale drafts");
+            return null;
+        });
+    }
+
+    @Test
+    void bulkEditCapturesBothEventTimersForTheTemplateAllowlist() throws Exception {
+        runOnFxThread(() -> {
+            LoadedBearView view = loadBearView();
+            ProfileAux profile = profile(3L,
+                    config(ConfigurationKeyEnum.BEAR_TRAP_EVENT_BOOL, "true"),
+                    config(ConfigurationKeyEnum.BEAR_TRAP_TIMER_1_ENABLED_BOOL, "true"),
+                    config(ConfigurationKeyEnum.BEAR_TRAP_TIMER_1_BLOCK_RALLIES_BOOL, "true"),
+                    config(ConfigurationKeyEnum.BEAR_TRAP_TIMER_2_ENABLED_BOOL, "false"),
+                    config(ConfigurationKeyEnum.BEAR_TRAP_SCHEDULE_DATETIME_STRING, "26-07-2026 19:30"),
+                    config(ConfigurationKeyEnum.BEAR_TRAP_TIMER_2_SCHEDULE_DATETIME_STRING, "27-07-2026 05:45"));
+            view.controller().onProfileLoad(profile);
+
+            Map<ConfigurationKeyEnum, String> captured = view.controller().captureRegisteredValues();
+            Map<ConfigurationKeyEnum, String> eligible =
+                    dev.frostguard.api.configs.ProfileConfigTemplateKeys.filterKeys(captured);
+
+            assertEquals("26-07-2026 19:30",
+                    eligible.get(ConfigurationKeyEnum.BEAR_TRAP_SCHEDULE_DATETIME_STRING));
+            assertEquals("27-07-2026 05:45",
+                    eligible.get(ConfigurationKeyEnum.BEAR_TRAP_TIMER_2_SCHEDULE_DATETIME_STRING));
+            assertEquals("true", eligible.get(ConfigurationKeyEnum.BEAR_TRAP_TIMER_1_ENABLED_BOOL));
+            assertEquals("true", eligible.get(ConfigurationKeyEnum.BEAR_TRAP_TIMER_1_BLOCK_RALLIES_BOOL));
+            assertEquals("false", eligible.get(ConfigurationKeyEnum.BEAR_TRAP_TIMER_2_ENABLED_BOOL));
+
+            view.timer1().clearSelection();
+            Map<ConfigurationKeyEnum, String> cleared =
+                    dev.frostguard.api.configs.ProfileConfigTemplateKeys.filterKeys(
+                            view.controller().captureRegisteredValues());
+            assertEquals("", cleared.get(ConfigurationKeyEnum.BEAR_TRAP_SCHEDULE_DATETIME_STRING));
+            assertEquals("27-07-2026 05:45",
+                    cleared.get(ConfigurationKeyEnum.BEAR_TRAP_TIMER_2_SCHEDULE_DATETIME_STRING));
             return null;
         });
     }

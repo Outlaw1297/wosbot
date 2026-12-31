@@ -28,7 +28,10 @@ public final class ProfileConfigTemplateKeys {
             ConfigurationKeyEnum.ConfigCategory.TRAINING);
 
     private static final Set<ConfigurationKeyEnum> EXPLICIT_INCLUSIONS = EnumSet.of(
-            ConfigurationKeyEnum.CITY_SHIELD_EVENT_START_DATETIME_STRING);
+            ConfigurationKeyEnum.CITY_SHIELD_EVENT_START_DATETIME_STRING,
+            // These are operator-set 48-hour anchors, not runtime progress.
+            ConfigurationKeyEnum.BEAR_TRAP_SCHEDULE_DATETIME_STRING,
+            ConfigurationKeyEnum.BEAR_TRAP_TIMER_2_SCHEDULE_DATETIME_STRING);
 
     private static final Set<ConfigurationKeyEnum> EXPLICIT_EXCLUSIONS = EnumSet.of(
             ConfigurationKeyEnum.STATISTICS_JSON_STRING,

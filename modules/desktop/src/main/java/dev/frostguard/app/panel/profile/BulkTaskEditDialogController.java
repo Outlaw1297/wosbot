@@ -21,6 +21,8 @@ import javafx.scene.control.CheckBox;
 import javafx.scene.control.ComboBox;
 import javafx.scene.control.Label;
 import javafx.scene.control.ScrollPane;
+import javafx.scene.layout.FlowPane;
+import javafx.scene.layout.HBox;
 import javafx.scene.layout.StackPane;
 import javafx.scene.layout.VBox;
 import javafx.stage.Stage;
@@ -31,6 +33,8 @@ public class BulkTaskEditDialogController {
     @FXML private Label lblSelection;
     @FXML private VBox profilePickerBox;
     @FXML private VBox vboxProfileList;
+    @FXML private HBox tagPickerBox;
+    @FXML private FlowPane tagChoices;
     @FXML private Button btnSelectAllProfiles;
     @FXML private Button btnClearProfiles;
     @FXML private ComboBox<ProfileSetupPanel> setupCombo;
@@ -43,6 +47,8 @@ public class BulkTaskEditDialogController {
     private ProfileAux seedProfile;
     private List<ProfileAux> availableProfiles = List.of();
     private final List<CheckBox> profileChecks = new ArrayList<>();
+    private final List<CheckBox> tagChecks = new ArrayList<>();
+    private boolean applyingTagSelection;
     private boolean applied;
     private boolean chooseProfiles;
     private AbstractProfileController activeController;
@@ -106,11 +112,13 @@ public class BulkTaskEditDialogController {
     @FXML
     private void handleSelectAllProfiles() {
         profileChecks.forEach(check -> check.setSelected(true));
+        tagChecks.forEach(check -> check.setSelected(false));
     }
 
     @FXML
     private void handleClearProfiles() {
         profileChecks.forEach(check -> check.setSelected(false));
+        tagChecks.forEach(check -> check.setSelected(false));
     }
 
     @FXML
@@ -174,6 +182,7 @@ public class BulkTaskEditDialogController {
     private void rebuildProfileChoices(List<ProfileAux> preselected) {
         profileChecks.clear();
         vboxProfileList.getChildren().clear();
+        rebuildTagChoices();
         Set<Long> preselectedIds = new HashSet<>();
         if (preselected != null) {
             for (ProfileAux profile : preselected) {
@@ -193,6 +202,60 @@ public class BulkTaskEditDialogController {
             profileChecks.add(check);
             vboxProfileList.getChildren().add(check);
         }
+    }
+
+    private void rebuildTagChoices() {
+        tagChecks.clear();
+        if (tagChoices == null || tagPickerBox == null) {
+            return;
+        }
+        tagChoices.getChildren().clear();
+        List<String> tags = BulkProfileTagSelection.catalog(availableProfiles);
+        boolean showTags = chooseProfiles && !tags.isEmpty();
+        tagPickerBox.setVisible(showTags);
+        tagPickerBox.setManaged(showTags);
+        if (!showTags) {
+            return;
+        }
+        for (String tag : tags) {
+            CheckBox check = new CheckBox(tag);
+            check.selectedProperty().addListener((obs, was, selected) -> applyTagSelection());
+            tagChecks.add(check);
+            tagChoices.getChildren().add(check);
+        }
+    }
+
+    private void applyTagSelection() {
+        if (applyingTagSelection) {
+            return;
+        }
+        applyingTagSelection = true;
+        try {
+            List<String> selectedTags = new ArrayList<>();
+            for (CheckBox tagCheck : tagChecks) {
+                if (tagCheck.isSelected()) {
+                    selectedTags.add(tagCheck.getText());
+                }
+            }
+            for (CheckBox profileCheck : profileChecks) {
+                if (!(profileCheck.getUserData() instanceof ProfileAux profile)) {
+                    continue;
+                }
+                boolean covered = selectedTags.stream()
+                        .anyMatch(tag -> BulkProfileTagSelection.hasTag(profile, tag));
+                if (covered) {
+                    profileCheck.setSelected(true);
+                } else if (hasAnyCatalogTag(profile)) {
+                    profileCheck.setSelected(false);
+                }
+            }
+        } finally {
+            applyingTagSelection = false;
+        }
+    }
+
+    private boolean hasAnyCatalogTag(ProfileAux profile) {
+        return tagChecks.stream().anyMatch(tag -> BulkProfileTagSelection.hasTag(profile, tag.getText()));
     }
 
     private List<ProfileAux> collectSelectedProfiles() {
