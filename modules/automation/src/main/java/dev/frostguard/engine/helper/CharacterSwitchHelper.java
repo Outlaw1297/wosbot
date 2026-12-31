@@ -72,6 +72,7 @@ public class CharacterSwitchHelper {
     private final AccountDescriptor profile;
     private boolean lastSwitchRequiredReload;
     private boolean lastVerifyUnreadable;
+    private boolean lastAvatarTapsIgnored;
     private boolean activeCharacterIsAnother;
     private ImageSearchResultData readySettingsHit;
 
@@ -98,10 +99,19 @@ public class CharacterSwitchHelper {
         return lastVerifyUnreadable;
     }
 
+    /**
+     * True when the last {@link #verifyCurrentCharacter} never left the home screen: every avatar tap
+     * was swallowed while home stayed visible, as under a forced in-game guide.
+     */
+    public boolean lastAvatarTapsIgnored() {
+        return lastAvatarTapsIgnored;
+    }
+
     // --- Character verification ---
 
     public boolean verifyCurrentCharacter(AccountDescriptor p) {
         lastVerifyUnreadable = false;
+        lastAvatarTapsIgnored = false;
         activeCharacterIsAnother = false;
         String wantName = p.getCharacterName(), wantId = p.getCharacterId();
         if (blank(wantName) && blank(wantId)) { log.debug("No character config, skipping"); return true; }
@@ -144,6 +154,7 @@ public class CharacterSwitchHelper {
      * can swallow the avatar tap; recover with Back and retry a bounded number of times.
      */
     private boolean openChiefProfileForVerification() {
+        boolean alwaysHome = true;
         for (int attempt = 1; attempt <= PROFILE_OPEN_ATTEMPTS; attempt++) {
             taps.tapInside(CommonGameAreas.PROFILE_AVATAR, 1, PROFILE_OPEN_SETTLE_MS);
             if (waitForChiefProfileReady()) {
@@ -151,6 +162,7 @@ public class CharacterSwitchHelper {
             }
             RawImageData missFrame = emu.captureScreen(dev);
             boolean homeVisible = isHomeScreen(missFrame);
+            alwaysHome &= homeVisible;
             log.warn("Chief Profile did not finish loading before OCR (open attempt "
                     + attempt + "/" + PROFILE_OPEN_ATTEMPTS + "); homeVisible=" + homeVisible
                     + "; " + retainProfileOpenMissSnapshot(missFrame));
@@ -161,6 +173,7 @@ public class CharacterSwitchHelper {
             emu.pressBack(dev);
             sleep(PROFILE_RECOVERY_BACK_SETTLE_MS);
         }
+        lastAvatarTapsIgnored = alwaysHome;
         return false;
     }
 

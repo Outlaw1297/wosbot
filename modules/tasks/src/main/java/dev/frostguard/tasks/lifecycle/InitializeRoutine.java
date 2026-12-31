@@ -21,6 +21,7 @@ import dev.frostguard.engine.schedule.LaunchPoint;
 import dev.frostguard.engine.helper.CharacterSwitchHelper;
 import dev.frostguard.engine.helper.EventDialogBlocker;
 import dev.frostguard.engine.helper.FishingMinigameExit;
+import dev.frostguard.engine.helper.GuideHand;
 import dev.frostguard.engine.helper.WelcomeBackDialog;
 import dev.frostguard.engine.nav.CommonGameAreas;
 import dev.frostguard.engine.nav.CommonOCRSettings;
@@ -109,6 +110,7 @@ public class InitializeRoutine extends DelayedTask {
 	/** The December 2026 Wish Station scene had four messages. */
 	private static final int MAX_CHAT_SCENE_TAPS = 12;
 	private static final int CHAT_SCENE_SETTLE_MS = 1800;
+	private static final int GUIDE_STEP_SETTLE_MS = 1500;
 	private static final int UNKNOWN_BLOCKER_BACK_SETTLE_MS = 2000;
 	private static final int MAX_UNKNOWN_BLOCKER_POSTCONDITION_ATTEMPTS = 3;
 	private static final int STARTUP_PATTERN_THRESHOLD = 90;
@@ -1725,8 +1727,63 @@ public class InitializeRoutine extends DelayedTask {
 					+ StartupRecoveryPolicy.CHARACTER_VERIFY_ATTEMPTS
 					+ " could not read Chief Profile; recovering overlays before retry.");
 			dismissTransientStartupDialogs();
+			if (characterSwitchHelper.lastAvatarTapsIgnored()) {
+				followForcedGuide();
+			}
 		}
 		return CharacterSignIn.Check.UNREADABLE;
+	}
+
+	/**
+	 * A forced guide stays up across launches and character changes, so an unfollowed one blocks
+	 * every profile that shares the login.
+	 */
+	private void followForcedGuide() {
+		ForcedGuideRecovery.Result result = ForcedGuideRecovery.run(new ForcedGuideRecovery.Screen() {
+			@Override
+			public RawImageData capture() {
+				return captureStartupFrame("forced guide inspection");
+			}
+
+			@Override
+			public boolean homeVisible() {
+				return searchForHomeScreen();
+			}
+
+			@Override
+			public boolean advanceScene() {
+				return skipStorySceneIfPresent() || advanceChatSceneIfPresent();
+			}
+
+			@Override
+			public void tap(GuideHand hand, RawImageData frame) {
+				String snapshot = startupSnapshots.write(frame, StartupBlockerSnapshots.ACTIVITY_GUIDE, profile,
+						StartupBlockerSnapshots.TYPE_GUIDE_STEP, Instant.now()).orElse("unavailable");
+				lastVerifiedStartupState = "forced guide step";
+				logInfo("Forced guide: tapping " + hand.target() + " under the pointing hand; handScore="
+						+ String.format(java.util.Locale.ROOT, "%.1f", hand.score()) + "%; snapshot=" + snapshot + ".");
+				tapInside(hand.target());
+			}
+
+			@Override
+			public void back() {
+				logInfo("Forced guide: no hand left on this page; pressing Back.");
+				pressBack();
+			}
+
+			@Override
+			public void settle() {
+				sleepTask(GUIDE_STEP_SETTLE_MS);
+			}
+		});
+		String summary = "Forced guide check after ignored avatar taps: outcome=" + result.outcome()
+				+ "; taps=" + result.taps() + "; backs=" + result.backs() + ".";
+		if (result.outcome() == ForcedGuideRecovery.Outcome.PAID_STEP
+				|| result.outcome() == ForcedGuideRecovery.Outcome.STUCK) {
+			logRetryableWarning(summary + " The guide needs a look by the operator.");
+		} else {
+			logInfo(summary);
+		}
 	}
 
 	private CharacterSignIn.Switch switchToConfiguredCharacter() {
