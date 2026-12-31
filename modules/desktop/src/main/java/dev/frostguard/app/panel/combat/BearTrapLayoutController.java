@@ -1,5 +1,6 @@
 package dev.frostguard.app.panel.combat;
 
+import dev.frostguard.api.configs.BearTrapChoiceEnum;
 import dev.frostguard.api.configs.BearTrapParticipationTriggerEnum;
 import dev.frostguard.api.configs.ConfigurationKeyEnum;
 import dev.frostguard.api.domain.FormationSlots;
@@ -82,6 +83,12 @@ public class BearTrapLayoutController extends AbstractProfileController {
 
     @FXML
     private ComboBox<Integer> comboBoxTrapNumber;
+
+    @FXML
+    private ComboBox<BearTrapChoiceEnum> comboBoxTrapChoice;
+
+    @FXML
+    private Label labelTrapChoiceHelper;
 
     @FXML
     private ComboBox<BearTrapParticipationTriggerEnum> comboBoxParticipationTrigger;
@@ -174,6 +181,7 @@ public class BearTrapLayoutController extends AbstractProfileController {
         populateFlagControls();
         configureProtectionModes();
         configureParticipationTrigger();
+        configureTrapChoice();
         configureParticipationTriggerTooltip();
         configureParticipationScheduleHelp();
         configureDateTimeEditors();
@@ -242,6 +250,35 @@ public class BearTrapLayoutController extends AbstractProfileController {
             }
         });
         updateParticipationHelp();
+    }
+
+    private void configureTrapChoice() {
+        comboBoxTrapChoice.getItems().setAll(BearTrapChoiceEnum.values());
+        comboBoxTrapChoice.setValue(BearTrapChoiceEnum.SELECTED);
+        comboBoxTrapChoice.valueProperty().addListener((obs, oldValue, newValue) -> {
+            if (newValue != null) {
+                publishWhenReady(ConfigurationKeyEnum.BEAR_TRAP_CHOICE_STRING, newValue.name());
+            }
+        });
+        labelTrapChoiceHelper.textProperty().bind(Bindings.createStringBinding(this::trapChoiceHelp,
+                comboBoxTrapChoice.valueProperty(), checkBoxTakeTurns.selectedProperty(),
+                comboBoxTrapNumber.getItems()));
+    }
+
+    private String trapChoiceHelp() {
+        if (!checkBoxTakeTurns.isSelected()) {
+            return "Turn on Take turns below to let the bot choose between the two traps.";
+        }
+        if (comboBoxTrapNumber.getItems().size() < 2) {
+            return "Set both event timers above to let the bot choose between the two traps.";
+        }
+        BearTrapChoiceEnum choice = comboBoxTrapChoice.getValue();
+        if (choice == null) {
+            return "";
+        }
+        return choice.flexible()
+                ? choice.description() + " The first rally called or joined locks the account for 48 hours."
+                : choice.description();
     }
 
     private void configureParticipationTriggerTooltip() {
@@ -373,6 +410,9 @@ public class BearTrapLayoutController extends AbstractProfileController {
         comboBoxTrapNumber.disableProperty().bind(
                 disabledUntilEnabled.or(Bindings.isEmpty(comboBoxTrapNumber.getItems())));
         comboBoxParticipationTrigger.disableProperty().bind(disabledUntilEnabled);
+        comboBoxTrapChoice.disableProperty().bind(disabledUntilEnabled
+                .or(checkBoxTakeTurns.selectedProperty().not())
+                .or(Bindings.size(comboBoxTrapNumber.getItems()).lessThan(2)));
         checkBoxCallRally.disableProperty().bind(disabledUntilEnabled);
         checkBoxEnableJoin.disableProperty().bind(disabledUntilEnabled);
 
@@ -446,6 +486,24 @@ public class BearTrapLayoutController extends AbstractProfileController {
     public Map<ConfigurationKeyEnum, String> captureRegisteredValues() {
         Map<ConfigurationKeyEnum, String> values = super.captureRegisteredValues();
         values.put(ConfigurationKeyEnum.BEAR_SQUADS_REPEAT_BOOL, Boolean.toString(squadsRepeat.get()));
+        BearTrapChoiceEnum choice = comboBoxTrapChoice.getValue();
+        values.put(ConfigurationKeyEnum.BEAR_TRAP_CHOICE_STRING,
+                (choice == null ? BearTrapChoiceEnum.SELECTED : choice).name());
+        BearTrapParticipationTriggerEnum trigger = comboBoxParticipationTrigger.getValue();
+        values.put(ConfigurationKeyEnum.BEAR_TRAP_ICON_PARTICIPATION_FALLBACK_BOOL,
+                Boolean.toString(trigger != null && trigger.isIconFallbackEnabled()));
+        timerBindings.forEach(binding -> {
+            LocalDateTime schedule = binding.editor().getDateTime();
+            values.put(binding.scheduleKey(),
+                    schedule == null ? "" : UtcDateTimeValue.formatPersisted(schedule));
+            ProtectionMode mode = binding.protectionMode().getValue();
+            if (mode == null) {
+                mode = ProtectionMode.OFF;
+            }
+            values.put(binding.enabledKey(), Boolean.toString(mode != ProtectionMode.OFF));
+            values.put(binding.blockRalliesKey(), Boolean.toString(mode == ProtectionMode.BLOCK_RALLIES));
+            values.put(binding.pauseAllKey(), Boolean.toString(mode == ProtectionMode.PAUSE_ALL));
+        });
         return values;
     }
 
@@ -498,6 +556,8 @@ public class BearTrapLayoutController extends AbstractProfileController {
                     ConfigurationKeyEnum.BEAR_SQUADS_REPEAT_BOOL)));
             boolean iconFallback = Boolean.TRUE.equals(profile.<Boolean>getConfiguration(
                     ConfigurationKeyEnum.BEAR_TRAP_ICON_PARTICIPATION_FALLBACK_BOOL));
+            comboBoxTrapChoice.setValue(BearTrapChoiceEnum.parse(profile.<String>getConfiguration(
+                    ConfigurationKeyEnum.BEAR_TRAP_CHOICE_STRING)));
             comboBoxParticipationTrigger.setValue(
                     BearTrapParticipationTriggerEnum.fromIconFallbackEnabled(iconFallback));
             timerBindings.forEach(binding -> binding.editor().setDateTime(

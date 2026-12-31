@@ -59,6 +59,7 @@ public class ScheduleService {
 			ConfigurationKeyEnum.BEAR_TRAP_PREPARATION_TIME_INT,
 			ConfigurationKeyEnum.BEAR_TRAP_PRIORITY_SLOT_BOOL,
 			ConfigurationKeyEnum.BEAR_TRAP_TAKE_TURNS_BOOL,
+			ConfigurationKeyEnum.BEAR_TRAP_CHOICE_STRING,
 			ConfigurationKeyEnum.BEAR_TRAP_PRIORITY_LEAD_MINUTES_INT,
 			ConfigurationKeyEnum.BEAR_TRAP_SCHEDULE_DATETIME_STRING,
 			ConfigurationKeyEnum.BEAR_TRAP_TIMER_2_SCHEDULE_DATETIME_STRING);

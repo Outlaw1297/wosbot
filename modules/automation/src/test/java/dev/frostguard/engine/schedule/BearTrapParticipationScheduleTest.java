@@ -97,7 +97,6 @@ class BearTrapParticipationScheduleTest {
         assertTrue(plan.prioritySlot());
         assertFalse(plan.urgentForSlot());
         assertEquals(8, plan.priorityLeadMinutes());
-        assertEquals(0L, BearTrapParticipationSchedule.slotPriorityBoost(profile));
         assertFalse(BearTrapParticipationSchedule.shouldClaimEmulatorNow(profile));
     }
 
@@ -119,8 +118,6 @@ class BearTrapParticipationScheduleTest {
 
         assertEquals(LocalDateTime.of(2026, 7, 29, 18, 42), plan.nextRun());
         assertTrue(plan.urgentForSlot());
-        assertEquals(BearTrapParticipationSchedule.URGENT_SLOT_PRIORITY_BOOST,
-                BearTrapParticipationSchedule.slotPriorityBoost(profile, atArrival, ZoneId.of("UTC")));
         assertEquals(BearTrapParticipationSchedule.URGENT_TASK_PRIORITY,
                 BearTrapParticipationSchedule.taskPriority(profile, atArrival, ZoneId.of("UTC")));
         assertTrue(BearTrapParticipationSchedule.shouldClaimEmulatorNow(profile, atArrival, ZoneId.of("UTC")));
@@ -139,7 +136,9 @@ class BearTrapParticipationScheduleTest {
 
         assertEquals(LocalDateTime.of(2026, 7, 29, 18, 50), plan.nextRun());
         assertEquals(0, plan.priorityLeadMinutes());
-        assertEquals(0L, BearTrapParticipationSchedule.slotPriorityBoost(profile));
+        profile.setConfig(ConfigurationKeyEnum.BEAR_TRAP_EVENT_BOOL, true);
+        assertFalse(BearTrapParticipationSchedule.shouldClaimEmulatorNow(profile,
+                Clock.fixed(Instant.parse("2026-07-29T19:05:00Z"), ZoneId.of("UTC")), ZoneId.of("UTC")));
     }
 
     private static AccountDescriptor profileWithTrapTwo() {

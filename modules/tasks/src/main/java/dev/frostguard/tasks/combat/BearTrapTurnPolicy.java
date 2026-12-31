@@ -17,6 +17,8 @@ final class BearTrapTurnPolicy {
     static final Duration FULL_TURN = Duration.ofSeconds(90);
     /** A switch takes about 40 seconds, so a later one leaves the next account nothing to do. */
     static final Duration LAST_SWITCH_BEFORE_END = Duration.ofSeconds(90);
+    /** Starting another emulator and signing in took about 90 seconds on 2026-12-30, longer behind other starts. */
+    static final Duration LAST_COLD_START_BEFORE_END = Duration.ofSeconds(180);
     /** Handing over, a short visit of the other account, and coming back took 100 to 110 seconds live. */
     static final Duration ROUND_TRIP = Duration.ofSeconds(110);
     /** From the end of one turn until the next account can act. */
@@ -27,9 +29,27 @@ final class BearTrapTurnPolicy {
     static final Duration APPROACH = Duration.ofSeconds(18);
     /** Up to 20 seconds to call, 5 minutes to gather, and a march of about 20 seconds. */
     static final Duration LAST_CALL_BEFORE_END = Duration.ofSeconds(345);
+    /** Operator, 2026-12-30. */
+    static final Duration PET_SKILLS_LAST = Duration.ofHours(1);
     static final int EMPTY_CHECKS = 2;
+    /** Six recalls took about 25 seconds; this only bounds a recall that does not take effect. */
+    static final int MAX_RECALLS_WITHOUT_WAITING = 12;
+    static final Duration WAIT_STEP = Duration.ofSeconds(10);
 
     private BearTrapTurnPolicy() {
+    }
+
+    /** Whether pet skills activated now still cover the end of the trap. */
+    static boolean petsCoverTrap(Duration untilEnd) {
+        return untilEnd.compareTo(PET_SKILLS_LAST) <= 0;
+    }
+
+    /**
+     * While both traps are open, the first join could lock the account to the other one. Its own
+     * rally is certain to target the right trap. An account that calls none can only join.
+     */
+    static boolean holdJoins(boolean otherTrapOpen, boolean locked, boolean callsOwnRally) {
+        return otherTrapOpen && !locked && callsOwnRally;
     }
 
     /** Whether a rally called after the given wait still reaches the trap. */
@@ -72,6 +92,18 @@ final class BearTrapTurnPolicy {
         }
         return lastJoin == JoinResult.NO_FREE_MARCH || lastJoin == JoinResult.NOT_JOINING
                 || emptyChecks >= (peerCallIsDue(untilPeerCanCall, untilEnd) ? 1 : EMPTY_CHECKS);
+    }
+
+    /**
+     * Across emulators an account does not stay for its own rally: the next account has usually
+     * played less, and the rotation brings this one back when its rally is home.
+     */
+    static boolean handOverSlot(boolean peerReady, boolean coldStart, Duration onTurn, Duration untilEnd,
+            boolean rallyPending, Optional<Duration> untilPeerCanCall, JoinResult lastJoin, int emptyChecks) {
+        if (coldStart && untilEnd.compareTo(LAST_COLD_START_BEFORE_END) < 0) {
+            return false;
+        }
+        return handOver(peerReady, onTurn, untilEnd, rallyPending, untilPeerCanCall, lastJoin, emptyChecks);
     }
 
     private static boolean peerCallIsDue(Optional<Duration> untilPeerCanCall, Duration untilEnd) {

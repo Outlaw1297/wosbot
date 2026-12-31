@@ -24,8 +24,6 @@ public final class BearTrapParticipationSchedule {
     private static final int DEFAULT_PRIORITY_LEAD_MINUTES = 8;
     private static final int MAX_PRIORITY_LEAD_MINUTES = 60;
     private static final int TRAP_DURATION_MINUTES = 30;
-    /** Same magnitude as city-shield urgency so priority Bear accounts claim slots first. */
-    public static final long URGENT_SLOT_PRIORITY_BOOST = 1_000_000L;
     public static final int URGENT_TASK_PRIORITY = 930;
 
     private static final DateTimeFormatter CONFIG_DATE_TIME =
@@ -44,8 +42,13 @@ public final class BearTrapParticipationSchedule {
         }
 
         int trapNumber = selectedTrapNumber(profile);
+        Optional<LocalDateTime> configuredActivation = configuredActivation(profile, scheduleKey(trapNumber));
+        Optional<BearTrapPlanner.Occurrence> chosen = BearTrapChoices.chosen(profile, clock);
+        if (chosen.isPresent()) {
+            trapNumber = chosen.get().trap();
+            configuredActivation = Optional.of(LocalDateTime.ofInstant(chosen.get().start(), ZoneOffset.UTC));
+        }
         ConfigurationKeyEnum scheduleKey = scheduleKey(trapNumber);
-        Optional<LocalDateTime> configuredActivation = configuredActivation(profile, scheduleKey);
         if (configuredActivation.isEmpty()) {
             return Optional.empty();
         }
@@ -66,6 +69,11 @@ public final class BearTrapParticipationSchedule {
         Instant preparationStart = window.getState() == WindowState.INSIDE
                 ? window.getCurrentWindowStart()
                 : window.getNextWindowStart();
+        if (BearTrapTurns.enabled(profile)) {
+            Instant activation = preparationStart.plus(preparationMinutes, ChronoUnit.MINUTES);
+            priorityLeadMinutes = Math.max(priorityLeadMinutes,
+                    BearTrapTurns.fleetLeadMinutes(activation, clock) - preparationMinutes);
+        }
         Instant arrivalStart = prioritySlot
                 ? preparationStart.minus(priorityLeadMinutes, ChronoUnit.MINUTES)
                 : preparationStart;
@@ -101,6 +109,30 @@ public final class BearTrapParticipationSchedule {
         return profile != null && (Boolean.TRUE.equals(
                 profile.getConfig(ConfigurationKeyEnum.BEAR_TRAP_PRIORITY_SLOT_BOOL, Boolean.class))
                 || BearTrapTurns.enabled(profile));
+    }
+
+    /** Start of the running trap, or of the next one. */
+    static Optional<Instant> activation(AccountDescriptor profile, Clock clock) {
+        if (profile == null) {
+            return Optional.empty();
+        }
+        Optional<BearTrapPlanner.Occurrence> chosen = BearTrapChoices.chosen(profile, clock);
+        if (chosen.isPresent()) {
+            return Optional.of(chosen.get().start());
+        }
+        int preparationMinutes = preparationMinutes(profile);
+        return configuredActivation(profile, scheduleKey(selectedTrapNumber(profile))).map(anchor -> {
+            var window = BearTrapHelper.calculateWindow(anchor.toInstant(ZoneOffset.UTC),
+                    preparationMinutes, TRAP_DURATION_MINUTES, 2, clock);
+            Instant preparation = window.getState() == WindowState.INSIDE
+                    ? window.getCurrentWindowStart()
+                    : window.getNextWindowStart();
+            return preparation.plus(preparationMinutes, ChronoUnit.MINUTES);
+        });
+    }
+
+    static Instant endOf(Instant activation) {
+        return activation.plus(TRAP_DURATION_MINUTES, ChronoUnit.MINUTES);
     }
 
     /** The event this account should be claiming the emulator for right now. */
@@ -142,20 +174,6 @@ public final class BearTrapParticipationSchedule {
         return Math.min(configured, MAX_PRIORITY_LEAD_MINUTES);
     }
 
-    public static long slotPriorityBoost(AccountDescriptor profile) {
-        return slotPriorityBoost(profile, Clock.systemUTC(), ZoneId.systemDefault());
-    }
-
-    static long slotPriorityBoost(AccountDescriptor profile, Clock clock, ZoneId queueZone) {
-        if (!prioritySlotEnabled(profile)) {
-            return 0L;
-        }
-        return resolve(profile, clock, queueZone)
-                .filter(Plan::urgentForSlot)
-                .map(plan -> URGENT_SLOT_PRIORITY_BOOST)
-                .orElse(0L);
-    }
-
     public static int taskPriority(AccountDescriptor profile) {
         return taskPriority(profile, Clock.systemUTC(), ZoneId.systemDefault());
     }
@@ -172,10 +190,14 @@ public final class BearTrapParticipationSchedule {
 
     /** True when this profile should take the emulator from a same-emulator sibling. */
     public static boolean shouldClaimEmulatorNow(AccountDescriptor profile) {
+        return shouldClaimEmulatorNow(profile, Clock.systemUTC());
+    }
+
+    static boolean shouldClaimEmulatorNow(AccountDescriptor profile, Clock clock) {
         if (BearTrapTurns.enabled(profile)) {
             return BearTrapTurns.holdsTurn(profile);
         }
-        return shouldClaimEmulatorNow(profile, Clock.systemUTC(), ZoneId.systemDefault());
+        return shouldClaimEmulatorNow(profile, clock, ZoneId.systemDefault());
     }
 
     static boolean shouldClaimEmulatorNow(AccountDescriptor profile, Clock clock, ZoneId queueZone) {
@@ -194,12 +216,12 @@ public final class BearTrapParticipationSchedule {
                 : ConfigurationKeyEnum.BEAR_TRAP_SCHEDULE_DATETIME_STRING;
     }
 
-    private static int selectedTrapNumber(AccountDescriptor profile) {
+    static int selectedTrapNumber(AccountDescriptor profile) {
         Integer configured = profile.getConfig(ConfigurationKeyEnum.BEAR_TRAP_NUMBER_INT, Integer.class);
         return configured != null && configured == 2 ? 2 : DEFAULT_TRAP_NUMBER;
     }
 
-    private static Optional<LocalDateTime> configuredActivation(
+    static Optional<LocalDateTime> configuredActivation(
             AccountDescriptor profile,
             ConfigurationKeyEnum scheduleKey) {
         return profile.getConfigs().stream()

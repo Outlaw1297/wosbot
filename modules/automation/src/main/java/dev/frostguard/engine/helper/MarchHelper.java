@@ -47,6 +47,7 @@ public class MarchHelper {
     private static final PointData FORMATION_SCROLL_INITIAL_TO = new PointData(182, 120);
     private static final int FORMATION_SCROLL_DURATION_MS = 600;
     private static final long FORMATION_SCROLL_SETTLE_MS = 800;
+    private static final long FORMATION_LABEL_SETTLE_MS = 700;
     // "Idle" measures ~145 white pixels, a countdown ~255-285, so the gap is wide. Orange "Unlock"
     // (~260) and red "Unavailable" (~565) never overlap white; stationed rows have no status line.
     private static final int COLOUR_PRESENT_MIN = 60;
@@ -289,6 +290,15 @@ public class MarchHelper {
             return false;
         }
         FormationSlotStateClassifier.State state = inspectFormationSlot(flagNumber, frame);
+        // Hold Rally can open Deploy before the flag labels are painted. One later
+        // look separates that blank frame from a slot that is actually empty.
+        if (state == FormationSlotStateClassifier.State.EMPTY_OR_MISSING) {
+            interruptibleWait(FORMATION_LABEL_SETTLE_MS);
+            FormationFrame settled = flagNumber <= 8 ? captureFormationFrame(flagNumber) : frame;
+            if (settled != null) {
+                state = inspectFormationSlot(flagNumber, settled);
+            }
+        }
         if (state != FormationSlotStateClassifier.State.SAVED) {
             log.warn("Formation #" + flagNumber + " is " + state.name().toLowerCase().replace('_', ' ')
                     + " - not selecting it");

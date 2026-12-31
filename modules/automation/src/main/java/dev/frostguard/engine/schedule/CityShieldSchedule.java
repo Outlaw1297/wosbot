@@ -21,8 +21,8 @@ import dev.frostguard.engine.service.CityShieldService;
  * <p>Maintain re-applies once remaining cover is at or under the profile's
  * {@link ConfigurationKeyEnum#CITY_SHIELD_REAPPLY_MINUTES_INT} lead time
  * (default 60 minutes), including all the way to expiry. Longer timers schedule
- * the next visit when that window opens. Near-expiry accounts also receive a
- * large emulator-slot priority boost.
+ * the next visit when that window opens. Near-expiry accounts also pass ordinary
+ * profiles in the emulator slot queue.
  *
  * <p>Event windows run from a configured UTC start through the next UTC midnight.
  * After the window ends, the next start advances by the configured cooldown days
@@ -39,8 +39,6 @@ public final class CityShieldSchedule {
     public static final Duration CRITICAL_REMAINING = Duration.ofMinutes(15);
     public static final Duration OPEN_FAILED_RETRY = Duration.ofMinutes(10);
     public static final Duration APPLY_FAILED_RETRY = Duration.ofMinutes(15);
-    /** Added on top of profile priority so near-expiry shield accounts claim slots first. */
-    public static final long URGENT_SLOT_PRIORITY_BOOST = 1_000_000L;
     public static final int URGENT_TASK_PRIORITY = 930;
     public static final int NORMAL_TASK_PRIORITY = 200;
 
@@ -148,28 +146,27 @@ public final class CityShieldSchedule {
         return configured == null || Boolean.TRUE.equals(configured);
     }
 
-    public static long slotPriorityBoost(AccountDescriptor profile) {
+    /**
+     * True when this shield task should pass ordinary profiles for an emulator slot.
+     *
+     * @param untilDue time until the task is due; cover is judged at that moment
+     */
+    static boolean urgentForSlot(AccountDescriptor profile, boolean eventTask, Duration untilDue, Clock clock) {
         if (profile == null || profile.getId() == null) {
-            return 0L;
+            return false;
         }
-        boolean maintain = Boolean.TRUE.equals(
-                profile.getConfig(ConfigurationKeyEnum.CITY_SHIELD_MAINTAIN_BOOL, Boolean.class));
-        boolean event = Boolean.TRUE.equals(
-                profile.getConfig(ConfigurationKeyEnum.CITY_SHIELD_EVENT_BOOL, Boolean.class));
-        if (!maintain && !event) {
-            return 0L;
+        ConfigurationKeyEnum key = eventTask
+                ? ConfigurationKeyEnum.CITY_SHIELD_EVENT_BOOL
+                : ConfigurationKeyEnum.CITY_SHIELD_MAINTAIN_BOOL;
+        if (!Boolean.TRUE.equals(profile.getConfig(key, Boolean.class))) {
+            return false;
+        }
+        if (eventTask && !resolveEvent(profile, clock, ZoneId.systemDefault())
+                .map(EventPlan::insideWindow).orElse(false)) {
+            return false;
         }
         Duration remaining = CityShieldService.getServices().remaining(profile.getId());
-        if (event) {
-            Optional<EventPlan> plan = resolveEvent(profile);
-            if (plan.isPresent() && plan.get().insideWindow() && shouldReapply(remaining, profile)) {
-                return URGENT_SLOT_PRIORITY_BOOST;
-            }
-        }
-        if (maintain && isUrgent(remaining, profile)) {
-            return URGENT_SLOT_PRIORITY_BOOST;
-        }
-        return 0L;
+        return shouldReapply(remaining.minus(untilDue), profile);
     }
 
     public static int taskPriority(AccountDescriptor profile, boolean eventTask) {

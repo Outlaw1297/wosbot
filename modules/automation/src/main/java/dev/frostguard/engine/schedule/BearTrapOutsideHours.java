@@ -1,6 +1,7 @@
 package dev.frostguard.engine.schedule;
 
 import java.time.Clock;
+import java.time.Instant;
 import java.time.LocalDateTime;
 import java.time.ZoneId;
 import java.util.Optional;
@@ -59,6 +60,12 @@ public final class BearTrapOutsideHours {
         return VISIT_TASKS.contains(task)
                 ? nextOpening(profile, now)
                 : ProfileActiveHours.of(profile).nextOpening(now);
+    }
+
+    /** Whether the account will play the trap starting then on an emulator on top of the limit. */
+    static boolean extraEmulatorAt(AccountDescriptor profile, Instant start) {
+        return enabled(profile) && ProfileActiveHours.of(profile)
+                .nextOpening(LocalDateTime.ofInstant(start, ZoneId.systemDefault())).isPresent();
     }
 
     private static boolean enabled(AccountDescriptor profile) {

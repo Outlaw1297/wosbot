@@ -11,6 +11,7 @@ import static dev.frostguard.api.configs.ConfigurationKeyEnum.BEAR_TRAP_TIMER_2_
 import static dev.frostguard.api.configs.ConfigurationKeyEnum.BEAR_TRAP_TIMER_2_SCHEDULE_DATETIME_STRING;
 
 import java.time.Clock;
+import java.time.Duration;
 import java.time.Instant;
 import java.time.LocalDateTime;
 import java.time.ZoneOffset;
@@ -126,7 +127,8 @@ public final class BearTrapProtectionPolicy {
             AccountDescriptor profile,
             Clock clock,
             TrapSettings settings) {
-        if (!isTimerEnabled(profile, settings)) {
+        boolean takesTurns = takesTurnsIn(profile, settings, clock);
+        if (!takesTurns && !isTimerEnabled(profile, settings)) {
             return;
         }
 
@@ -137,7 +139,9 @@ public final class BearTrapProtectionPolicy {
 
         BearTrapHelper.WindowResult window = BearTrapHelper.calculateWindow(
                 anchor.toInstant(ZoneOffset.UTC),
-                protectionLeadTimeMinutes(profile),
+                takesTurns
+                        ? Math.max(protectionLeadTimeMinutes(profile), BearTrapTurns.fleetLeadMinutes(profile, clock))
+                        : protectionLeadTimeMinutes(profile),
                 ACTIVE_WINDOW_MINUTES,
                 2,
                 clock);
@@ -149,7 +153,7 @@ public final class BearTrapProtectionPolicy {
                 Integer.toString(settings.trapNumber()),
                 Boolean.TRUE.equals(profile.getConfig(settings.blockRalliesKey(), Boolean.class)),
                 Boolean.TRUE.equals(profile.getConfig(settings.pauseAllTasksKey(), Boolean.class))
-                        || takesTurnsIn(profile, settings),
+                        || takesTurns,
                 window.getCurrentWindowEnd()));
     }
 
@@ -161,15 +165,19 @@ public final class BearTrapProtectionPolicy {
     }
 
     /** Any other task would use up the short time an account has between two switches. */
-    private static boolean takesTurnsIn(AccountDescriptor profile, TrapSettings settings) {
-        Integer trap = profile.getConfig(ConfigurationKeyEnum.BEAR_TRAP_NUMBER_INT, Integer.class);
-        return BearTrapTurns.enabled(profile) && settings.trapNumber() == (trap != null && trap == 2 ? 2 : 1);
+    private static boolean takesTurnsIn(AccountDescriptor profile, TrapSettings settings, Clock clock) {
+        if (!BearTrapTurns.enabled(profile)) {
+            return false;
+        }
+        return BearTrapChoices.chosen(profile, clock)
+                .map(chosen -> chosen.trap() == settings.trapNumber()
+                        && !clock.instant().isBefore(chosen.start().minus(Duration.ofMinutes(Math.max(
+                                protectionLeadTimeMinutes(profile),
+                                BearTrapTurns.fleetLeadMinutes(chosen.start(), clock))))))
+                .orElseGet(() -> settings.trapNumber() == BearTrapParticipationSchedule.selectedTrapNumber(profile));
     }
 
     private static boolean isTimerEnabled(AccountDescriptor profile, TrapSettings settings) {
-        if (takesTurnsIn(profile, settings)) {
-            return true;
-        }
         boolean explicitlyConfigured = profile.getEntries().stream()
                 .anyMatch(entry -> settings.enabledKey().equals(entry.getSettingKey()));
         if (explicitlyConfigured) {

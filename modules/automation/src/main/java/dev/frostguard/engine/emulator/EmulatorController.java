@@ -15,7 +15,9 @@ import dev.frostguard.engine.emulator.instance.*;
 import dev.frostguard.api.domain.*;
 import dev.frostguard.engine.input.TapInteractionService;
 import dev.frostguard.engine.schedule.BearTrapOutsideHours;
+import dev.frostguard.engine.schedule.EmulatorSlotQueue;
 import dev.frostguard.engine.schedule.QueuedEmulatorTask;
+import dev.frostguard.engine.schedule.SlotUrgency;
 import dev.frostguard.engine.calibration.AdaptiveCalibrationEngine;
 import dev.frostguard.engine.calibration.FrameEpochGuard;
 import dev.frostguard.engine.helper.SettledFrameScope;
@@ -44,7 +46,7 @@ public class EmulatorController {
     // host CPU/RAM/IO and causes random freezes. This lock guarantees one boot at a time, followed by
     // a configurable settle delay before the next launch is permitted.
     private final ReentrantLock emulatorLaunchLock = new ReentrantLock();
-    private final PriorityQueue<QueuedEmulatorTask> queue   = new PriorityQueue<>();
+    private final EmulatorSlotQueue  queue        = new EmulatorSlotQueue();
     private final Map<Thread, AccountDescriptor> slots = new HashMap<>();
     private final Map<String,Thread> dev2thread   = new HashMap<>();
     private final Map<Thread,String> thread2dev   = new HashMap<>();
@@ -557,6 +559,11 @@ public class EmulatorController {
 
     public void adquireEmulatorSlot(AccountDescriptor profile, QueuePositionListener listener)
             throws InterruptedException {
+        adquireEmulatorSlot(profile, listener, SlotUrgency.Source.NONE);
+    }
+
+    public void adquireEmulatorSlot(AccountDescriptor profile, QueuePositionListener listener,
+            SlotUrgency.Source urgency) throws InterruptedException {
         Thread self = Thread.currentThread();
         String devIdx = profile.getEmulatorNumber();
         if (devIdx == null || devIdx.isBlank()) throw new IllegalArgumentException("Missing emulator number");
@@ -587,12 +594,15 @@ public class EmulatorController {
                             takingHandoff || BearTrapOutsideHours.visitOpen(profile))) {
                 grant(self, devIdx, profile); return;
             }
-            QueuedEmulatorTask ticket = new QueuedEmulatorTask(self, profile, slotTurnFor(profile));
-            queue.add(ticket);
+            QueuedEmulatorTask ticket = queue.join(self, profile, slotTurnFor(profile), urgency);
             LOG.info("{} queued (slots {}/{}, reserved={})",
                     profile.getName(), slots.size(), maxSlots, handoffReservations.size());
+            try {
                 while (true) {
                 expireStaleHandoffReservations(System.currentTimeMillis());
+                // Every waiter is re-evaluated, so an ordinary head cannot take a slot
+                // before another waiter has noticed that it became urgent.
+                if (queue.refresh(System.nanoTime())) cond.signalAll();
                 boolean atHead = queue.peek() == ticket;
                 boolean handoff = isHandoffReservation(devIdx, profile.getId());
                 boolean skipsLimit = handoff || BearTrapOutsideHours.visitOpen(profile);
@@ -604,14 +614,32 @@ public class EmulatorController {
                 }
                 if (!atHead && room && free) {
                     QueuedEmulatorTask head = queue.peek();
-                    if (head != null && devConflict(head.getEmulatorNumber(), head.getThread())) break;
+                    if (head != null && devConflict(head.getEmulatorNumber(), head.getThread())
+                            && !urgentWaiterAhead(ticket)) break;
                 }
                 cond.await(1, TimeUnit.SECONDS);
-                int pos = rankOf(ticket); profile.setQueuePosition(pos); listener.onQueuePositionChanged(self, pos);
+                int pos = queue.rankOf(ticket); profile.setQueuePosition(pos); listener.onQueuePositionChanged(self, pos);
+                }
+            } catch (InterruptedException | RuntimeException ex) {
+                // A ticket nobody waits on would hold the head of the queue.
+                if (queue.remove(ticket)) cond.signalAll();
+                throw ex;
             }
-            queue.remove(ticket);
+            queue.served(ticket, isHandoffReservation(devIdx, profile.getId())
+                    || BearTrapOutsideHours.visitOpen(profile));
             grant(self, devIdx, profile);
         } finally { lock.unlock(); }
+    }
+
+    /** True when an urgent waiter earlier in the queue could take the free slot itself. */
+    private boolean urgentWaiterAhead(QueuedEmulatorTask ticket) {
+        for (QueuedEmulatorTask waiter : queue.waiters()) {
+            if (waiter == ticket || !waiter.getUrgency().urgent()) return false;
+            if (canClaimDevice(waiter.getEmulatorNumber(), waiter.getThread(), waiter.getProfileId(), false)) {
+                return true;
+            }
+        }
+        return false;
     }
 
     public void releaseEmulatorSlot(AccountDescriptor profile) {
@@ -701,6 +729,29 @@ public class EmulatorController {
     }
 
     /**
+     * The limit in use without emulators on top of it, or the configured one before the engine has
+     * started. Takes no lock, because the slot queue asks for it.
+     */
+    public int configuredMaxRunningEmulators() {
+        if (backend != null) {
+            return maxSlots;
+        }
+        int fallback = Integer.parseInt(ConfigurationKeyEnum.MAX_RUNNING_EMULATORS_INT.getDefaultValue());
+        try {
+            return Optional.ofNullable(ConfigService.obtain().loadGlobalSettings())
+                    .map(c -> c.get(ConfigurationKeyEnum.MAX_RUNNING_EMULATORS_INT.name()))
+                    .map(Integer::parseInt)
+                    .orElse(fallback);
+        } catch (RuntimeException ex) {
+            return fallback;
+        }
+    }
+
+    public boolean startsOneEmulatorAtATime() {
+        return isStaggeredStartupEnabled();
+    }
+
+    /**
      * True when at least one waiter needs a different emulator than
      * {@code deviceIndex}. Same-emulator siblings waiting for a character
      * switch do not count — they can still receive a reserved handoff. Neither does an
@@ -712,7 +763,7 @@ public class EmulatorController {
         }
         lock.lock();
         try {
-            for (QueuedEmulatorTask waiter : queue) {
+            for (QueuedEmulatorTask waiter : queue.waiters()) {
                 String waiterEmu = waiter.getEmulatorNumber();
                 if (waiterEmu != null && !waiterEmu.isBlank() && !deviceIndex.equals(waiterEmu)
                         && !BearTrapOutsideHours.visitOpen(waiter.getProfile())) {
@@ -849,12 +900,6 @@ public class EmulatorController {
     private boolean coolingDown(String d) {
         Long exp = cooldowns.get(d);
         return exp != null && System.currentTimeMillis() < exp;
-    }
-
-    private int rankOf(QueuedEmulatorTask target) {
-        int r = 1;
-        for (QueuedEmulatorTask e : queue) { if (e.equals(target)) return r; r++; }
-        return 0;
     }
 
     private long readCooldownMs() {

@@ -31,6 +31,8 @@ final class BearTrapTurnOrder {
     private boolean started;
     private final Set<Long> prepared = new HashSet<>();
     private final Set<Long> participants = new HashSet<>();
+    private final Set<Long> petsPending = new HashSet<>();
+    private final Set<Long> troopsReturning = new HashSet<>();
     private final Set<Long> passedOver = new HashSet<>();
     private final Map<Long, Integer> missedSignIns = new HashMap<>();
     private final Map<Long, Instant> rallyBackAt = new HashMap<>();
@@ -81,6 +83,30 @@ final class BearTrapTurnOrder {
         return prepared.contains(account);
     }
 
+    synchronized void petsPending(long account, boolean pending) {
+        if (pending) {
+            petsPending.add(account);
+        } else {
+            petsPending.remove(account);
+        }
+    }
+
+    synchronized boolean petsPending(long account) {
+        return petsPending.contains(account);
+    }
+
+    synchronized void troopsReturning(long account, boolean returning) {
+        if (returning) {
+            troopsReturning.add(account);
+        } else {
+            troopsReturning.remove(account);
+        }
+    }
+
+    synchronized boolean troopsReturning(long account) {
+        return troopsReturning.contains(account);
+    }
+
     synchronized void finish(long account, List<Long> ready, Instant now) {
         if (isHolder(account) && !ready.isEmpty()) {
             grant(next(ready, withoutBenched(ready)), now);
@@ -106,6 +132,10 @@ final class BearTrapTurnOrder {
         return backAt != null && now.isBefore(backAt) ? Duration.between(now, backAt) : Duration.ZERO;
     }
 
+    synchronized boolean tookPart(long account) {
+        return participants.contains(account);
+    }
+
     /** Reports once whether the account took part, so that its other tasks are resumed once. */
     synchronized boolean leave(long account) {
         return participants.remove(account);
@@ -116,6 +146,8 @@ final class BearTrapTurnOrder {
         holder = null;
         started = false;
         prepared.clear();
+        petsPending.clear();
+        troopsReturning.clear();
         passedOver.clear();
         missedSignIns.clear();
         rallyBackAt.clear();

@@ -9,8 +9,7 @@ timer, and re-applies when unprotected or when remaining cover is in the
 configured reapply lead (`CITY_SHIELD_REAPPLY_MINUTES_INT`, default 60 minutes
 before expiry, through 0). Longer timers schedule the next visit when that
 window opens. Applying a shield resets the on-screen timer to the used duration.
-Near-expiry (or unprotected) accounts receive a large emulator-slot priority
-boost and the task itself ranks just under city-upgrade urgency. When backpack
+The task ranks just under city-upgrade urgency while cover is thin. When backpack
 Owned is 0, Use opens Obtain more; with buy-with-gems enabled the task taps
 Buy & Use then the gem Purchase confirm, then verifies the Wars timer. With
 buy-with-gems off, or if the timer never appears, it retries later.
@@ -39,6 +38,21 @@ their own field binding.
   an active Wars timer.
 - Status service feeds the window title and profile table as
   `Shielded HH:MM:SS` / `Xd HH:MM:SS` or `Unprotected`.
+- The expiry is saved in `cache/account-status.properties` of the workspace and
+  restored on start while still ahead. The next shield visit reads the game again.
+
+## Emulator slot priority
+
+An account whose shield task is due within a minute, and whose cover is then
+unknown or inside the reapply lead, waits ahead of ordinary accounts for an
+emulator slot. An event task also has to be inside its window. Bear Trap
+accounts go first, and a shield task paused by Bear Trap protection is not
+urgent.
+
+Failures retry every 10 to 15 minutes, so an account gets at most two such
+slots. Later attempts wait in the normal order until a shield reaching past the
+reapply lead is confirmed, or four hours have passed since the first of them.
+The count is kept in memory. Covered by automated tests only.
 
 ## Evidence
 

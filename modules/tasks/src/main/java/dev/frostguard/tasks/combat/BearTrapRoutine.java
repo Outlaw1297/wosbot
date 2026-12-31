@@ -9,12 +9,16 @@ import dev.frostguard.api.domain.FormationSlots;
 import dev.frostguard.api.domain.ImageSearchResultData;
 import dev.frostguard.api.domain.PointData;
 import dev.frostguard.api.domain.OcrSettingsData;
+import dev.frostguard.api.domain.RawImageData;
 import dev.frostguard.engine.error.StopExecutionException;
 import dev.frostguard.engine.error.TaskPreemptedException;
 import dev.frostguard.engine.helper.BearTrapHelper;
 import dev.frostguard.engine.helper.TemplateSearchHelper.SearchConfig;
+import dev.frostguard.engine.nav.CommonGameAreas;
+import dev.frostguard.engine.nav.CommonOCRSettings;
 import dev.frostguard.engine.schedule.DelayedTask;
 import dev.frostguard.engine.schedule.BearTrapParticipationSchedule;
+import dev.frostguard.engine.schedule.BearTrapChoices;
 import dev.frostguard.engine.schedule.BearTrapTurns;
 import dev.frostguard.engine.schedule.LaunchPoint;
 import dev.frostguard.engine.schedule.TaskQueue;
@@ -102,6 +106,12 @@ private static final PointData BEAR_TRAP_2_GO_BUTTON_BR_VALUE = new PointData(62
 
 private static final PointData BEAR_CENTER_POINT_VALUE = new PointData(370, 507);
 
+static final SearchConfig RALLY_BUTTON_SEARCH = SearchConfig.builder()
+        .withThreshold(80)
+        .withArea(CommonGameAreas.BEAR_RALLY_BUTTON_AREA)
+        .withMaxAttempts(TEMPLATE_SEARCH_RETRIES_MAX_VALUE)
+        .build();
+
 private static final PointData PET_RAZORBACK_TL_VALUE = new PointData(100, 410);
 
 private static final PointData PET_RAZORBACK_BR_VALUE = new PointData(160, 460);
@@ -172,6 +182,15 @@ private BearTrapJoinPriority.Decision joinDecision = new BearTrapJoinPriority.De
         BearTrapJoinPriority.Outcome.JOIN_DISABLED, false);
 private boolean loggedJoinGate;
 
+private boolean sharedSlots;
+private final BearTrapLateRecall lateRecall = new BearTrapLateRecall();
+private BearTrapTurns.Window turn;
+private boolean loggedJoinHold;
+
+/** One sample per run of the bot shows how the game marks an own rally that is out. */
+private static final AtomicBoolean OWN_RALLY_SAMPLED = new AtomicBoolean();
+private boolean warSamplePending;
+
 private int trapNumber;
 
 private int ownRallyFlag;
@@ -200,6 +219,7 @@ public BearTrapRoutine(AccountDescriptor profile, TpDailyTaskEnum tpTask) {
 @Override
     protected void execute() {
         hydrateConfiguration();
+        lateRecall.reset();
 
         if (BearTrapTurns.enabled(profile)) {
             executeTurn();
@@ -229,12 +249,13 @@ public BearTrapRoutine(AccountDescriptor profile, TpDailyTaskEnum tpTask) {
             LocalDateTime now = LocalDateTime.now(ZoneId.of("UTC"));
 
             if (now.isBefore(timing.activationTime)) {
-                performPreparationPhase(timing.activationTime);
+                performPreparationPhase(timing);
             } else {
                 logInfo(routineLogBearTrapLine("Trap is already ACTIVE (preparation time passed)"));
 
 
-                logInfo(routineLogBearTrapLine("Executing essential setup (pets and navigation)..."));
+                logInfo(routineLogBearTrapLine("Executing essential setup (recall, pets and navigation)..."));
+                recallLate();
                 if (usePets) {
                     logInfo(routineLogBearTrapLine("Activating pets..."));
                     enablePetsFlow();
@@ -275,7 +296,9 @@ public BearTrapRoutine(AccountDescriptor profile, TpDailyTaskEnum tpTask) {
      * accounts between visits, so only the visit that sees the end moves on to the next trap.
      */
     private void executeTurn() {
-        if (!hasInsideWindow()) {
+        // The turn begins with the early arrival. Leaving then gave the emulator away until after the trap.
+        Optional<BearTrapTurns.Window> window = BearTrapTurns.window(profile);
+        if (window.isEmpty()) {
             if (BearTrapTurns.leave(profile)) {
                 logInfo(routineLogBearTrapLine("The trap ended during another account's turn."));
                 cleanupFlow();
@@ -289,54 +312,178 @@ public BearTrapRoutine(AccountDescriptor profile, TpDailyTaskEnum tpTask) {
         }
 
         BearTrapTurns.begin(profile);
-        TrapTimingShape timing = computeTrapTiming();
+        sharedSlots = BearTrapTurns.sharesSlots(profile);
+        turn = window.get();
+        if (BearTrapChoices.flexible(profile)) {
+            trapNumber = turn.trap();
+            logInfo(routineLogBearTrapLine("Playing Bear Trap " + trapNumber + " starting " + turn.activation() + "."));
+        }
+        LocalDateTime activation = LocalDateTime.ofInstant(window.get().activation(), ZoneOffset.UTC);
+        TrapTimingShape timing = new TrapTimingShape(activation.minusMinutes(trapPreparationTime), activation,
+                LocalDateTime.ofInstant(window.get().end(), ZoneOffset.UTC));
         boolean ended = false;
+        boolean failed = false;
         LocalDateTime nextTurn = LocalDateTime.now();
         try {
             initializeOCRHelpersFlow();
             boolean atTrap = false;
             if (!BearTrapTurns.isPrepared(profile)) {
-                prepareForTurns(timing);
-                atTrap = true;
+                atTrap = prepareForTurns(timing);
+            } else if (BearTrapTurns.troopsReturning(profile)) {
+                if (sharedSlots) {
+                    startRecall();
+                } else {
+                    recallLate();
+                }
             }
-            if (utcNow().isBefore(timing.activationTime)) {
-                if (BearTrapTurns.peerNeedsPreparation(profile)) {
+            boolean early = utcNow().isBefore(timing.activationTime);
+            if (early) {
+                if (!waitForActivation(timing)) {
                     logInfo(routineLogBearTrapLine("Prepared. Handing over so that the next account can prepare."));
                     return;
                 }
-                sleepTask(Duration.between(utcNow(), timing.activationTime).toMillis() + 2000);
+            }
+            if (BearTrapTurns.petsPending(profile)) {
+                activatePetsForTurns(timing);
+            }
+            if (early && !atTrap && sharedSlots && callOwnRally) {
+                atTrap = reachBearTrap(trapNumber);
             }
             ended = takeTurn(timing.endTime, atTrap);
         } catch (Exception e) {
             TaskControlSignals.rethrowControlSignal(e);
             logError(routineLogBearTrapLine("Turn stopped on an unexpected problem: " + e.getMessage()), e);
+            failed = true;
             nextTurn = LocalDateTime.now().plusSeconds(TURN_RETRY_SECONDS);
         } finally {
             ownRallyActive.set(false);
+            turn = null;
             if (ended) {
                 BearTrapTurns.leave(profile);
                 cleanupFlow();
                 deferToNextWindow();
             } else {
-                BearTrapTurns.finish(profile);
+                BearTrapTurns.finish(profile, failed);
                 reschedule(nextTurn);
             }
         }
     }
 
-    private void prepareForTurns(TrapTimingShape timing) {
-        if (utcNow().isBefore(timing.activationTime)) {
-            prepareForTrapFlow();
-        } else {
-            logInfo(routineLogBearTrapLine("Trap is already active. Skipping the troop recall."));
-            disableAutojoinFlow();
-            if (usePets) {
-                enablePetsFlow();
+    /** Returns false when another account needs this emulator to prepare. */
+    private boolean waitForActivation(TrapTimingShape timing) {
+        while (true) {
+            if (BearTrapTurns.peerNeedsPreparation(profile)) {
+                return false;
             }
-            reachBearTrap(trapNumber);
+            // Activating while waiting keeps the first seconds of the trap free for the rally.
+            if (BearTrapTurns.petsPending(profile)
+                    && BearTrapTurnPolicy.petsCoverTrap(Duration.between(utcNow(), timing.endTime))) {
+                activatePetsForTurns(timing);
+            }
+            Duration left = Duration.between(utcNow(), timing.activationTime);
+            if ((!sharedSlots && !BearTrapTurns.petsPending(profile))
+                    || left.compareTo(BearTrapTurnPolicy.WAIT_STEP) <= 0) {
+                sleepTask(left.toMillis() + 2000);
+                return true;
+            }
+            sleepTask(BearTrapTurnPolicy.WAIT_STEP.toMillis());
+        }
+    }
+
+    /** Returns true when the camera is at the trap afterwards. */
+    private boolean prepareForTurns(TrapTimingShape timing) {
+        if (sharedSlots) {
+            logInfo(routineLogBearTrapLine("Preparing for Bear Trap shared across emulators..."));
+            disableAutojoinFlow();
+            if (recallTroops) {
+                startRecall();
+            }
+            activatePetsForTurns(timing);
+            BearTrapTurns.prepared(profile);
+            return false;
+        }
+        boolean atTrap;
+        if (utcNow().isBefore(timing.activationTime)) {
+            atTrap = prepareForTrapFlow(() -> activatePetsForTurns(timing));
+        } else {
+            logInfo(routineLogBearTrapLine("Trap is already active."));
+            disableAutojoinFlow();
+            recallLate();
+            activatePetsForTurns(timing);
+            atTrap = reachBearTrap(trapNumber);
             sleepTask(1000);
         }
+        if (!atTrap) {
+            logInfo(routineLogBearTrapLine("The camera did not reach the trap. Moving there again before calling."));
+        }
         BearTrapTurns.prepared(profile);
+        return atTrap;
+    }
+
+    private void activatePetsForTurns(TrapTimingShape timing) {
+        boolean pending = usePets && !activatePetsIfTheyLast(timing.endTime);
+        BearTrapTurns.petsPending(profile, pending);
+    }
+
+    /** Returns false when the skills would run out before the trap ends, so that they are left for later. */
+    private boolean activatePetsIfTheyLast(LocalDateTime trapEnd) {
+        Duration untilEnd = Duration.between(utcNow(), trapEnd);
+        if (!BearTrapTurnPolicy.petsCoverTrap(untilEnd)) {
+            logInfo(routineLogBearTrapLine("Leaving pets for later: their skills last "
+                    + BearTrapTurnPolicy.PET_SKILLS_LAST.toMinutes() + " min and the trap ends in "
+                    + untilEnd.toMinutes() + " min."));
+            return false;
+        }
+        logInfo(routineLogBearTrapLine("Activating pets..."));
+        enablePetsFlow();
+        return true;
+    }
+
+    /** Recalled troops keep walking home after sign-out, so the slot goes to the next account at once. */
+    private void startRecall() {
+        logInfo(routineLogBearTrapLine("Recalling gather troops without waiting for their return..."));
+        boolean home = recallGatherTroopsFlow(false).allHome();
+        BearTrapTurns.troopsReturning(profile, !home);
+    }
+
+    /** The recall button belongs to gathering marches only, so rallies already out stay untouched. */
+    private void recallLate() {
+        if (!recallTroops) {
+            return;
+        }
+        logInfo(routineLogBearTrapLine("Recalling gather troops during the trap..."));
+        BearTrapLateRecall.Look look = recallGatherTroopsFlow(false);
+        lateRecall.started(look, utcNow());
+        rememberReturning(!look.allHome());
+        if (lateRecall.holdsOwnRally() && callOwnRally) {
+            logInfo(routineLogBearTrapLine("The own rally waits up to "
+                    + BearTrapLateRecall.LONGEST_WAIT.toMinutes() + " min for " + look.recalled()
+                    + " recalled march(es)."));
+        }
+    }
+
+    /** Returns true when the marches were looked at again. */
+    private boolean followLateRecall() {
+        boolean held = lateRecall.holdsOwnRally();
+        boolean looked = lateRecall.follow(utcNow(), () -> {
+            BearTrapLateRecall.Look look = recallMarches(false);
+            rememberReturning(!look.allHome());
+            return look;
+        });
+        if (held && !lateRecall.holdsOwnRally()) {
+            logInfo(routineLogBearTrapLine("No longer waiting for recalled troops."));
+        }
+        return looked;
+    }
+
+    private void rememberReturning(boolean returning) {
+        if (turn != null) {
+            BearTrapTurns.troopsReturning(profile, returning);
+        }
+    }
+
+    private boolean mayJoinNow() {
+        return lateRecall.mayJoin(callOwnRally, this::inspectFreeMarches);
     }
 
     /** Returns true when the trap ended during this turn. */
@@ -358,7 +505,11 @@ public BearTrapRoutine(AccountDescriptor profile, TpDailyTaskEnum tpTask) {
                 atTrap = atTrap || reachBearTrap(trapNumber);
                 sleepTask(BearTrapTurns.untilOwnRallyBack(profile).toMillis());
             }
-            boolean rallyPending = callOwnRally && rallyAttempts.allowed(Duration.between(started, utcNow()))
+            if (followLateRecall()) {
+                atTrap = false;
+            }
+            boolean rallyPending = callOwnRally && !lateRecall.holdsOwnRally()
+                    && rallyAttempts.allowed(Duration.between(started, utcNow()))
                     && BearTrapTurnPolicy.canCallAfter(Duration.ZERO, Duration.between(utcNow(), trapEnd))
                     && !BearTrapTurns.ownRallyOut(profile);
             if (rallyPending) {
@@ -372,7 +523,9 @@ public BearTrapRoutine(AccountDescriptor profile, TpDailyTaskEnum tpTask) {
             // Checking the rally list leaves the trap, so the next call has to move back to it.
             atTrap = false;
 
-            BearTrapTurnPolicy.JoinResult join = handleJoinRallies2();
+            BearTrapTurnPolicy.JoinResult join = holdJoins() || !mayJoinNow()
+                    ? BearTrapTurnPolicy.JoinResult.NOTHING_OPEN
+                    : handleJoinRallies2();
             joined += join == BearTrapTurnPolicy.JoinResult.JOINED ? 1 : 0;
             emptyChecks = join == BearTrapTurnPolicy.JoinResult.NOTHING_OPEN ? emptyChecks + 1 : 0;
 
@@ -381,14 +534,19 @@ public BearTrapRoutine(AccountDescriptor profile, TpDailyTaskEnum tpTask) {
             Duration untilEnd = Duration.between(utcNow(), trapEnd);
             boolean wasWaiting = waiting;
             untilOwnRally = BearTrapTurns.untilOwnRallyBack(profile);
-            waiting = callOwnRally && BearTrapTurnPolicy.waitForOwnRally(
+            waiting = !sharedSlots && callOwnRally && BearTrapTurnPolicy.waitForOwnRally(
                     untilOwnRally, untilPeerCanCall, onTurn, untilEnd);
             if (waiting && !wasWaiting) {
                 logInfo(routineLogBearTrapLine("Keeping the turn: own rally is back in "
                         + untilOwnRally.toSeconds() + "s, sooner than a switch there and back."));
             }
-            if (!waiting && BearTrapTurnPolicy.handOver(BearTrapTurns.peerReady(profile), onTurn,
-                    untilEnd, rallyPending, untilPeerCanCall, join, emptyChecks)) {
+            boolean peerReady = BearTrapTurns.peerReady(profile);
+            boolean handOver = sharedSlots
+                    ? BearTrapTurnPolicy.handOverSlot(peerReady, BearTrapTurns.nextIsOnAnotherEmulator(profile),
+                            onTurn, untilEnd, rallyPending, untilPeerCanCall, join, emptyChecks)
+                    : BearTrapTurnPolicy.handOver(peerReady, onTurn,
+                            untilEnd, rallyPending, untilPeerCanCall, join, emptyChecks);
+            if (!waiting && handOver) {
                 logInfo(routineLogBearTrapLine("Turn finished after "
                         + Duration.between(started, utcNow()).toSeconds() + "s: called own rally=" + called
                         + ", join attempts sent=" + joined + ", last check=" + join + "."));
@@ -397,6 +555,18 @@ public BearTrapRoutine(AccountDescriptor profile, TpDailyTaskEnum tpTask) {
             sleepTask(1000);
         }
         return true;
+    }
+
+    private boolean holdJoins() {
+        boolean hold = BearTrapTurnPolicy.holdJoins(
+                BearTrapChoices.otherTrapOpen(profile, turn.trap(), Instant.now()),
+                BearTrapChoices.locked(profile, turn.trap(), turn.activation()), callOwnRally);
+        if (hold && !loggedJoinHold) {
+            loggedJoinHold = true;
+            logInfo(routineLogBearTrapLine("Both traps are open. Not joining before the own rally locks this account to trap "
+                    + turn.trap() + "."));
+        }
+        return hold;
     }
 
     private boolean callRallyThisTurn() {
@@ -523,13 +693,21 @@ private void requeueAutojoinTaskFlow(TaskQueue queue) {
         }
     }
 
-private void performPreparationPhase(LocalDateTime activationTime) {
+private void performPreparationPhase(TrapTimingShape timing) {
+        LocalDateTime activationTime = timing.activationTime;
         LocalDateTime now = LocalDateTime.now(ZoneId.of("UTC"));
         long secondsUntilActivation = ChronoUnit.SECONDS.between(now, activationTime);
 
         logInfo(routineLogBearTrapLine("PREPARATION PHASE: " + secondsUntilActivation + " seconds until trap auto-activates"));
 
-        prepareForTrapFlow();
+        boolean[] petsPending = {false};
+        prepareForTrapFlow(() -> petsPending[0] = !activatePetsIfTheyLast(timing.endTime));
+
+        if (petsPending[0]) {
+            sleepTask(Duration.between(utcNow(),
+                    timing.endTime.minus(BearTrapTurnPolicy.PET_SKILLS_LAST)).toMillis() + 1000);
+            activatePetsIfTheyLast(timing.endTime);
+        }
 
         now = LocalDateTime.now(ZoneId.of("UTC"));
         secondsUntilActivation = ChronoUnit.SECONDS.between(now, activationTime);
@@ -547,7 +725,7 @@ private String routineLogBearTrapLine(String note) {
         return "BearTrapRoutine | " + note;
     }
 
-private void recallGatherTroopsFlow() {
+private BearTrapLateRecall.Look recallGatherTroopsFlow(boolean waitForReturn) {
         // pernerch/2026-07-02: record recall timestamp in profile config BEFORE recalling.
         // GatherRoutine reads GATHER_LAST_RECALL_TIME_STRING on startup and uses it to wait
         // for troops to return home before re-deploying (checkTroopReturnPending).
@@ -555,11 +733,16 @@ private void recallGatherTroopsFlow() {
             dev.frostguard.api.configs.ConfigurationKeyEnum.GATHER_LAST_RECALL_TIME_STRING,
             java.time.LocalDateTime.now().toString());
         logInfo(routineLogBearTrapLine("Gather recall timestamp stored for troop-return tracking."));
+        return recallMarches(waitForReturn);
+    }
 
+private BearTrapLateRecall.Look recallMarches(boolean waitForReturn) {
+        int recalled = 0;
         int attempt = 0;
         boolean triedExpandPanel = false;
 
-        while (attempt < MAX_GATHER_RECALL_ATTEMPTS_LIMIT) {
+        int limit = waitForReturn ? MAX_GATHER_RECALL_ATTEMPTS_LIMIT : BearTrapTurnPolicy.MAX_RECALLS_WITHOUT_WAITING;
+        while (attempt < limit) {
             attempt++;
 
             MarchStatusShape status;
@@ -578,7 +761,7 @@ private void recallGatherTroopsFlow() {
 
             if (status.noMarchesFound()) {
                 logInfo(routineLogBearTrapLine("Zero march indicators detected. All gather troops are recalled or none present."));
-                return;
+                return new BearTrapLateRecall.Look(recalled, true);
             }
 
             // Compact World march panel only shows 2 rows; expand it via the header arrow
@@ -591,8 +774,15 @@ private void recallGatherTroopsFlow() {
             }
 
             if (status.hasRecallButton) {
-                recallMarchFlow();
+                if (recallMarchFlow()) {
+                    recalled++;
+                }
                 continue;
+            }
+
+            if (!waitForReturn) {
+                logInfo(routineLogBearTrapLine("No march left to recall. The others keep moving on their own."));
+                return new BearTrapLateRecall.Look(recalled, false);
             }
 
             if (status.hasViewButton || status.hasSpeedupButton) {
@@ -603,8 +793,14 @@ private void recallGatherTroopsFlow() {
             sleepTask(200);
         }
 
+        if (!waitForReturn) {
+            logWarning(routineLogBearTrapLine("Recall stopped after " + limit
+                    + " attempts; " + captureFrame("recall-unfinished") + ". Trying again later."));
+            return new BearTrapLateRecall.Look(recalled, false);
+        }
         logError(routineLogBearTrapLine("recallGatherTroopsFlow exceeded max attempts (" + MAX_GATHER_RECALL_ATTEMPTS_LIMIT +
                 "), exiting to avoid deadlock"));
+        return new BearTrapLateRecall.Look(recalled, false);
     }
 
 private boolean isMarchPanelExpanded() {
@@ -629,8 +825,13 @@ private void performTrapActivePhase(LocalDateTime trapEndTime) {
             iterationCount++;
             long secondsRemaining = ChronoUnit.SECONDS.between(now, trapEndTime);
 
-            tryStartOwnRallyFlow(secondsRemaining);
-            handleJoinRallies2();
+            followLateRecall();
+            if (!lateRecall.holdsOwnRally()) {
+                tryStartOwnRallyFlow(secondsRemaining);
+            }
+            if (mayJoinNow()) {
+                handleJoinRallies2();
+            }
 
             logPeriodicStatusFlow(iterationCount, secondsRemaining);
 
@@ -812,19 +1013,8 @@ private void queueRallyFlagReset(long marchSeconds) {
     }
 
 private void disableAutojoinFlow() {
-        tapInside(ALLIANCE_BUTTON_TL_VALUE, ALLIANCE_BUTTON_BR_VALUE);
-        sleepTask(3000);
-
-
-        ImageSearchResultData warButton = templateSearchHelper.locatePattern(
-                ALLIANCE_WAR_BUTTON,
-                SearchConfig.builder()
-                        .withThreshold(90)
-                        .withMaxAttempts(TEMPLATE_SEARCH_RETRIES_EXTENDED_VALUE)
-                        .build());
-
+        ImageSearchResultData warButton = findAllianceEntry(ALLIANCE_WAR_BUTTON, "War", "autojoin");
         if (!warButton.isFound()) {
-            logError(routineLogBearTrapLine("Alliance War button not detected to disable autojoin"));
             return;
         }
 
@@ -840,7 +1030,49 @@ private void disableAutojoinFlow() {
         sleepTask(500);
 
 
-        navigationHelper.ensureCorrectScreenLocation(LaunchPoint.ANY);
+        navigationHelper.ensureCorrectScreenLocation(LaunchPoint.WORLD);
+    }
+
+/** Leaves the map on screen when the entry stays missing, so that recall and pets still work. */
+private ImageSearchResultData findAllianceEntry(TemplatesEnum entry, String name, String purpose) {
+        return BearTrapAllianceMenu.find(new BearTrapAllianceMenu.Screen() {
+            @Override
+            public void openAlliance() {
+                tapInside(ALLIANCE_BUTTON_TL_VALUE, ALLIANCE_BUTTON_BR_VALUE);
+                sleepTask(3000);
+            }
+
+            @Override
+            public ImageSearchResultData findEntry() {
+                return templateSearchHelper.locatePattern(entry, BearTrapAllianceMenu.ENTRY_SEARCH);
+            }
+
+            @Override
+            public String noticeTitle() {
+                return readAllianceNoticeTitle();
+            }
+
+            @Override
+            public void closeNotice() {
+                closeAllianceNotice();
+            }
+
+            @Override
+            public void missing(int attempt) {
+                String note = "Alliance " + name + " button not detected (" + attempt + "/"
+                        + BearTrapAllianceMenu.TRIES + ")";
+                if (attempt < BearTrapAllianceMenu.TRIES) {
+                    logInfo(routineLogBearTrapLine(note + ". Opening the Alliance menu again."));
+                } else {
+                    logWarning(routineLogBearTrapLine(note + "; " + captureFrame(purpose + "-menu") + "."));
+                }
+            }
+
+            @Override
+            public void backToMap() {
+                navigationHelper.ensureCorrectScreenLocation(LaunchPoint.WORLD);
+            }
+        });
     }
 
 private BearTrapHelper.WindowResult resolveWindowState() {
@@ -848,7 +1080,8 @@ private BearTrapHelper.WindowResult resolveWindowState() {
         return BearTrapHelper.calculateWindow(referenceUTC, trapPreparationTime);
     }
 
-private void prepareForTrapFlow() {
+/** Returns true when the camera is at the trap afterwards. */
+private boolean prepareForTrapFlow(Runnable activatePets) {
         logInfo(routineLogBearTrapLine("Preparing for Bear Trap event..."));
 
         logInfo(routineLogBearTrapLine("Disabling autojoin..."));
@@ -856,18 +1089,17 @@ private void prepareForTrapFlow() {
 
         if (recallTroops) {
             logInfo(routineLogBearTrapLine("Recalling all gather troops to the city..."));
-            recallGatherTroopsFlow();
+            recallGatherTroopsFlow(true);
         }
 
         if (usePets) {
-            logInfo(routineLogBearTrapLine("Activating pets..."));
-            enablePetsFlow();
+            activatePets.run();
         }
 
         logInfo(routineLogBearTrapLine("Moving camera to Bear Trap " + trapNumber));
-        reachBearTrap(trapNumber);
+        boolean atTrap = reachBearTrap(trapNumber);
         sleepTask(1000);
-
+        return atTrap;
     }
 
 private MarchStatusShape inspectMarchStatus() {
@@ -1049,7 +1281,13 @@ private OpenRally findOpenRally() {
                             .withMaxResults(8)
                             .build());
 
-            BufferedImage warFrame = ImageConverter.toBufferedImage(emuManager.captureScreen(EMULATOR_NUMBER));
+            RawImageData captured = emuManager.captureScreen(EMULATOR_NUMBER);
+            if (warSamplePending) {
+                warSamplePending = false;
+                logInfo(routineLogBearTrapLine("Sample of the War list while the own rally is out; "
+                        + TaskDiagnosticSnapshots.capture(captured, "beartrap", "own-rally-war", profile) + "."));
+            }
+            BufferedImage warFrame = ImageConverter.toBufferedImage(captured);
             for (ImageSearchResultData joinButton : greenJoinPluses(warFrame, plusCandidates)) {
                 if (!refusedRallies.contains(warFrame, joinButton.getPoint())) {
                     return new OpenRally(joinButton, warFrame);
@@ -1105,11 +1343,14 @@ private BearTrapJoinScan.Sent sendJoinMarch() {
 
 /** Never confirms a warning: a march that arrives late or is cut down is worth less than another rally. */
 private boolean deployAndVerify(ImageSearchResultData deploy, String refusal) {
+        Runnable unlock = turn == null ? () -> { }
+                : BearTrapChoices.lock(profile, turn.trap(), turn.activation());
         tapInside(deploy);
         boolean left = BearTrapJoinScan.marchLeft(this::formationOpen, () -> sleepTask(700),
                 () -> logInfo(routineLogBearTrapLine("Formation screen still open after Deploy; "
                         + captureFrame(refusal) + ".")));
         if (!left) {
+            unlock.run();
             logWarning(routineLogBearTrapLine(
                     "The game did not send the march (rally full, late arrival, or troop limit). Backing out."));
         }
@@ -1194,15 +1435,28 @@ private void logTrapTimingFlow(TrapTimingShape timing) {
     }
 
 private void deferToNextWindow() {
+        if (BearTrapChoices.flexible(profile)) {
+            Optional<BearTrapParticipationSchedule.Plan> plan = BearTrapParticipationSchedule.resolve(profile);
+            if (plan.isPresent()) {
+                logInfo(routineLogBearTrapLine("Planning next run for Bear Trap " + plan.get().trapNumber()
+                        + " (Local): " + plan.get().nextRun().format(DATETIME_FORMATTER)));
+                reschedule(plan.get().nextRun());
+                return;
+            }
+        }
         BearTrapHelper.WindowResult result = resolveWindowState();
 
-        LocalDateTime nextWindowStart = LocalDateTime.ofInstant(
-                result.getNextWindowStart(),
-                ZoneId.systemDefault());
+        Instant nextRun = result.getNextWindowStart();
+        if (BearTrapTurns.enabled(profile)) {
+            nextRun = BearTrapParticipationSchedule.resolve(profile)
+                    .map(plan -> plan.nextRun().atZone(ZoneId.systemDefault()).toInstant())
+                    .filter(arrival -> arrival.isBefore(result.getNextWindowStart()))
+                    .orElse(nextRun);
+        }
 
-        LocalDateTime nextWindowStartUtc = LocalDateTime.ofInstant(
-                result.getNextWindowStart(),
-                ZoneId.of("UTC"));
+        LocalDateTime nextWindowStart = LocalDateTime.ofInstant(nextRun, ZoneId.systemDefault());
+
+        LocalDateTime nextWindowStartUtc = LocalDateTime.ofInstant(nextRun, ZoneId.of("UTC"));
 
         logInfo(routineLogBearTrapLine("Planning next run Bear Trap for (UTC): " + nextWindowStartUtc.format(DATETIME_FORMATTER)));
         logInfo(routineLogBearTrapLine("Planning next run Bear Trap for (Local): " + nextWindowStart.format(DATETIME_FORMATTER)));
@@ -1243,7 +1497,7 @@ private String joinSkipReason(BearTrapJoinPriority.Outcome outcome) {
         };
     }
 
-private void recallMarchFlow() {
+private boolean recallMarchFlow() {
         logInfo(routineLogBearTrapLine("Returning arrow detected - attempting to tap recall button"));
 
         ImageSearchResultData recallButton = templateSearchHelper.locatePattern(
@@ -1260,8 +1514,8 @@ private void recallMarchFlow() {
 
             tapInside(RECALL_CONFIRM_BUTTON_TL_VALUE, RECALL_CONFIRM_BUTTON_BR_VALUE, 1, 200);
             sleepTask(500);
-
         }
+        return recallButton.isFound();
     }
 
 private boolean hasInsideWindow() {
@@ -1356,19 +1610,30 @@ private long scanMarchTime() {
         return 0;
     }
 
+private String readAllianceNoticeTitle() {
+        return stringHelper.attemptRecognition(
+                CommonGameAreas.ALLIANCE_NOTICE_TITLE.topLeft(),
+                CommonGameAreas.ALLIANCE_NOTICE_TITLE.bottomRight(),
+                1, 0L, CommonOCRSettings.SURVIVOR_STATUS_BUILDING_NAME_SETTINGS,
+                text -> text != null, text -> text);
+    }
+
+private void closeAllianceNotice() {
+        logInfo(routineLogBearTrapLine("Closing Alliance Notice before continuing"));
+        tapInside(CommonGameAreas.ALLIANCE_NOTICE_CLOSE.topLeft(),
+                CommonGameAreas.ALLIANCE_NOTICE_CLOSE.bottomRight(), 1, 400);
+        sleepTask(500);
+    }
+
+private void dismissAllianceNoticeIfPresent() {
+        for (int attempt = 1; attempt <= 2 && BearTrapAllianceMenu.isNotice(readAllianceNoticeTitle()); attempt++) {
+            closeAllianceNotice();
+        }
+    }
+
 private boolean reachBearTrap(int trapNumber) {
-        tapInside(ALLIANCE_BUTTON_TL_VALUE, ALLIANCE_BUTTON_BR_VALUE);
-        sleepTask(3000);
-
-
-        ImageSearchResultData territoryButton = templateSearchHelper.locatePattern(
-                ALLIANCE_TERRITORY_BUTTON,
-                SearchConfig.builder()
-                        .withMaxAttempts(1)
-                        .build());
-
+        ImageSearchResultData territoryButton = findAllianceEntry(ALLIANCE_TERRITORY_BUTTON, "Territory", "territory");
         if (!territoryButton.isFound()) {
-            logError(routineLogBearTrapLine("Territory button not detected to go to bear trap"));
             return false;
         }
 
@@ -1380,14 +1645,19 @@ private boolean reachBearTrap(int trapNumber) {
         sleepTask(500);
 
 
-        boolean success = touchBearTrapGoButton(trapNumber);
-
-        if (success) {
-            sleepTask(2000);
-
+        if (!touchBearTrapGoButton(trapNumber)) {
+            navigationHelper.ensureCorrectScreenLocation(LaunchPoint.WORLD);
+            return false;
         }
-
-        return success;
+        sleepTask(2000);
+        // The Go position is fixed, so only the world map shows that the jump happened.
+        if (!templateSearchHelper.locatePattern(GAME_HOME_WORLD, BearTrapAllianceMenu.ENTRY_SEARCH).isFound()) {
+            logWarning(routineLogBearTrapLine("The world map did not open after going to Bear Trap " + trapNumber
+                    + "; " + captureFrame("trap-not-reached") + "."));
+            navigationHelper.ensureCorrectScreenLocation(LaunchPoint.WORLD);
+            return false;
+        }
+        return true;
     }
 
 private long beginOwnRally() {
@@ -1398,16 +1668,13 @@ private long beginOwnRally() {
 
         logInfo(routineLogBearTrapLine("Calling own rally..."));
 
+        dismissAllianceNoticeIfPresent();
         tapInside(BEAR_CENTER_POINT_VALUE, BEAR_CENTER_POINT_VALUE, 1, 200);
         sleepTask(500);
 
 
         ImageSearchResultData rallyButton = templateSearchHelper.locatePattern(
-                BEAR_RALLY_BUTTON,
-                SearchConfig.builder()
-                        .withThreshold(80)
-                        .withMaxAttempts(TEMPLATE_SEARCH_RETRIES_MAX_VALUE)
-                        .build());
+                BEAR_RALLY_BUTTON, RALLY_BUTTON_SEARCH);
 
         if (!rallyButton.isFound()) {
             logError(routineLogBearTrapLine("Rally button not detected!"));
@@ -1469,7 +1736,25 @@ private long beginOwnRally() {
         }
 
         logInfo(routineLogBearTrapLine("Rally deployed finished cleanly. March time: " + marchSeconds + " seconds"));
+        sampleOwnRally();
         return marchSeconds;
+    }
+
+private void sampleOwnRally() {
+        if (!OWN_RALLY_SAMPLED.compareAndSet(false, true)) {
+            return;
+        }
+        sleepTask(1000);
+        logInfo(routineLogBearTrapLine("Sample of the map while the own rally is out; "
+                + captureFrame("own-rally-out") + "."));
+        warSamplePending = true;
+        if (!joinDecision.join() && openWarScreen()) {
+            sleepTask(1500);
+            warSamplePending = false;
+            logInfo(routineLogBearTrapLine("Sample of the War list while the own rally is out; "
+                    + captureFrame("own-rally-war") + "."));
+            navigationHelper.ensureCorrectScreenLocation(LaunchPoint.ANY);
+        }
     }
 
 private void cleanupFlow() {

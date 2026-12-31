@@ -80,6 +80,8 @@ public class TaskQueue {
     private static final Logger logger = LoggerFactory.getLogger(TaskQueue.class);
     private static final String APP_LAUNCHER_PROPERTY = "frostguard.launcher";
     private static final long   TICK_INTERVAL_MS = 999L;
+    private static final Duration BEAR_TRAP_RETRY_GRACE = Duration.ofSeconds(30);
+    private static final long TRAP_CHOICE_CHECK_MS = 10_000L;
     protected static final DateTimeFormatter TS_FMT =
             DateTimeFormatter.ofPattern("dd-MM-yyyy HH:mm:ss");
 
@@ -121,10 +123,16 @@ public class TaskQueue {
     private volatile boolean    stoppedCleanly = false;
     private volatile boolean    reportedTurnWait = false;
     private volatile LocalDateTime idleSince;
+    private long lastTrapChoiceCheckMs;
     private volatile int        consecutiveTickFailures = 0;
     /** The task taken off the backlog by the current tick, and when, so an error cannot lose it. */
     private DelayedTask         claimedTask;
     private LocalDateTime       claimedAt;
+    final QueuedWorkUrgency slotUrgency = new QueuedWorkUrgency(
+            () -> profile,
+            () -> shuttingDown || isPaused() || outsideActiveHours().isPresent() ? null : profile,
+            taskBacklog,
+            this::emitInfo);
 
     public enum StopStatus {
         TERMINATED,
@@ -712,6 +720,8 @@ public class TaskQueue {
             return;
         }
 
+        followBearTrapTurn();
+
         if (!prepareIdleQueueForExecution()) {
             if (!statusModel.getLoopState().isExecutedTask() && !statusModel.isPaused()) {
                 finishIdleSchedulerTick();
@@ -735,6 +745,8 @@ public class TaskQueue {
             emitInfo("Device offline - re-acquiring slot");
             acquireSlot();
         }
+        if (releaseForSharedBearTrap()) return;
+        if (yieldSlotToSharedBearTrap()) return;
         // Time spent before the trap must not end the account's visit in the middle of it.
         if (!BearTrapTurns.holdsTurn(profile)) {
             if (enforceSessionCap()) return;
@@ -780,6 +792,146 @@ public class TaskQueue {
         if (!statusModel.getLoopState().isExecutedTask() && !statusModel.isPaused()) {
             finishIdleSchedulerTick();
         }
+    }
+
+    boolean holdsSlot() {
+        return !requiresSlotAcquisition(sessionOrigin);
+    }
+
+
+    private void followBearTrapTurn() {
+        if (!BearTrapTurns.enabled(profile)) {
+            return;
+        }
+        followBearTrapChoice();
+        if (BearTrapTurns.holdsTurn(profile)) {
+            BearTrapTurns.window(profile).ifPresent(window -> {
+                // A saved schedule may still point at the configured preparation start.
+                if (moveBearTrap(LocalDateTime.now(), local(window.end()), true)) {
+                    emitInfo("Bear Trap turn started. Running Bear Trap now.");
+                }
+            });
+        } else if (!holdsSlot() && BearTrapTurns.sharedTrapOver(profile) && bearTrapDue()) {
+            settleSharedBearTrap();
+        }
+    }
+
+    /** The chosen trap moves when other accounts take its places or a planned trap is missed. */
+    private void followBearTrapChoice() {
+        long now = System.currentTimeMillis();
+        if (now - lastTrapChoiceCheckMs < TRAP_CHOICE_CHECK_MS || !BearTrapChoices.flexible(profile)) {
+            return;
+        }
+        lastTrapChoiceCheckMs = now;
+        BearTrapTurns.rememberChoice(profile);
+        if (BearTrapTurns.holdsTurn(profile)) {
+            return;
+        }
+        BearTrapParticipationSchedule.resolve(profile).ifPresent(plan -> {
+            LocalDateTime queued = taskBacklog.stream()
+                    .filter(task -> task.getTpTask() == TpDailyTaskEnum.BEAR_TRAP && task.getScheduled() != null)
+                    .map(DelayedTask::getScheduled).findFirst().orElse(null);
+            // After a trap the due task, or the settling below, still has to resume the other tasks.
+            if (queued == null || plan.urgentForSlot()
+                    || (!queued.isAfter(LocalDateTime.now()) && BearTrapTurns.tookPart(profile))) {
+                return;
+            }
+            if (Duration.between(queued, plan.nextRun()).abs().compareTo(BEAR_TRAP_RETRY_GRACE) > 0
+                    && moveBearTrap(plan.nextRun(), null, false)) {
+                emitInfo("Next Bear Trap is trap " + plan.trapNumber() + ". Running at "
+                        + plan.nextRun().format(TS_FMT) + ".");
+            }
+        });
+    }
+
+    /** Starting every emulator after the trap only to plan the next one would hold up the other profiles. */
+    private void settleSharedBearTrap() {
+        Optional<BearTrapParticipationSchedule.Plan> plan = BearTrapParticipationSchedule.resolve(profile);
+        if (plan.isEmpty() || !plan.get().nextRun().isAfter(LocalDateTime.now())) {
+            return;
+        }
+        moveBearTrap(plan.get().nextRun(), null, false);
+        emitInfo("Bear Trap is over. Next run at " + plan.get().nextRun().format(TS_FMT) + ".");
+        if (BearTrapTurns.leave(profile)) {
+            if (Boolean.TRUE.equals(profile.getConfig(ConfigurationKeyEnum.GATHER_TASK_BOOL, Boolean.class))) {
+                runNow(TpDailyTaskEnum.GATHER_RESOURCES, true);
+            }
+            if (Boolean.TRUE.equals(profile.getConfig(ConfigurationKeyEnum.ALLIANCE_AUTOJOIN_BOOL, Boolean.class))) {
+                runNow(TpDailyTaskEnum.ALLIANCE_AUTOJOIN, true);
+            }
+        }
+    }
+
+    private boolean bearTrapDue() {
+        return taskBacklog.stream().anyMatch(task -> task.getTpTask() == TpDailyTaskEnum.BEAR_TRAP
+                && task.getScheduled() != null && task.getDelay(TimeUnit.MILLISECONDS) <= 0);
+    }
+
+    /**
+     * @param onlyLaterThanNow moves only a task that is not due yet and lies before {@code limit},
+     *        leaving a short retry alone
+     */
+    private boolean moveBearTrap(LocalDateTime to, LocalDateTime limit, boolean onlyLaterThanNow) {
+        DelayedTask moved = null;
+        synchronized (this) {
+            for (DelayedTask task : taskBacklog) {
+                LocalDateTime at = task.getScheduled();
+                if (task.getTpTask() != TpDailyTaskEnum.BEAR_TRAP || at == null) {
+                    continue;
+                }
+                if (onlyLaterThanNow && (!at.isAfter(to.plus(BEAR_TRAP_RETRY_GRACE)) || !at.isBefore(limit))) {
+                    return false;
+                }
+                taskBacklog.remove(task);
+                task.reschedule(to);
+                taskBacklog.offer(task);
+                moved = task;
+                break;
+            }
+        }
+        if (moved != null) {
+            // Loading the queue derives this schedule again, so the move stays in memory.
+            recordDeferredState(moved);
+        }
+        return moved != null;
+    }
+
+    private static LocalDateTime local(java.time.Instant at) {
+        return LocalDateTime.ofInstant(at, ZoneId.systemDefault());
+    }
+
+    /** Frees the slot for the next Bear Trap account when that account is on another emulator. */
+    private boolean releaseForSharedBearTrap() {
+        if (!holdsSlot() || runningContext != null || !BearTrapTurns.sharesSlots(profile.getEmulatorNumber())
+                || BearTrapParticipationSchedule.shouldClaimEmulatorNow(profile)) {
+            return false;
+        }
+        if (yieldToPriorityBearPeer()) {
+            return true;
+        }
+        emitInfo("Releasing the emulator slot for the next Bear Trap account.");
+        releaseSlotAndQuitEmulator();
+        noteFinishedPass();
+        markIdleUntilNextTurn();
+        return true;
+    }
+
+    /**
+     * Ordinary visits lasted 7 minutes at the median and up to 20 on 2026-12-30, longer than the
+     * preparation of a shared trap can wait. The running task has finished; due tasks stay due.
+     */
+    private boolean yieldSlotToSharedBearTrap() {
+        if (!holdsSlot() || runningContext != null || BearTrapTurns.sharesSlots(profile.getEmulatorNumber())
+                || BearTrapParticipationSchedule.shouldClaimEmulatorNow(profile)
+                || slotUrgency.current().urgent() || BearTrapOutsideHours.visitOpen(profile)
+                || !BearTrapTurns.slotWanted()) {
+            return false;
+        }
+        emitInfo("A Bear Trap account is waiting for an emulator slot. Releasing this one.");
+        releaseSlotAndQuitEmulator();
+        noteFinishedPass();
+        markIdleUntilNextTurn();
+        return true;
     }
 
     private boolean prepareIdleQueueForExecution() {
@@ -2088,12 +2240,24 @@ public class TaskQueue {
             return false;
         }
         Optional<Long> bearTurn = BearTrapTurns.holder(profile.getEmulatorNumber());
+        if (bearTurn.isEmpty() && BearTrapTurns.sharesSlots(profile.getEmulatorNumber())) {
+            return requiresSlotAcquisition(sessionOrigin);
+        }
         if (bearTurn.isPresent()) {
             // An account that still holds the device must go on to hand it over.
             return requiresSlotAcquisition(sessionOrigin) && !bearTurn.get().equals(profile.getId());
         }
-        boolean allowed = EmulatorRotations.forEmulator(profile.getEmulatorNumber())
-                .mayTakeSlot(profile.getId(), otherProfilesWithDueWork());
+        ProfileRotation rotation = EmulatorRotations.forEmulator(profile.getEmulatorNumber());
+        boolean allowed = rotation.mayTakeSlot(profile.getId(), otherProfilesWithDueWork());
+        if (!allowed) {
+            SlotUrgency urgency = slotUrgency.current();
+            if (urgency.urgent()) {
+                // Reopening the pass lets this visit finish even after its grant used up the allowance.
+                rotation.reopenPass(profile.getId());
+                allowed = true;
+                emitInfo("Not waiting for the other profiles on this emulator: " + urgency.label() + " is urgent.");
+            }
+        }
         if (!allowed && !reportedTurnWait) {
             reportedTurnWait = true;
             emitInfo("Finished tasks. Waiting for the other profiles to run before using the emulator again.");
@@ -2397,7 +2561,7 @@ public class TaskQueue {
         broadcastStatus("Waiting for device slot");
         try {
             QueuePositionListener cb = (t, pos) -> broadcastStatus("Queue position: " + pos);
-            deviceBridge.adquireEmulatorSlot(profile, cb);
+            deviceBridge.adquireEmulatorSlot(profile, cb, slotUrgency);
             markSlotAcquired();
         } catch (InterruptedException ie) {
             // Normal when the queue stops or shuts down while blocked on the slot.

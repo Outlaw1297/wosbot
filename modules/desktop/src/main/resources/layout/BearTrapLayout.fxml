@@ -102,6 +102,12 @@
                                        visible="false" wrapText="true" />
                             </VBox>
                         </HBox>
+                        <VBox spacing="4">
+                            <Label styleClass="task-field-label" text="Trap choice" />
+                            <ComboBox fx:id="comboBoxTrapChoice" prefWidth="320.0" />
+                            <Label fx:id="labelTrapChoiceHelper" maxWidth="560" styleClass="task-card-description"
+                                   wrapText="true" />
+                        </VBox>
                     </VBox>
                 </VBox>
 
@@ -119,9 +125,9 @@
                                       text="Recall gathering troops before Bear Trap" />
                             <CheckBox fx:id="checkBoxTakeTurns" maxWidth="Infinity"
                                       mnemonicParsing="false"
-                                      text="Take turns with other accounts on this emulator" />
+                                      text="Take turns with other accounts in this trap" />
                             <Label maxWidth="Infinity" styleClass="task-card-description"
-                                   text="Turn this on for each account that should play the same trap. The bot switches between them until the trap ends, and each account calls and joins rallies on its turn. Their other tasks wait until the trap is over."
+                                   text="Turn this on for each account that should play the same trap. The bot switches between them until the trap ends, and each account calls and joins rallies on its turn. If more emulators play than may run at once, they share the slots and preparation starts earlier. Their other tasks wait until the trap is over."
                                    wrapText="true" />
                             <CheckBox fx:id="checkBoxOutsideHours" maxWidth="Infinity"
                                       mnemonicParsing="false"

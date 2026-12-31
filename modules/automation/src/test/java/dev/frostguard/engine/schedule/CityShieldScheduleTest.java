@@ -62,20 +62,21 @@ class CityShieldScheduleTest {
     }
 
     @Test
-    void urgentSlotBoostUsesTrackedRemaining() {
-        CityShieldService.resetForTests(Clock.fixed(Instant.parse("2026-12-07T12:00:00Z"), UTC));
+    void urgentSlotUsesTrackedRemaining() {
+        Clock clock = Clock.fixed(Instant.parse("2026-12-07T12:00:00Z"), UTC);
+        CityShieldService.resetForTests(clock);
         AccountDescriptor profile = new AccountDescriptor(42L);
         profile.setConfig(ConfigurationKeyEnum.CITY_SHIELD_MAINTAIN_BOOL, true);
 
-        assertEquals(CityShieldSchedule.URGENT_SLOT_PRIORITY_BOOST,
-                CityShieldSchedule.slotPriorityBoost(profile));
+        assertTrue(CityShieldSchedule.urgentForSlot(profile, false, Duration.ZERO, clock));
+        assertFalse(CityShieldSchedule.urgentForSlot(profile, true, Duration.ZERO, clock),
+                "maintain does not make the event task urgent");
 
         CityShieldService.getServices().recordActive(42L, Duration.ofHours(2));
-        assertEquals(0L, CityShieldSchedule.slotPriorityBoost(profile));
+        assertFalse(CityShieldSchedule.urgentForSlot(profile, false, Duration.ZERO, clock));
 
         CityShieldService.getServices().recordActive(42L, Duration.ofMinutes(20));
-        assertEquals(CityShieldSchedule.URGENT_SLOT_PRIORITY_BOOST,
-                CityShieldSchedule.slotPriorityBoost(profile));
+        assertTrue(CityShieldSchedule.urgentForSlot(profile, false, Duration.ZERO, clock));
     }
 
     @Test
