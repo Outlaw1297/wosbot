@@ -78,6 +78,9 @@ public class PolarTerrorLayoutController extends AbstractProfileController {
     private ComboBox<String> comboBoxPolarTerrorMode;
 
     @FXML
+    private ComboBox<Integer> comboBoxPolarTerrorDailyRallies;
+
+    @FXML
     private ComboBox<String> comboBoxPolarTerrorExpertBonus;
 
     @FXML
@@ -172,6 +175,10 @@ public class PolarTerrorLayoutController extends AbstractProfileController {
             comboBoxPolarTerrorMarches.getItems().add(i);
         }
 
+        for (int i = 1; i <= 10; i++) {
+            comboBoxPolarTerrorDailyRallies.getItems().add(i);
+        }
+
         // Target selector: items are filename keys; cells show display name + thumbnail
         comboBoxRallyTarget.getItems().addAll(RALLY_TARGETS.values());
         comboBoxRallyTarget.setCellFactory(lv -> buildTargetCell());
@@ -180,6 +187,7 @@ public class PolarTerrorLayoutController extends AbstractProfileController {
         // ComboBox mappings
         comboBoxMappings.put(comboBoxPolarTerrorLevel, ConfigurationKeyEnum.POLAR_TERROR_LEVEL_INT);
         comboBoxMappings.put(comboBoxPolarTerrorMode, ConfigurationKeyEnum.POLAR_TERROR_MODE_STRING);
+        comboBoxMappings.put(comboBoxPolarTerrorDailyRallies, ConfigurationKeyEnum.POLAR_TERROR_DAILY_RALLIES_INT);
         comboBoxMappings.put(comboBoxPolarTerrorMarches, ConfigurationKeyEnum.POLAR_TERROR_MARCHES_INT);
 
         // Shared stamina reserve kept back for Intel/Rally (same key as Beast Hunting)
@@ -225,6 +233,8 @@ public class PolarTerrorLayoutController extends AbstractProfileController {
         updateMarchFlagsVisibility(1);
         updatePolarTerrorMarchFlagsVisibility(1);
         textFieldPolarStaminaItemReserve.disableProperty().bind(checkBoxPolarUseStaminaItems.selectedProperty().not());
+        comboBoxPolarTerrorDailyRallies.disableProperty().bind(comboBoxPolarTerrorMode.valueProperty()
+                .isEqualTo(PolarTerrorMode.UNLIMITED.getDisplayName()));
         comboBoxPolarTerrorLevel.disableProperty().bind(checkBoxPolarHighestLevel.selectedProperty());
     }
 

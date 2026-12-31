@@ -1,8 +1,23 @@
 package dev.frostguard.tasks.combat;
 
+/**
+ * Rallies one visit may still start. The game counts Special Rewards down from a fixed daily number,
+ * so rallies already done today, by the bot or by hand, are known from its counter alone.
+ */
 final class PolarSpecialRewardsBudget {
 
+    static final int REWARDS_PER_DAY = 10;
+
+    private final int dailyLimit;
     private Integer remaining;
+
+    PolarSpecialRewardsBudget(int dailyLimit) {
+        this.dailyLimit = Math.max(1, Math.min(REWARDS_PER_DAY, dailyLimit));
+    }
+
+    int dailyLimit() {
+        return dailyLimit;
+    }
 
     boolean requiresInitialRead() {
         return remaining == null;
@@ -15,7 +30,8 @@ final class PolarSpecialRewardsBudget {
         if (count < 0) {
             throw new IllegalArgumentException("Special rewards count cannot be negative");
         }
-        remaining = count;
+        int rewardsToLeave = REWARDS_PER_DAY - dailyLimit;
+        remaining = Math.max(0, Math.min(dailyLimit, count - rewardsToLeave));
     }
 
     boolean isExhausted() {
