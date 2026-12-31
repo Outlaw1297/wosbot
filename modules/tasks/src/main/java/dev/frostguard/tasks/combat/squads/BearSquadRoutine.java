@@ -48,6 +48,7 @@ public class BearSquadRoutine extends DelayedTask {
     static final int NEXT_RETRY_MINUTES = 360;
 
     private boolean lastVisitFailed;
+    private String evidence;
 
     public BearSquadRoutine(AccountDescriptor profile, TpDailyTaskEnum tpTask) {
         super(profile, tpTask);
@@ -78,6 +79,7 @@ public class BearSquadRoutine extends DelayedTask {
             return;
         }
         ScreenHost screen = new ScreenHost();
+        evidence = null;
         Result result;
         try {
             screen.openSquads();
@@ -102,8 +104,10 @@ public class BearSquadRoutine extends DelayedTask {
             LocalDateTime next = LocalDateTime.now().plusMinutes(
                     lastVisitFailed ? NEXT_RETRY_MINUTES : FIRST_RETRY_MINUTES);
             lastVisitFailed = true;
-            logWarning("Bear Trap squads are not finished: " + result.problem() + ". Saved so far: formations "
-                    + formations + ". Next try at " + next.format(DATETIME_FORMATTER) + "; " + snapshot() + ".");
+            logWarning("Bear Trap squads are not finished: " + result.problem() + ". Saved and checked so far: "
+                    + "formations " + formations + ". Next try at " + next.format(DATETIME_FORMATTER) + "; "
+                    + (evidence != null ? evidence : snapshot()) + ".");
+            useCheckedPartInBearTrap(formations, result.unreached());
             reschedule(next);
             return;
         }
@@ -135,6 +139,32 @@ public class BearSquadRoutine extends DelayedTask {
         }
         store(ConfigurationKeyEnum.BEAR_TRAP_JOIN_FLAG_INT, joining);
         logInfo("Bear Trap now joins with formations " + joining + ".");
+    }
+
+    /**
+     * Uses what an unfinished build checked. Formations already in use that this build did not reach
+     * stay, so that a rebuild failing early does not shrink the list of an earlier one.
+     */
+    private void useCheckedPartInBearTrap(List<Integer> checked, List<Integer> unreached) {
+        if (checked.contains(BearSquadPlan.RALLY_FORMATION)) {
+            store(ConfigurationKeyEnum.BEAR_TRAP_RALLY_FLAG_INT, BearSquadPlan.RALLY_FORMATION);
+        }
+        List<Integer> joining = new ArrayList<>(checked);
+        joining.remove(Integer.valueOf(BearSquadPlan.RALLY_FORMATION));
+        if (joining.isEmpty()) {
+            return;
+        }
+        String current = profile.getConfig(ConfigurationKeyEnum.BEAR_TRAP_JOIN_FLAG_INT, String.class);
+        for (String part : (current == null ? "" : current).split(",")) {
+            for (int formation : unreached) {
+                if (formation != BearSquadPlan.RALLY_FORMATION && part.trim().equals(String.valueOf(formation))) {
+                    joining.add(formation);
+                }
+            }
+        }
+        String flags = joining.stream().sorted().map(String::valueOf).collect(Collectors.joining(","));
+        store(ConfigurationKeyEnum.BEAR_TRAP_JOIN_FLAG_INT, flags);
+        logInfo("Bear Trap joins with formations " + flags + " until the build is finished.");
     }
 
     private void store(ConfigurationKeyEnum key, Object value) {
@@ -505,7 +535,16 @@ public class BearSquadRoutine extends DelayedTask {
         }
 
         @Override
+        public void keepEvidence() {
+            evidence = snapshot();
+        }
+
+        @Override
         public List<Integer> findWrongFormations(List<Saved> saved) {
+            SquadScreen shown = screen();
+            if (shown.page() != Page.SQUADS || shown.isNumberBoxOpen()) {
+                returnToSquads();
+            }
             // Opening the page again makes sure that the game loads what it stored.
             tapInside(BACK_ARROW);
             waitFor(Page.TROOPS);

@@ -71,6 +71,31 @@ class BearSquadRoutineTest {
     }
 
     @Test
+    void anUnfinishedBuildHandsOverItsCheckedFormationsAndRetries() {
+        TestRoutine routine = new TestRoutine();
+        LocalDateTime before = LocalDateTime.now();
+
+        routine.finish(new Result(built(1, 2, 3).saved(), "formation 4: failed", List.of(4, 5)));
+
+        assertEquals(List.of("BEAR_TRAP_RALLY_FLAG_INT=1", "BEAR_TRAP_JOIN_FLAG_INT=2,3"), routine.stored);
+        assertTrue(routine.isRecurring());
+        assertNextRun(routine, before.plusMinutes(BearSquadRoutine.FIRST_RETRY_MINUTES));
+    }
+
+    @Test
+    void anUnfinishedRebuildKeepsFormationsItDidNotReach() {
+        TestRoutine routine = new TestRoutine();
+        routine.getProfile().setConfig(ConfigurationKeyEnum.BEAR_TRAP_JOIN_FLAG_INT, "2,3,4,5,7");
+
+        routine.finish(new Result(built(1, 2).saved(), "formation 3: failed", List.of(3, 4, 5, 6)));
+        assertEquals("BEAR_TRAP_JOIN_FLAG_INT=2,3,4,5", routine.stored.get(1));
+
+        routine.stored.clear();
+        routine.finish(new Result(built(1).saved(), "formation 2: failed", List.of(2, 3)));
+        assertEquals(List.of("BEAR_TRAP_RALLY_FLAG_INT=1"), routine.stored);
+    }
+
+    @Test
     void waitsForTheConfiguredDaysOnlyAfterACheckedBuild() {
         TestRoutine routine = new TestRoutine();
         routine.getProfile().setConfig(ConfigurationKeyEnum.BEAR_SQUADS_REPEAT_BOOL, "true");

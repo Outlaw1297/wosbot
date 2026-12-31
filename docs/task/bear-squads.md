@@ -29,11 +29,16 @@ can march at once. The page counts troops that are out marching as well.
 - The typed troops must add up before saving. At the end each formation is loaded again and must show the same number
   of troops and the same heroes.
 - An unfinished build keeps a snapshot under `bearsquads` and retries after 30 minutes, then every 6 hours.
+- The reader sometimes drops a comma from a troop number. Missing commas are accepted, misplaced ones and a squad
+  larger than its capacity are not. The read starts right of the icon, whose edge was taken for a "1" (2026-12-30).
 
 ## Bear Trap settings
 
 After a checked build, Rally Flag becomes 1 and Join Flag becomes the joining formations that were built, so the
 Bear Trap does not send formations left alone by the build. Without any joining squad the Join Flag stays as it is.
+
+An unfinished build checks the formations it saved and hands those over the same way. Join flags already set for
+formations the build did not reach are kept. If the check itself fails, the settings stay unchanged.
 
 ## Evidence
 

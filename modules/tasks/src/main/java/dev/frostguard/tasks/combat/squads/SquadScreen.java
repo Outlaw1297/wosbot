@@ -57,9 +57,13 @@ final class SquadScreen {
     private static final AreaData SAVE_TITLE = AreaData.of(220, 260, 500, 395);
     private static final double TITLE_MATCH = 90;
 
-    private static final AreaData SIZE = AreaData.of(77, 178, 330, 212);
-    private static final Pattern SIZE_TEXT = Pattern.compile("(\\d{1,3}(?:,\\d{3})*)/(\\d{1,3}(?:,\\d{3})+)");
-    private static final Pattern AVAILABLE_TEXT = Pattern.compile("(\\d{1,3}(?:,\\d{3})*)$");
+    /** The icon left of the number ends at x=81 and the digits start at x=87. Its edge was read as a "1". */
+    private static final AreaData SIZE = AreaData.of(84, 178, 330, 212);
+    /** The whole run of digits is taken, so that a dropped comma cannot cut a number short. */
+    private static final Pattern SIZE_TEXT = Pattern.compile("(?<![\\d,/])(\\d[\\d,]*)/(\\d[\\d,]*)(?![\\d,/])");
+    private static final Pattern AVAILABLE_TEXT = Pattern.compile("(?:^|/)(\\d[\\d,]*)$");
+    private static final int MAX_DIGITS = 8;
+    private static final int MIN_CAPACITY = 1_000;
     private static final OcrSettingsData WHITE_NUMBERS = OcrSettingsData.builder().textLayout(TextLayout.SINGLE_LINE)
             .isolateForeground(true).targetColor(java.awt.Color.WHITE).allowedGlyphs("0123456789,/").build();
     private static final OcrSettingsData NUMBERS = OcrSettingsData.builder().textLayout(TextLayout.SINGLE_LINE)
@@ -137,9 +141,26 @@ final class SquadScreen {
     }
 
     Optional<Size> size() {
-        Matcher matcher = SIZE_TEXT.matcher(text.read(frame, SIZE, WHITE_NUMBERS).replace(" ", ""));
-        return matcher.find() ? Optional.of(new Size(number(matcher.group(1)), number(matcher.group(2))))
-                : Optional.empty();
+        Optional<Size> size = parseSize(text.read(frame, SIZE, WHITE_NUMBERS));
+        return size.isPresent() ? size : parseSize(text.read(frame, SIZE, NUMBERS));
+    }
+
+    static Optional<Size> parseSize(String read) {
+        Matcher matcher = SIZE_TEXT.matcher(read.replace(" ", "").replaceFirst("^,+", ""));
+        if (!matcher.find()) {
+            return Optional.empty();
+        }
+        int selected = number(matcher.group(1));
+        int capacity = number(matcher.group(2));
+        return selected < 0 || capacity < MIN_CAPACITY || selected > capacity
+                ? Optional.empty() : Optional.of(new Size(selected, capacity));
+    }
+
+    /** Empty when the count is unreadable. */
+    static Optional<Integer> parseAvailable(String read) {
+        Matcher matcher = AVAILABLE_TEXT.matcher(read.replace(" ", ""));
+        int available = matcher.find() ? number(matcher.group(1)) : -1;
+        return available < 0 ? Optional.empty() : Optional.of(available);
     }
 
     /** Only rows that are fully visible and fully readable. */
@@ -148,11 +169,11 @@ final class SquadScreen {
         for (int top : runs(MINUS_X, TROOP_LIST.topLeft().getY(), TROOP_LIST.bottomRight().getY(), MINUS_HEIGHT - 2)) {
             int y = top + MINUS_HEIGHT / 2 - COUNT_ABOVE_MINUS;
             String name = text.read(frame, AreaData.of(156, y - 22, 408, y + 22), LINE).strip();
-            Matcher available = AVAILABLE_TEXT.matcher(
-                    text.read(frame, AreaData.of(538, y - 20, 702, y + 20), NUMBERS).replace(" ", ""));
+            Optional<Integer> available = parseAvailable(
+                    text.read(frame, AreaData.of(538, y - 20, 702, y + 20), NUMBERS));
             Optional<TroopClass> troopClass = TroopClass.ofTroop(name);
-            if (troopClass.isPresent() && available.find()) {
-                rows.add(new VisibleRow(new Row(name, troopClass.get(), number(available.group(1))),
+            if (troopClass.isPresent() && available.isPresent()) {
+                rows.add(new VisibleRow(new Row(name, troopClass.get(), available.get()),
                         AreaData.of(440, y - 8, 510, y + 8)));
             }
         }
@@ -366,8 +387,24 @@ final class SquadScreen {
                 && point.getY() >= box.topLeft().getY() && point.getY() <= box.bottomRight().getY();
     }
 
+    /**
+     * The reader sometimes drops a comma ("116545/116,545" on 2026-12-30). A comma that is there must
+     * still sit between thousands, which exposes a lost or extra digit. Returns -1 for anything else.
+     */
     private static int number(String shown) {
-        return Integer.parseInt(shown.replace(",", ""));
+        String digits = shown.replace(",", "");
+        if (digits.isEmpty() || digits.length() > MAX_DIGITS || (digits.length() > 1 && digits.charAt(0) == '0')) {
+            return -1;
+        }
+        int after = 0;
+        for (int index = shown.length() - 1; index >= 0; index--) {
+            if (shown.charAt(index) != ',') {
+                after++;
+            } else if (after == 0 || after % 3 != 0 || shown.charAt(index - 1) == ',') {
+                return -1;
+            }
+        }
+        return Integer.parseInt(digits);
     }
 
     private static int red(int rgb) {

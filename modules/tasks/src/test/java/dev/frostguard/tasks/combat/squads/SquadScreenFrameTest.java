@@ -47,6 +47,27 @@ class SquadScreenFrameTest {
     }
 
     @Test
+    void readsSquadSizesThatLostACommaBefore() {
+        assertEquals(Optional.of(new Size(116_545, 116_545)), SquadFrames.screen("size-116545-20261230").size());
+        assertEquals(Optional.of(new Size(101_190, 101_190)), SquadFrames.screen("size-101190-20261230").size());
+        assertEquals(Optional.of(new Size(120_000, 145_005)), SquadFrames.screen("squad-other-heroes").size());
+    }
+
+    @Test
+    void acceptsMissingCommasButNoCutOrImpossibleNumbers() {
+        assertEquals(Optional.of(new Size(116_545, 116_545)), SquadScreen.parseSize(",116545/116,545"));
+        assertEquals(Optional.of(new Size(101_190, 101_190)), SquadScreen.parseSize(",101,190/101190"));
+        assertEquals(Optional.of(new Size(0, 1_234_567)), SquadScreen.parseSize("0/1234,567"));
+        for (String bad : List.of("", "116,54/116,545", "11,65,45/116,545", "1120,000/145,005", "12/500",
+                "116,,545/116,545", "1/2/3000")) {
+            assertEquals(Optional.empty(), SquadScreen.parseSize(bad), bad);
+        }
+        assertEquals(Optional.of(165_462), SquadScreen.parseAvailable("/165462"));
+        assertEquals(Optional.of(300), SquadScreen.parseAvailable("/300"));
+        assertEquals(Optional.empty(), SquadScreen.parseAvailable("/16,54"));
+    }
+
+    @Test
     void readsTheTroopRowsOnEveryPartOfTheList() {
         assertEquals(List.of(new Row("Helios Marksman", TroopClass.MARKSMAN, 751_713),
                 new Row("Apex Infantry", TroopClass.INFANTRY, 539_427),

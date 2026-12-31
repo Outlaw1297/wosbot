@@ -63,6 +63,30 @@ class BearSquadVisitTest {
     }
 
     @Test
+    void checksTheFormationsSavedBeforeALaterOneFailed() {
+        game.failingHero = "Jessie";
+        game.wrong = List.of(1);
+
+        Result result = run();
+
+        assertEquals(List.of(2), formations(result));
+        assertEquals(List.of(3), result.unreached());
+        assertTrue(result.problem().startsWith("formation 3: "), result.problem());
+        assertEquals(List.of("evidence", "check"), game.steps);
+    }
+
+    @Test
+    void handsOverNothingThatCouldNotBeChecked() {
+        game.failingHero = "Jessie";
+        game.checkFails = true;
+
+        Result result = run();
+
+        assertEquals(List.of(), formations(result));
+        assertTrue(result.problem().contains("could not be checked"), result.problem());
+    }
+
+    @Test
     void reportsAFormationThatDoesNotShowWhatWasSaved() {
         game.wrong = List.of(2);
 
@@ -109,6 +133,9 @@ class BearSquadVisitTest {
         private List<Row> rows = List.of(MARKSMEN, INFANTRY, LANCERS);
         private List<Integer> wrong = List.of();
         private int failingEntries;
+        private String failingHero;
+        private boolean checkFails;
+        private final List<String> steps = new ArrayList<>();
         private List<String> heroes = new ArrayList<>();
         private Map<Row, Integer> troops = Map.of();
 
@@ -131,6 +158,9 @@ class BearSquadVisitTest {
 
         @Override
         public void assign(BearHero hero) {
+            if (hero.toString().equals(failingHero)) {
+                throw new UnexpectedScreenException("the hero is missing");
+            }
             heroes.add(hero.toString());
         }
 
@@ -166,7 +196,16 @@ class BearSquadVisitTest {
 
         @Override
         public List<Integer> findWrongFormations(List<Saved> entries) {
+            steps.add("check");
+            if (checkFails) {
+                throw new UnexpectedScreenException("the page did not open");
+            }
             return wrong;
+        }
+
+        @Override
+        public void keepEvidence() {
+            steps.add("evidence");
         }
 
         @Override

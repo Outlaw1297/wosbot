@@ -53,14 +53,24 @@ final class BearSquadVisit {
         /** Loads every saved formation again and returns those that differ from what was saved. */
         List<Integer> findWrongFormations(List<Saved> saved);
 
+        /** Keeps the frame of a failure before the saved formations are checked. */
+        void keepEvidence();
+
         void info(String message);
     }
 
     record Saved(Squad squad, int troops) {
     }
 
-    /** @param problem {@code null} when every planned squad was saved and checked */
-    record Result(List<Saved> saved, String problem) {
+    /**
+     * @param saved formations that were saved and checked
+     * @param problem {@code null} when every planned squad was saved and checked
+     * @param unreached planned formations that the build stopped before saving
+     */
+    record Result(List<Saved> saved, String problem, List<Integer> unreached) {
+        Result(List<Saved> saved, String problem) {
+            this(saved, problem, List.of());
+        }
     }
 
     private final Host host;
@@ -68,6 +78,7 @@ final class BearSquadVisit {
     private final List<Saved> saved = new ArrayList<>();
     private List<Portrait> used = List.of();
     private TroopPool pool;
+    private final List<Integer> unreached = new ArrayList<>();
 
     private BearSquadVisit(Host host, Mix mix) {
         this.host = host;
@@ -78,9 +89,9 @@ final class BearSquadVisit {
         BearSquadVisit visit = new BearSquadVisit(host, mix);
         try {
             String problem = visit.build();
-            return new Result(List.copyOf(visit.saved), problem);
+            return new Result(List.copyOf(visit.saved), problem, List.copyOf(visit.unreached));
         } catch (UnexpectedScreenException exception) {
-            return new Result(List.copyOf(visit.saved), exception.getMessage());
+            return new Result(List.of(), exception.getMessage());
         }
     }
 
@@ -94,14 +105,40 @@ final class BearSquadVisit {
         if (plan.squads().isEmpty()) {
             return "no formation is open";
         }
+        String stopped = null;
         for (int index = 0; index < plan.squads().size(); index++) {
             Squad squad = plan.squads().get(index);
             boolean callsRally = squad.formation() == BearSquadPlan.RALLY_FORMATION;
-            build(squad, plan.reserved(), callsRally ? 1 : plan.squads().size() - index);
+            try {
+                build(squad, plan.reserved(), callsRally ? 1 : plan.squads().size() - index);
+            } catch (UnexpectedScreenException exception) {
+                stopped = exception.getMessage();
+                plan.squads().subList(index, plan.squads().size())
+                        .forEach(left -> unreached.add(left.formation()));
+                break;
+            }
         }
-        List<Integer> wrong = saved.isEmpty() ? List.of() : host.findWrongFormations(List.copyOf(saved));
+        if (saved.isEmpty()) {
+            return stopped;
+        }
+        // What was saved before a failure is still worth using, once it has passed the same check.
+        if (stopped != null) {
+            host.keepEvidence();
+        }
+        List<Integer> wrong;
+        try {
+            wrong = host.findWrongFormations(List.copyOf(saved));
+        } catch (UnexpectedScreenException exception) {
+            saved.clear();
+            String unchecked = "the saved formations could not be checked: " + exception.getMessage();
+            return stopped == null ? unchecked : stopped + "; " + unchecked;
+        }
         saved.removeIf(entry -> wrong.contains(entry.squad().formation()));
-        return wrong.isEmpty() ? null : "formations " + wrong + " do not show what was saved";
+        if (wrong.isEmpty()) {
+            return stopped;
+        }
+        String differs = "formations " + wrong + " do not show what was saved";
+        return stopped == null ? differs : stopped + "; " + differs;
     }
 
     private void build(Squad squad, Set<BearHero> reserved, int squadsLeft) {
