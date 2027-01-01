@@ -158,7 +158,8 @@ public class TrapArrowRoutine extends DelayedTask {
             tapInside(CONTRIBUTE);
             waitFor("the window for the amount did not open", screen -> positive(screen.amount()));
             swipe(SLIDER_START, SLIDER_END, SLIDER_MS);
-            int amount = steady("the amount could not be read", screen -> positive(screen.amount()));
+            int amount = steady("the amount could not be read", screen -> screen.isAllSelected()
+                    ? Optional.of(before.arrows()) : positive(screen.amount()));
             if (amount > before.arrows()) {
                 throw new UnexpectedScreenException("the amount " + amount + " is more than the arrows " + before.arrows());
             }
