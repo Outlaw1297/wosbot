@@ -31,7 +31,7 @@ import dev.frostguard.vision.match.OpenCvPatternLocator;
 import dev.frostguard.vision.ocr.OcrEngine;
 import dev.frostguard.vision.ocr.OcrException;
 
-/** Saved frames of four accounts from 2026-12-26 and 2026-12-30. Everything outside the areas under test is black. */
+/** Saved frames of four accounts from 2026-12-26 to 2026-12-31. Everything outside the areas under test is black. */
 class TrapArrowScreenFrameTest {
 
     private record Digit(String frame, int x) {
@@ -75,6 +75,17 @@ class TrapArrowScreenFrameTest {
         assertEquals(OptionalInt.empty(), screen("trap1-room").amount());
         assertEquals(OptionalInt.empty(), screen(cover("amount-all", AreaData.of(520, 680, 640, 730))).amount());
         assertEquals(Optional.empty(), screen("amount-all").enhancement());
+    }
+
+    /** The 7 is not read, and on 2026-12-31 a donation of 27 arrows stopped there. */
+    @Test
+    void knowsThatAllArrowsAreSelectedWithoutReadingTheAmount() {
+        assertEquals(OptionalInt.empty(), screen("amount-seven").amount());
+        assertTrue(screen("amount-seven").isAllSelected());
+        assertTrue(screen("amount-all").isAllSelected());
+        assertFalse(screen("amount-one").isAllSelected());
+        assertFalse(screen("trap1-room").isAllSelected());
+        assertFalse(screen(cover("amount-all", AreaData.of(180, 405, 540, 460))).isAllSelected());
     }
 
     @Test

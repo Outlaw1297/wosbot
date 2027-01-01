@@ -11,8 +11,10 @@ set per account on the Bear Trap page, and independent of Bear Trap automation.
   "0/150" means room, an orange bar from end to end means full. When the tab, the
   bar or the arrow count cannot be read, nothing is tapped.
 - Contribute opens a second window for the amount. It starts at one arrow, so the
-  slider is dragged to its right end and the number next to it is read before the
-  second Contribute is tapped.
+  slider is dragged to its right end before the second Contribute is tapped. The
+  green bar up to the right end shows that all are selected. The number next to it
+  is read only when the bar ends earlier: its slanted 7 is read as a slash, which
+  stopped a donation of 27 on 2026-12-31.
 - Contribute is never tapped with zero arrows. What the game offers then is not
   known, and it could be a purchase.
 - The count is white, but a red 0 when no arrows are left.

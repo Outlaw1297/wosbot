@@ -83,6 +83,8 @@ final class TrapArrowScreen {
 
     private static final AreaData AMOUNT_TITLE = AreaData.of(180, 410, 540, 454);
     private static final AreaData AMOUNT = AreaData.of(526, 684, 634, 724);
+    /** Green up to here means that the handle is at the right end. */
+    private static final int[] SLIDER_END = {404, 702};
 
     private static final OcrSettingsData LINE = OcrSettingsData.builder().textLayout(TextLayout.SINGLE_LINE).build();
     private static final OcrSettingsData WHITE_LINE = OcrSettingsData.builder().textLayout(TextLayout.SINGLE_LINE)
@@ -146,10 +148,20 @@ final class TrapArrowScreen {
 
     /** The arrows selected in the window that opens for Contribute, empty when it is not open or not readable. */
     OptionalInt amount() {
-        if (!text.read(frame, AMOUNT_TITLE, LINE).contains("Contribute")) {
-            return OptionalInt.empty();
-        }
-        return number(AMOUNT);
+        return isAmountOpen() ? number(AMOUNT) : OptionalInt.empty();
+    }
+
+    /**
+     * The slider offers everything the game accepts. Its place is clearer than the number beside it: the slanted 7
+     * is read as a slash, which stopped a donation of 27 on 2026-12-31, and as other digits without the slash.
+     */
+    boolean isAllSelected() {
+        Color color = new Color(image.getRGB(SLIDER_END[0], SLIDER_END[1]));
+        return color.getGreen() > 150 && color.getRed() < 60 && color.getBlue() < 100 && isAmountOpen();
+    }
+
+    private boolean isAmountOpen() {
+        return text.read(frame, AMOUNT_TITLE, LINE).contains("Contribute");
     }
 
     private OptionalInt number(AreaData area) {
