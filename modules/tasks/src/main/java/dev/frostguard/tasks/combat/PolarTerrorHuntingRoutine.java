@@ -111,7 +111,8 @@ private PolarTerrorExpertBonusState configuredExpertBonusState;
 private String specialRewardsFailureSnapshot;
 
 // This exists only for one task visit. The game remains the source of truth at the next visit.
-private PolarSpecialRewardsBudget specialRewardsBudget = new PolarSpecialRewardsBudget();
+private PolarSpecialRewardsBudget specialRewardsBudget =
+        new PolarSpecialRewardsBudget(PolarSpecialRewardsBudget.REWARDS_PER_DAY);
 
 public PolarTerrorHuntingRoutine(AccountDescriptor profile, TpDailyTaskEnum tpTask) {
         super(profile, tpTask);
@@ -245,7 +246,7 @@ private record RallyLaunchResult(RallyLaunchOutcome outcome, String detail) {
 
             if (result.outcome() == RallyLaunchOutcome.NO_SPECIAL_REWARDS) {
                 logInfo(routineLogPolarTerrorHuntingLine(
-                        "Zero special rewards left. Planning next run after daily reset."));
+                        "No rallies left for today. Planning next run after daily reset."));
                 reschedule(GameTimeUtils.dailyResetTime().plusMinutes(30));
                 return;
             }
@@ -390,10 +391,12 @@ private RallyLaunchResult launchSingleRallyFlow(int polarLevel, boolean useFlag,
                 }
                 specialRewardsBudget.recordInitialRead(rewardsRemaining);
                 logInfo(routineLogPolarTerrorHuntingLine(
-                        "Special rewards visit budget initialized: " + rewardsRemaining + " left"));
+                        "Special rewards visit budget initialized: " + specialRewardsBudget.remaining()
+                                + " rallies; counter=" + rewardsRemaining
+                                + "; dailyLimit=" + specialRewardsBudget.dailyLimit()));
                 if (specialRewardsBudget.isExhausted()) {
                     return fail(RallyLaunchOutcome.NO_SPECIAL_REWARDS,
-                            "The reward details show zero special rewards left");
+                            "The special rewards counter leaves no rally within the daily limit");
                 }
             }
             logInfo(routineLogPolarTerrorHuntingLine(
@@ -664,7 +667,10 @@ private void hydrateConfiguration() {
         String configuredLayout = profile.getConfig(
                 ConfigurationKeyEnum.POLAR_TERROR_EXPERT_BONUS_LAYOUT_STRING, String.class);
         this.configuredExpertBonusState = PolarTerrorExpertBonusState.fromStoredValue(configuredLayout);
-        this.specialRewardsBudget = new PolarSpecialRewardsBudget();
+        Integer configuredDailyRallies = profile.getConfig(
+                ConfigurationKeyEnum.POLAR_TERROR_DAILY_RALLIES_INT, Integer.class);
+        this.specialRewardsBudget = new PolarSpecialRewardsBudget(
+                configuredDailyRallies != null ? configuredDailyRallies : PolarSpecialRewardsBudget.REWARDS_PER_DAY);
 
         this.maxMarches = Math.min(6, Math.max(1, this.maxMarches));
 

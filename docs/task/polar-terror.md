@@ -19,6 +19,10 @@ Each confirmed rally consumes one unit; failed, cancelled, and contested attempt
 defers to daily reset. Any later visit reads the game counter again. A terminal failed hunt action retains
 one workspace diagnostic frame and logs its retry decision.
 
+`Rallies per Day` below 10 leaves the difference on the counter: with a limit of 5 the hunt stops for the
+day once the counter shows 5 left. This assumes the game grants 10 a day and also counts rallies started by
+hand. Unlimited mode ignores the limit.
+
 ## Rally Return Times
 
 A predicted return is gathering time plus the march both ways. It is the latest expected return, not an

@@ -36,6 +36,13 @@
                                 <ComboBox fx:id="comboBoxPolarTerrorMode" prefWidth="150.0" />
                             </HBox>
                             <HBox alignment="CENTER_LEFT" spacing="14">
+                                <Label styleClass="task-field-label" text="Rallies per Day" minWidth="140" />
+                                <ComboBox fx:id="comboBoxPolarTerrorDailyRallies" prefWidth="150.0" />
+                            </HBox>
+                            <Label styleClass="task-card-note"
+                                   text="Special Rewards mode stops for the day at this many rallies. Rallies you start yourself count too."
+                                   wrapText="true" />
+                            <HBox alignment="CENTER_LEFT" spacing="14">
                                 <Label styleClass="task-field-label" text="Expert Bonus" minWidth="140" />
                                 <ComboBox fx:id="comboBoxPolarTerrorExpertBonus" prefWidth="150.0" />
                             </HBox>
