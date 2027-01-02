@@ -257,6 +257,40 @@ class CityShieldWarsPanelFrameTest {
         assertEquals(
                 CityShieldWarsPanel.BuyDialog.PURCHASE_CONFIRM,
                 CityShieldWarsPanel.classifyBuyDialog(frame, ""));
+        assertEquals(
+                CityShieldWarsPanel.BuyDialog.REPLACE_CONFIRM,
+                CityShieldWarsPanel.classifyBuyDialog(frame, "Confirmation"));
+    }
+
+    @Test
+    void replaceConfirmFrameFindsBlueConfirmAndReadsRemaining() throws Exception {
+        BufferedImage image = load("/city/city-shield-replace-confirm-20270101.png");
+        RawImageData frame = raw(image);
+
+        var confirm = CityShieldWarsPanel.findReplaceConfirmButton(image).orElseThrow();
+        int midX = (confirm.origin().getX() + confirm.extent().getX()) / 2;
+        int midY = (confirm.origin().getY() + confirm.extent().getY()) / 2;
+        assertTrue(midX >= 480 && midX <= 560, "Confirm midX=" + midX);
+        assertTrue(midY >= 830 && midY <= 880, "Confirm midY=" + midY);
+
+        var cancel = CityShieldWarsPanel.findGemSpendButton(
+                image, CommonGameAreas.CITY_SHIELD_BUY_DIALOG_SEARCH).orElseThrow();
+        int cancelMidX = (cancel.origin().getX() + cancel.extent().getX()) / 2;
+        assertTrue(cancelMidX < 300, "Cancel is the left orange control, midX=" + cancelMidX);
+
+        String title = ocr(frame, CommonGameAreas.CITY_SHIELD_PURCHASE_TITLE_OCR,
+                CommonOCRSettings.CITY_SHIELD_DIALOG_TITLE_SETTINGS);
+        String remaining = ocr(frame, CommonGameAreas.CITY_SHIELD_REPLACE_TIMER_OCR,
+                CommonOCRSettings.CITY_SHIELD_TIMER_SETTINGS);
+        assertTrue(title.toLowerCase().contains("confirmation"), title);
+        assertEquals(
+                CityShieldWarsPanel.BuyDialog.REPLACE_CONFIRM,
+                CityShieldWarsPanel.classifyBuyDialog(image, title));
+        assertEquals(
+                CityShieldWarsPanel.BuyDialog.REPLACE_CONFIRM,
+                CityShieldWarsPanel.classifyBuyDialog(image, ""));
+        Duration parsed = CityShieldWarsPanel.parseTimer(remaining);
+        assertTrue(parsed != null && parsed.toHours() >= 20 && parsed.toHours() <= 21, remaining);
     }
 
     @Test

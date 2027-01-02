@@ -111,6 +111,12 @@ public class GatherRoutine extends DelayedTask {
     private static final PointData SEARCH_EXEC_BR = new PointData(412, 1229);
     private static final PointData RECALL_CONFIRM_TL = new PointData(446, 780);
     private static final PointData RECALL_CONFIRM_BR = new PointData(578, 800);
+    // Bear Trap expands the compact World Marching panel through this header arrow.
+    private static final PointData MARCH_PANEL_EXPAND_TL = new PointData(16, 228);
+    private static final PointData MARCH_PANEL_EXPAND_BR = new PointData(36, 246);
+    private static final AreaData MARCH_PANEL_CARET_SEARCH = AreaData.of(0, 160, 120, 620);
+    private static final int MARCH_PANEL_RECALL_ATTEMPTS = 20;
+    private static final int MARCH_PANEL_RECALL_THRESHOLD = 90;
 
     private final DailyTaskRepository dailyTaskRepository = DailyTaskRepository.getRepository();
 
@@ -554,6 +560,22 @@ public class GatherRoutine extends DelayedTask {
     // Builds a typed snapshot of active gather marches for explicit high-priority event recalls.
     private List<ActiveGatherMarchCandidate> collectActiveGatherMarchCandidatesFlow() {
         return collectActiveGatherMarchCandidates(marchHelper.readMarchQueueSinglePass());
+    }
+
+    private List<ActiveGatherMarchCandidate> collectWorkingGatherMarchCandidatesFlow() {
+        List<ActiveGatherMarchCandidate> working = new ArrayList<>();
+        for (MarchSlotState slot : marchHelper.readMarchQueueSinglePass()) {
+            if (slot.activityType() != MarchActivityType.GATHER
+                    || slot.movementPhase() == MarchMovementPhase.RETURNING) {
+                continue;
+            }
+            GatherType type = toGatherType(slot.resourceType());
+            if (type == null) {
+                continue;
+            }
+            working.add(new ActiveGatherMarchCandidate(type, slot.slot() - 1, LocalDateTime.now()));
+        }
+        return working;
     }
 
     private List<ActiveGatherMarchCandidate> collectActiveGatherMarchCandidates(List<MarchSlotState> slots) {
@@ -1064,7 +1086,7 @@ public class GatherRoutine extends DelayedTask {
         logInfo("SvS city-shield window is active. Recalling gather marches and skipping Gather until "
                 + resumeAt.format(DATETIME_FORMATTER) + ".");
         recallAllGatherMarchesAndTrack();
-        List<ActiveGatherMarchCandidate> remaining = collectActiveGatherMarchCandidatesFlow();
+        List<ActiveGatherMarchCandidate> remaining = collectWorkingGatherMarchCandidatesFlow();
         if (!remaining.isEmpty()) {
             LocalDateTime retryAt = LocalDateTime.now().plusMinutes(10);
             logWarning("SvS gather recall left " + remaining.size()
@@ -1072,6 +1094,8 @@ public class GatherRoutine extends DelayedTask {
             reschedule(retryAt);
             return true;
         }
+        logInfo("SvS gather hold: marches recalled or returning. Skipping Gather until "
+                + resumeAt.format(DATETIME_FORMATTER) + ".");
         reschedule(resumeAt);
         return true;
     }
@@ -1158,22 +1182,85 @@ public class GatherRoutine extends DelayedTask {
         writeProfileSetting(ConfigurationKeyEnum.GATHER_LAST_RECALL_TIME_STRING, lastRecallTime.toString());
         logInfo("Gather march recall for high-priority event. Recall time recorded: "
             + lastRecallTime.format(DATETIME_FORMATTER));
-        List<ActiveGatherMarchCandidate> candidates = collectActiveGatherMarchCandidatesFlow();
-        if (candidates.isEmpty()) {
-            logInfo("No active gather marches found to recall.");
-            return;
+        int recalled = recallGatherMarchesFromWorldPanel();
+        logInfo("Recalled " + recalled + " gather march(es) for high-priority event.");
+    }
+
+    /**
+     * Same World Marching-panel recall Bear Trap uses: expand the compact list,
+     * tap each U-turn recall control, then confirm. Wilderness queue rows can
+     * show a jump arrow instead of that recall control.
+     */
+    private int recallGatherMarchesFromWorldPanel() {
+        navigationHelper.ensureCorrectScreenLocation(LaunchPoint.WORLD);
+        marchHelper.closeLeftMenu();
+        sleepTask(300);
+
+        int recalled = 0;
+        boolean triedExpandPanel = false;
+        for (int attempt = 1; attempt <= MARCH_PANEL_RECALL_ATTEMPTS; attempt++) {
+            if (!triedExpandPanel && !marchPanelExpanded()) {
+                logInfo("Marching panel is in compact view; tapping expand arrow to reveal all marches.");
+                tapInside(MARCH_PANEL_EXPAND_TL, MARCH_PANEL_EXPAND_BR, 1, 400);
+                triedExpandPanel = true;
+                continue;
+            }
+
+            ImageSearchResultData recallButton = templateSearchHelper.locatePattern(
+                    TemplatesEnum.MARCHES_AREA_RECALL_BUTTON,
+                    SearchConfig.builder()
+                            .withThreshold(MARCH_PANEL_RECALL_THRESHOLD)
+                            .withMaxAttempts(3)
+                            .build());
+            if (recallButton != null && recallButton.isFound()) {
+                tapInside(recallButton.getPoint(), recallButton.getPoint(), 1, 300);
+                sleepTask(300);
+                tapInside(RECALL_CONFIRM_TL, RECALL_CONFIRM_BR, 1, 200);
+                sleepTask(500);
+                recalled++;
+                continue;
+            }
+
+            ImageSearchResultData viewButton = templateSearchHelper.locatePattern(
+                    TemplatesEnum.MARCHES_AREA_VIEW_BUTTON,
+                    SearchConfig.builder()
+                            .withThreshold(MARCH_PANEL_RECALL_THRESHOLD)
+                            .withMaxAttempts(1)
+                            .build());
+            ImageSearchResultData speedupButton = templateSearchHelper.locatePattern(
+                    TemplatesEnum.MARCHES_AREA_SPEEDUP_BUTTON,
+                    SearchConfig.builder()
+                            .withThreshold(MARCH_PANEL_RECALL_THRESHOLD)
+                            .withMaxAttempts(1)
+                            .build());
+            boolean stillMarching = (viewButton != null && viewButton.isFound())
+                    || (speedupButton != null && speedupButton.isFound());
+            if (!stillMarching) {
+                logInfo("Zero march recall indicators detected after " + recalled + " recall(s).");
+                return recalled;
+            }
+            logInfo("No march left to recall. Remaining troops keep moving on their own.");
+            return recalled;
         }
-        RecallBatchResult result = executeRecallBatch(candidates, candidate -> {
-            RecallAttempt attempt = recallGatherMarchByQueueFlow(candidate, RecallReason.HIGH_PRIORITY_EVENT);
-            if (attempt == RecallAttempt.RECALLED) sleepTask(300);
-            return attempt;
-        });
-        if (result.controlsMissing()) {
-            logWarning(String.format(
-                    "High-priority gather recall stopped: recall controls not detected; remaining marches=%d",
-                    candidates.size() - result.recalled()));
+        logWarning("Marching-panel gather recall stopped after " + MARCH_PANEL_RECALL_ATTEMPTS
+                + " attempts; recalled=" + recalled);
+        return recalled;
+    }
+
+    private boolean marchPanelExpanded() {
+        SearchConfig caretSearch = SearchConfig.builder()
+                .withArea(MARCH_PANEL_CARET_SEARCH)
+                .withThreshold(85)
+                .withMaxAttempts(1)
+                .build();
+        ImageSearchResultData current = templateSearchHelper.locatePattern(
+                TemplatesEnum.MARCHES_AREA_COLLAPSE_CARET_CURRENT, caretSearch);
+        if (current != null && current.isFound()) {
+            return true;
         }
-        logInfo("Recalled " + result.recalled() + " gather march(es) for high-priority event.");
+        ImageSearchResultData caret = templateSearchHelper.locatePattern(
+                TemplatesEnum.MARCHES_AREA_COLLAPSE_CARET, caretSearch);
+        return caret != null && caret.isFound();
     }
 
     // pernerch/2026-07-02: calculates when to resume gather after all pending high-priority events end.

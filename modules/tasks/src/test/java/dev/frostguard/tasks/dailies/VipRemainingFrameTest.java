@@ -1,6 +1,7 @@
 package dev.frostguard.tasks.dailies;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.awt.image.BufferedImage;
@@ -58,6 +59,37 @@ class VipRemainingFrameTest {
                 VipObtainMore.BODY.bottomRight(),
                 OcrSettingsData.forTextBlock());
         assertTrue(VipObtainMore.mentionsObtainMore(title + " " + body), title + " " + body);
+    }
+
+    @Test
+    void purchaseConfirmReadsSpendTextAndFindsTheGemButton() throws Exception {
+        RawImageData raw = frame("vip-purchase-confirm-20270101.png");
+        BufferedImage image = ImageConverter.toBufferedImage(raw);
+
+        String missedBand = OcrEngine.recognizeText(
+                raw,
+                new PointData(180, 700),
+                new PointData(540, 860),
+                OcrSettingsData.forTextBlock());
+        assertFalse(
+                missedBand.toLowerCase().contains("purchase") || missedBand.toLowerCase().contains("confirm"),
+                missedBand);
+
+        String title = OcrEngine.recognizeText(
+                raw,
+                VipPurchaseConfirm.TITLE.topLeft(),
+                VipPurchaseConfirm.TITLE.bottomRight(),
+                OcrSettingsData.forTextBlock());
+        String body = OcrEngine.recognizeText(
+                raw,
+                VipPurchaseConfirm.BODY.topLeft(),
+                VipPurchaseConfirm.BODY.bottomRight(),
+                OcrSettingsData.forTextBlock());
+        assertTrue(VipPurchaseConfirm.mentionsConfirm(title + " " + body), title + " " + body);
+
+        PointData tap = VipPurchaseConfirm.confirmTap(image).orElseThrow();
+        assertTrue(tap.getX() >= 320 && tap.getX() <= 400, tap.toString());
+        assertTrue(tap.getY() >= 760 && tap.getY() <= 830, tap.toString());
     }
 
     private static RawImageData frame(String name) throws Exception {

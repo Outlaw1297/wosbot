@@ -62,6 +62,20 @@ class CityShieldScheduleTest {
     }
 
     @Test
+    void eventKeepsCoverUntilTheReapplyLeadOpens() {
+        AccountDescriptor profile = new AccountDescriptor(9L);
+        Duration untilMidnight = Duration.ofHours(12);
+
+        assertTrue(CityShieldSchedule.alreadyCovered(Duration.ofHours(7), untilMidnight, profile));
+        assertTrue(CityShieldSchedule.alreadyCovered(Duration.ofHours(13), untilMidnight, profile));
+        assertFalse(CityShieldSchedule.alreadyCovered(Duration.ofMinutes(45), untilMidnight, profile));
+        assertFalse(CityShieldSchedule.alreadyCovered(Duration.ZERO, untilMidnight, profile));
+        assertFalse(CityShieldSchedule.alreadyCovered(null, untilMidnight, profile));
+        assertTrue(CityShieldSchedule.alreadyCovered(Duration.ofHours(2), null, profile));
+        assertFalse(CityShieldSchedule.alreadyCovered(Duration.ofMinutes(30), null, profile));
+    }
+
+    @Test
     void urgentSlotUsesTrackedRemaining() {
         Clock clock = Clock.fixed(Instant.parse("2026-12-07T12:00:00Z"), UTC);
         CityShieldService.resetForTests(clock);

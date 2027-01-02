@@ -34,7 +34,6 @@ public class VipRoutine extends DelayedTask {
     private static final PointData VIP_EXPIRATION_TIME_TOP_LEFT_MS = new PointData(250, 1160);
     private static final PointData VIP_EXPIRATION_TIME_BOTTOM_RIGHT_MS = new PointData(480, 1220);
     private static final PointData VIP_TIMER_TAP = new PointData(360, 1190);
-    private static final PointData PURCHASE_CONFIRM = new PointData(360, 780);
     private static final PointData DAILY_CHEST_REWARDS_TOP_LEFT_VALUE = new PointData(540, 813);
     private static final PointData DAILY_CHEST_REWARDS_BOTTOM_RIGHT_VALUE = new PointData(624, 835);
     private static final PointData VIP_POINT_REWARDS_TOP_LEFT_VALUE = new PointData(602, 263);
@@ -122,12 +121,15 @@ public class VipRoutine extends DelayedTask {
             tapNear(thirtyDayBuy(frame));
             sleepTask(1000);
             frame = emuManager.captureScreen(EMULATOR_NUMBER);
-            if (purchaseConfirmVisible(frame)) {
-                tapNear(PURCHASE_CONFIRM);
+            if (purchaseConfirmVisible(frame) || !obtainMoreVisible(frame)) {
+                tapNear(purchaseConfirmTap(frame));
                 sleepTask(1200);
             }
+        } else if (purchaseConfirmVisible(frame)) {
+            tapNear(purchaseConfirmTap(frame));
+            sleepTask(1200);
         } else {
-            tapNear(PURCHASE_CONFIRM);
+            tapNear(VipPurchaseConfirm.FALLBACK_CONFIRM);
             sleepTask(800);
             tapNear(new PointData(360, 785));
             sleepTask(800);
@@ -201,8 +203,31 @@ public class VipRoutine extends DelayedTask {
     }
 
     private boolean purchaseConfirmVisible(RawImageData frame) {
-        String text = ocr(frame, new PointData(180, 700), new PointData(540, 860)).toLowerCase();
-        return text.contains("purchase") || text.contains("confirm");
+        if (frame == null) {
+            return false;
+        }
+        try {
+            if (VipPurchaseConfirm.confirmTap(ImageConverter.toBufferedImage(frame)).isPresent()) {
+                return true;
+            }
+        } catch (RuntimeException ignored) {
+            // OCR still decides when the orange button cannot be read.
+        }
+        String title = ocr(frame, VipPurchaseConfirm.TITLE.topLeft(), VipPurchaseConfirm.TITLE.bottomRight());
+        String body = ocr(frame, VipPurchaseConfirm.BODY.topLeft(), VipPurchaseConfirm.BODY.bottomRight());
+        return VipPurchaseConfirm.mentionsConfirm(title + " " + body);
+    }
+
+    private PointData purchaseConfirmTap(RawImageData frame) {
+        if (frame == null) {
+            return VipPurchaseConfirm.FALLBACK_CONFIRM;
+        }
+        try {
+            return VipPurchaseConfirm.confirmTap(ImageConverter.toBufferedImage(frame))
+                    .orElse(VipPurchaseConfirm.FALLBACK_CONFIRM);
+        } catch (RuntimeException failure) {
+            return VipPurchaseConfirm.FALLBACK_CONFIRM;
+        }
     }
 
     private String ocr(RawImageData frame, PointData topLeft, PointData bottomRight) {

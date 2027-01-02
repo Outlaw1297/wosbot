@@ -141,6 +141,12 @@ public final class CommonGameAreas {
     // Single centered button of the same dialog, and the strip only a two-button layout fills.
     public static final AreaData CONFIRMATION_DIALOG_CENTER_LABEL = region(240, 765, 480, 815);
     public static final AreaData CONFIRMATION_DIALOG_RIGHT_EDGE = region(510, 765, 630, 815);
+    // Shield replace Confirmation on 2027-01-01: Cancel orange (49,814)-(348,890),
+    // Confirm blue (366,812)-(674,898). Shield Time Remaining sits on the green bar.
+    public static final AreaData CITY_SHIELD_REPLACE_CONFIRM = region(366, 812, 674, 898);
+    public static final AreaData CITY_SHIELD_REPLACE_CONFIRM_OCR = region(390, 820, 650, 890);
+    public static final AreaData CITY_SHIELD_REPLACE_TIMER_OCR = region(200, 710, 560, 745);
+    public static final AreaData CITY_SHIELD_REPLACE_CONFIRM_SEARCH = region(350, 800, 690, 910);
     public static final AreaData SURVIVOR_STATUS_FARM_NAME = region(140, 1023, 229, 1061);
     public static final AreaData SURVIVOR_STATUS_FARM_ENTRY = region(37, 1032, 124, 1118);
     public static final AreaData SURVIVOR_STATUS_FARM_GO = region(160, 936, 326, 985);

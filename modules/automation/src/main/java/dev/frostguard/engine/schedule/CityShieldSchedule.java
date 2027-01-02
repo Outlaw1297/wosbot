@@ -103,6 +103,21 @@ public final class CityShieldSchedule {
         return remaining.compareTo(normalizeLead(lead)) <= 0;
     }
 
+    /**
+     * Keep the current shield when it already covers the event window, or when
+     * remaining cover is still outside the reapply lead. Buy or replace only
+     * after that lead opens.
+     */
+    public static boolean alreadyCovered(Duration remaining, Duration minimumCover, AccountDescriptor profile) {
+        if (remaining == null || remaining.isZero() || remaining.isNegative()) {
+            return false;
+        }
+        if (minimumCover != null && remaining.compareTo(minimumCover) >= 0) {
+            return true;
+        }
+        return !shouldReapply(remaining, profile);
+    }
+
     /** True when remaining is at/under 15m (or unprotected), capped by the lead. */
     public static boolean isCritical(Duration remaining) {
         return isCritical(remaining, Duration.ofMinutes(DEFAULT_REAPPLY_MINUTES));

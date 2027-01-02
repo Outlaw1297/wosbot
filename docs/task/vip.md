@@ -11,4 +11,8 @@ less. The timer opens Obtain more, which sells 24h, 7d, and 30d VIP Time.
 The 24h Buy & Use sits near y=526; tapping that row buys one day. Frostguard
 taps the lowest orange Buy & Use, about `(579, 809)` on 2027-01-01, and
 accepts the purchase only when the remaining timer grows by about 30 days.
+Buy & Use then opens Purchase / Confirm to spend. The spend line sits near
+y=560-620 and the gem button near `(360, 790)`. OCR of the lower checkbox
+band misses that Confirm line.
 An unconfirmed buy retries later and does not record a new expiration.
+`vip-purchase-confirm-20270101.png` is the live 3,000-gem confirm.

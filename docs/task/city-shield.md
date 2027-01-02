@@ -20,8 +20,10 @@ Uses a UTC start (`dd-MM-yyyy HH:mm`) and cooldown days (default 28). The hold
 window is from that start through the next UTC midnight. Incomplete UTC starts
 are not queued. After the window ends, the persisted start advances by the
 cooldown. Inside the window the task stays high priority while cover is thin.
-Gather is also queued at window start so marches can be recalled and stay
-home for the rest of that UTC day.
+An active shield is left alone until remaining cover enters the reapply lead,
+even if that timer does not yet reach UTC midnight. Gather is also queued at
+window start so marches can be recalled and stay home for the rest of that
+UTC day.
 
 In the UI, the date/time preview updates while typing; **Apply** is what writes
 the start to the profile. Clear removes the saved start. Cooldown days save on
@@ -52,6 +54,14 @@ their own field binding.
 - A leftover Obtain more dialog, including the stamina replenish sheet left
   after the HUD stamina read, is dismissed with Back before City Bonus is
   opened.
+- Inventory Use and the rechargeable Left N/M control are valid when a shield
+  is already owned. After Use, Confirmation to replace an active shield is not
+  a gem Purchase; Cancel is the left orange control and Confirm is the right
+  blue control. The dialog also shows Shield Time Remaining, which is checked
+  against the stored remaining cover. After Confirm, Obtain more / Purchase can
+  still appear and is handled as usual. Confirm is accepted only when the Wars
+  menu timer grows past the stored remaining cover. Gem Buy & Use runs only
+  when Owned is 0.
 - Buy with gems (`CITY_SHIELD_BUY_WITH_GEMS_BOOL`, default true): after Use,
   if Obtain more / Purchase appears, complete Buy & Use + confirm, then require
   an active Wars timer.
@@ -91,6 +101,8 @@ Saved frames under `modules/tasks/src/test/resources/city/`:
 - `city-shield-stamina-obtain-more-20270101.png` — leftover stamina Obtain more
   that blocked City Bonus
 - `city-shield-purchase-confirm-20261208.png` — gem Purchase confirm
+- `city-shield-replace-confirm-20270101.png` — replace Confirmation with Shield
+  Time Remaining, orange Cancel, and blue Confirm
 
 Gem counters on City Bonus fixtures are redacted. Active-timer OCR region is
 `(322,266)-(458,300)` on 720×1280.

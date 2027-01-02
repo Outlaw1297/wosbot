@@ -462,12 +462,14 @@ final class CityShieldWarsPanel {
     enum BuyDialog {
         NONE,
         OBTAIN_MORE,
-        PURCHASE_CONFIRM
+        PURCHASE_CONFIRM,
+        REPLACE_CONFIRM
     }
 
     /**
      * After tapping Use with Owned: 0 the game shows Obtain more (Buy &amp; Use)
-     * then often a Purchase gem confirm. Inventory Use skips both.
+     * then often a Purchase gem confirm. Inventory Use skips both. Replacing an
+     * active shield raises Confirmation, which is not a gem spend.
      */
     static BuyDialog classifyBuyDialog(BufferedImage frame, String titleOcr) {
         if (frame == null) {
@@ -478,7 +480,12 @@ final class CityShieldWarsPanel {
         boolean purchaseText = normalized.contains("purchase")
                 || normalized.contains("confirm to spend")
                 || normalized.contains("spend");
+        boolean replaceText = (normalized.contains("confirmation")
+                || normalized.contains("replace your existing")
+                || normalized.contains("activate anyway"))
+                && !purchaseText && !obtainText;
         Optional<AreaData> orange = findGemSpendButton(frame, CommonGameAreas.CITY_SHIELD_BUY_DIALOG_SEARCH);
+        Optional<AreaData> replaceConfirm = findReplaceConfirmButton(frame);
         // Obtain more is the first gem dialog. A noisy Purchase-region OCR must
         // not skip Buy & Use and treat that orange button as the later confirm.
         if (obtainText && orange.isPresent()) {
@@ -487,10 +494,22 @@ final class CityShieldWarsPanel {
         if (purchaseText && orange.isPresent()) {
             return BuyDialog.PURCHASE_CONFIRM;
         }
+        // Catalog Use pills are also blue on the right. Replace Confirmation is
+        // the pair of left Cancel orange and right Confirm blue.
+        if (replaceText || (replaceConfirm.isPresent() && orange.isPresent()
+                && ((orange.get().origin().getX() + orange.get().extent().getX()) / 2) < 300)) {
+            return BuyDialog.REPLACE_CONFIRM;
+        }
         // Color-only fallback when OCR misses the title but the orange CTA is present.
         if (orange.isPresent()) {
             AreaData tap = orange.get();
+            int midX = (tap.origin().getX() + tap.extent().getX()) / 2;
             int midY = (tap.origin().getY() + tap.extent().getY()) / 2;
+            // Replace Confirmation paints Cancel orange on the left. A 2027-01-01
+            // miss treated that left control as a gem Purchase and cancelled.
+            if (midX < 300 && midY >= 750) {
+                return BuyDialog.REPLACE_CONFIRM;
+            }
             // Purchase confirm sits lower on 720x1280 than Obtain more Buy & Use.
             return midY >= 650 ? BuyDialog.PURCHASE_CONFIRM : BuyDialog.OBTAIN_MORE;
         }
@@ -534,6 +553,50 @@ final class CityShieldWarsPanel {
                 }
                 if (pixels > bestPixels) {
                     bestPixels = pixels;
+                    best = AreaData.of(box[0] + x0, box[1] + y0, box[2] + x0, box[3] + y0);
+                }
+            }
+        }
+        return Optional.ofNullable(best);
+    }
+
+    static Optional<AreaData> findReplaceConfirmButton(BufferedImage frame) {
+        if (frame == null) {
+            return Optional.empty();
+        }
+        AreaData search = CommonGameAreas.CITY_SHIELD_REPLACE_CONFIRM_SEARCH;
+        int x0 = Math.max(0, search.origin().getX());
+        int y0 = Math.max(0, search.origin().getY());
+        int x1 = Math.min(frame.getWidth() - 1, search.extent().getX());
+        int y1 = Math.min(frame.getHeight() - 1, search.extent().getY());
+        boolean[][] blue = new boolean[y1 - y0 + 1][x1 - x0 + 1];
+        for (int y = y0; y <= y1; y++) {
+            for (int x = x0; x <= x1; x++) {
+                int rgb = frame.getRGB(x, y);
+                blue[y - y0][x - x0] = GameColors.isReplenishAllBlue(rgb)
+                        || GameColors.isIntelExecuteBlue(rgb);
+            }
+        }
+        AreaData best = null;
+        int bestPixels = 0;
+        boolean[][] seen = new boolean[blue.length][blue[0].length];
+        for (int y = 0; y < blue.length; y++) {
+            for (int x = 0; x < blue[0].length; x++) {
+                if (!blue[y][x] || seen[y][x]) {
+                    continue;
+                }
+                int[] box = floodOrange(blue, seen, x, y);
+                int width = box[2] - box[0];
+                int height = box[3] - box[1];
+                if (box[4] < 2_000 || width < 140 || height < 40 || height > 100) {
+                    continue;
+                }
+                int midX = (box[0] + box[2]) / 2 + x0;
+                if (midX < 400) {
+                    continue;
+                }
+                if (box[4] > bestPixels) {
+                    bestPixels = box[4];
                     best = AreaData.of(box[0] + x0, box[1] + y0, box[2] + x0, box[3] + y0);
                 }
             }

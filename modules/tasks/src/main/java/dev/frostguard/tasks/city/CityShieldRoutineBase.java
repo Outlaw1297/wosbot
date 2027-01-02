@@ -132,12 +132,7 @@ abstract class CityShieldRoutineBase extends DelayedTask {
         CityShieldWarsPanel.ActiveTimer current = readActiveTimer();
         if (current.isActive()) {
             publishStatus(current.remaining());
-            boolean coversEvent = minimumCover != null
-                    && current.remaining() != null
-                    && current.remaining().compareTo(minimumCover) >= 0;
-            boolean maintainOk = minimumCover == null
-                    && !CityShieldSchedule.shouldReapply(current.remaining(), getProfile());
-            if (coversEvent || maintainOk) {
+            if (CityShieldSchedule.alreadyCovered(current.remaining(), minimumCover, getProfile())) {
                 return new EnsureOutcome(EnsureResult.ALREADY_ACTIVE, current.remaining());
             }
         }
@@ -184,7 +179,19 @@ abstract class CityShieldRoutineBase extends DelayedTask {
         if (!after.isActive()) {
             return new EnsureOutcome(EnsureResult.VERIFY_FAILED, null);
         }
+        Duration storedRemaining = CityShieldService.getServices().remaining(getProfile().getId());
         publishStatus(after.remaining());
+        if (current.isActive()
+                && current.remaining() != null
+                && after.remaining().compareTo(current.remaining().plusMinutes(2)) <= 0) {
+            logWarning("City shield menu timer "
+                    + after.remaining()
+                    + " did not grow past stored remaining "
+                    + storedRemaining
+                    + " / prior menu "
+                    + current.remaining());
+            return new EnsureOutcome(EnsureResult.VERIFY_FAILED, after.remaining());
+        }
         if (!use.get().rechargeable()
                 && !CityShieldWarsPanel.remainingMatchesDuration(after.remaining(), duration)) {
             logWarning("City shield applied remaining "
@@ -192,6 +199,10 @@ abstract class CityShieldRoutineBase extends DelayedTask {
                     + " does not match configured " + duration.label());
             return new EnsureOutcome(EnsureResult.VERIFY_FAILED, after.remaining());
         }
+        logInfo("City shield menu timer "
+                + after.remaining()
+                + " grew past stored remaining "
+                + storedRemaining);
         return new EnsureOutcome(EnsureResult.APPLIED, after.remaining());
     }
 
@@ -234,6 +245,15 @@ abstract class CityShieldRoutineBase extends DelayedTask {
         BufferedImage frame = captureFrame();
         String title = readBuyDialogTitle();
         CityShieldWarsPanel.BuyDialog dialog = CityShieldWarsPanel.classifyBuyDialog(frame, title);
+
+        if (dialog == CityShieldWarsPanel.BuyDialog.REPLACE_CONFIRM) {
+            if (!confirmShieldReplace(frame)) {
+                return EnsureResult.VERIFY_FAILED;
+            }
+            frame = captureFrame();
+            title = readBuyDialogTitle();
+            dialog = CityShieldWarsPanel.classifyBuyDialog(frame, title);
+        }
 
         if (dialog == CityShieldWarsPanel.BuyDialog.NONE) {
             // Use from backpack (or rechargeable) — timer verification happens after return.
@@ -291,6 +311,34 @@ abstract class CityShieldRoutineBase extends DelayedTask {
         return EnsureResult.VERIFY_FAILED;
     }
 
+    private boolean confirmShieldReplace(BufferedImage frame) {
+        Duration storedRemaining = CityShieldService.getServices().remaining(getProfile().getId());
+        String remainingText = stringHelper.attemptRecognition(
+                CommonGameAreas.CITY_SHIELD_REPLACE_TIMER_OCR.topLeft(),
+                CommonGameAreas.CITY_SHIELD_REPLACE_TIMER_OCR.bottomRight(),
+                2,
+                150L,
+                CommonOCRSettings.CITY_SHIELD_TIMER_SETTINGS,
+                s -> s != null && !s.isBlank(),
+                String::trim);
+        Duration dialogRemaining = CityShieldWarsPanel.parseTimer(remainingText);
+        if (dialogRemaining != null) {
+            logInfo("City shield replace Confirmation remaining "
+                    + dialogRemaining
+                    + "; stored remaining "
+                    + storedRemaining);
+        }
+        Optional<AreaData> confirm = CityShieldWarsPanel.findReplaceConfirmButton(frame);
+        if (confirm.isEmpty()) {
+            logWarning("City shield replace Confirmation did not show the blue Confirm control");
+            return false;
+        }
+        logInfo("City shield: confirming inventory replace");
+        tapInside(confirm.get());
+        sleepTask(BUY_SETTLE_MS);
+        return true;
+    }
+
     private String readObtainItemTitle() {
         return stringHelper.attemptRecognition(
                 CommonGameAreas.CITY_SHIELD_OBTAIN_ITEM_OCR.topLeft(),
@@ -327,6 +375,14 @@ abstract class CityShieldRoutineBase extends DelayedTask {
                 CommonOCRSettings.CITY_SHIELD_DIALOG_TITLE_SETTINGS,
                 s -> s != null && !s.isBlank(),
                 String::trim);
+        String replaceBody = stringHelper.attemptRecognition(
+                CommonGameAreas.CONFIRMATION_DIALOG_BODY.topLeft(),
+                CommonGameAreas.CONFIRMATION_DIALOG_BODY.bottomRight(),
+                1,
+                100L,
+                CommonOCRSettings.CITY_SHIELD_DIALOG_TITLE_SETTINGS,
+                s -> s != null && !s.isBlank(),
+                String::trim);
         StringBuilder combined = new StringBuilder();
         if (header != null) {
             combined.append(header).append(' ');
@@ -335,7 +391,10 @@ abstract class CityShieldRoutineBase extends DelayedTask {
             combined.append(obtain).append(' ');
         }
         if (purchase != null) {
-            combined.append(purchase);
+            combined.append(purchase).append(' ');
+        }
+        if (replaceBody != null) {
+            combined.append(replaceBody);
         }
         return combined.toString().trim();
     }
