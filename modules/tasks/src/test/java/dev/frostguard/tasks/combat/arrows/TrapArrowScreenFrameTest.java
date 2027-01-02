@@ -182,9 +182,12 @@ class TrapArrowScreenFrameTest {
         assertTrue(screen("territory").isTerritory());
         assertFalse(screen("trap1-room").isTerritory());
         assertEquals(359, middle(screen("territory").goToTrapButton().orElseThrow()));
+        assertEquals(359, middle(screen("territory").goToTrapButton(1).orElseThrow()));
+        assertEquals(541, middle(screen("territory").goToTrapButton(2).orElseThrow()));
         assertEquals(541, middle(screen(cover("territory", AreaData.of(520, 330, 665, 390))).goToTrapButton()
                 .orElseThrow()));
         assertEquals(Optional.empty(), screen("trap1-room").goToTrapButton());
+        assertEquals(Optional.empty(), screen("trap1-room").goToTrapButton(1));
     }
 
     private static int middle(AreaData area) {

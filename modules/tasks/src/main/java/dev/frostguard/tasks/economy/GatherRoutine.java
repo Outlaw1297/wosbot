@@ -42,6 +42,7 @@ import dev.frostguard.engine.nav.HorizontalStripSeeker;
 import dev.frostguard.engine.nav.WorldSearchStrip;
 import dev.frostguard.engine.schedule.DelayedTask;
 import dev.frostguard.engine.schedule.GatherQueuePolicy;
+import dev.frostguard.engine.schedule.GatherSvsProtection;
 import dev.frostguard.engine.schedule.LaunchPoint;
 import dev.frostguard.engine.schedule.TaskQueue;
 import dev.frostguard.engine.helper.TemplateSearchHelper.SearchConfig;
@@ -73,6 +74,10 @@ public class GatherRoutine extends DelayedTask {
     private static final int GATHER_RETURN_BUFFER_MINUTES = 5;
     private static final int UNKNOWN_MARCH_RETRY_MINUTES = 5;
     private static final int STATIONED_MARCH_RETRY_MINUTES = 60;
+    private static final int GATHER_FORMATION_WAIT_ATTEMPTS = 6;
+    private static final int GATHER_FORMATION_WAIT_MS = 500;
+    // A returning-march toast can sit on the node popup after Gather is found.
+    private static final int GATHER_POPUP_RETRY_SETTLE_MS = 1500;
     private static final MarchSlotAvailabilityEstimator.Settings MARCH_SLOT_ESTIMATE_SETTINGS =
             new MarchSlotAvailabilityEstimator.Settings(
                     Duration.ofMinutes(LOWER_BOUND_RECHECK_BUFFER_MINUTES),
@@ -139,6 +144,10 @@ public class GatherRoutine extends DelayedTask {
     @Override
     protected void execute() {
         loadConfig();
+
+        if (holdGatherForSvsProtection()) {
+            return;
+        }
 
         if (enabledTypes.isEmpty()) {
             logInfo("No gather types enabled. Disabling task.");
@@ -813,9 +822,24 @@ public class GatherRoutine extends DelayedTask {
                 SearchConfig.builder().withMaxAttempts(2).build()).isFound();
     }
 
-    private GatherDeployResult deployMarchAction(GatherType type, int level) {
-        ImageSearchResultData btn = templateSearchHelper.locatePattern(TemplatesEnum.GAME_HOME_SHORTCUTS_FARM_GATHER,
+    private boolean waitForGatherFormation() {
+        for (int attempt = 1; attempt <= GATHER_FORMATION_WAIT_ATTEMPTS; attempt++) {
+            sleepTask(GATHER_FORMATION_WAIT_MS);
+            if (gatherFormationOpened()) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private ImageSearchResultData locateGatherButton() {
+        navigationHelper.collapseExpandedMarchPanelIfPresent();
+        return templateSearchHelper.locatePattern(TemplatesEnum.GAME_HOME_SHORTCUTS_FARM_GATHER,
                 SearchConfig.builder().build());
+    }
+
+    private GatherDeployResult deployMarchAction(GatherType type, int level) {
+        ImageSearchResultData btn = locateGatherButton();
         if (!btn.isFound()) {
             logInfo(String.format("No gather node found: type=%s level=%d onlyFull=%s",
                     type, level, onlyFullResources));
@@ -823,17 +847,14 @@ public class GatherRoutine extends DelayedTask {
         }
 
         tapInside(btn);
-        sleepTask(1000);
-        if (!gatherFormationOpened()) {
-            navigationHelper.collapseExpandedMarchPanelIfPresent();
-            ImageSearchResultData gatherAgain = templateSearchHelper.locatePattern(
-                    TemplatesEnum.GAME_HOME_SHORTCUTS_FARM_GATHER, SearchConfig.builder().build());
+        if (!waitForGatherFormation()) {
+            sleepTask(GATHER_POPUP_RETRY_SETTLE_MS);
+            ImageSearchResultData gatherAgain = locateGatherButton();
             if (gatherAgain.isFound()) {
                 logInfo("Gather formation did not open; tapping Gather again.");
                 tapInside(gatherAgain);
-                sleepTask(1000);
             }
-            if (!gatherFormationOpened()) {
+            if (!waitForGatherFormation()) {
                 logWarning("Gather formation did not open after the node tap. Cancelling gather deployment.");
                 return GatherDeployResult.BLOCKED;
             }
@@ -1033,6 +1054,26 @@ public class GatherRoutine extends DelayedTask {
                     .orElse(null);
         }
         return null;
+    }
+
+    private boolean holdGatherForSvsProtection() {
+        if (!GatherSvsProtection.holding(profile)) {
+            return false;
+        }
+        LocalDateTime resumeAt = GatherSvsProtection.resumeAt(profile).orElse(LocalDateTime.now().plusHours(1));
+        logInfo("SvS city-shield window is active. Recalling gather marches and skipping Gather until "
+                + resumeAt.format(DATETIME_FORMATTER) + ".");
+        recallAllGatherMarchesAndTrack();
+        List<ActiveGatherMarchCandidate> remaining = collectActiveGatherMarchCandidatesFlow();
+        if (!remaining.isEmpty()) {
+            LocalDateTime retryAt = LocalDateTime.now().plusMinutes(10);
+            logWarning("SvS gather recall left " + remaining.size()
+                    + " march(es) outside. Retrying at " + retryAt.format(DATETIME_FORMATTER) + ".");
+            reschedule(retryAt);
+            return true;
+        }
+        reschedule(resumeAt);
+        return true;
     }
 
     // pernerch/2026-07-02: replaces blind checkIntelConflict(). Handles:

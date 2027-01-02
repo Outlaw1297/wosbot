@@ -51,6 +51,8 @@ public class MysteryShopRoutine extends DelayedTask {
     private static final long FREE_CONFIRM_SETTLE_MS = 300L;
     private static final long PURCHASE_SETTLE_MS = 600L;
     private static final long REFRESH_SETTLE_MS = 1500L;
+    /** A restock can still be drawing after the first settle. Wait again before treating the tap as dead. */
+    private static final long REFRESH_RECHECK_MS = 1500L;
     private static final long SWIPE_SETTLE_MS = 900L;
     private static final long BACK_GAP_MS = 500L;
 
@@ -333,6 +335,23 @@ public class MysteryShopRoutine extends DelayedTask {
                     MysteryShopDecisions.GRID_LEFT, MysteryShopDecisions.GRID_TOP,
                     MysteryShopDecisions.GRID_RIGHT, MysteryShopDecisions.GRID_BOTTOM,
                     MysteryShopDecisions.GRID_STEP);
+            if (!MysteryShopDecisions.gridChanged(delta)) {
+                sleepTask(REFRESH_RECHECK_MS);
+                stillVisible = templateSearchHelper.locatePattern(
+                        TemplatesEnum.MYSTERY_SHOP_DAILY_REFRESH,
+                        SearchConfigConstants.DEFAULT_SINGLE);
+                if (!isFreeRefresh(stillVisible)) {
+                    StatisticsService.obtain().addToCounter(profile, REFRESHES, 1);
+                    noteConfirmed();
+                    logInfo("Free refresh used. The free refresh button is gone.");
+                    return true;
+                }
+                after = emuManager.captureScreen(EMULATOR_NUMBER);
+                delta = MysteryShopDecisions.meanChannelDelta(before, after,
+                        MysteryShopDecisions.GRID_LEFT, MysteryShopDecisions.GRID_TOP,
+                        MysteryShopDecisions.GRID_RIGHT, MysteryShopDecisions.GRID_BOTTOM,
+                        MysteryShopDecisions.GRID_STEP);
+            }
             if (MysteryShopDecisions.gridChanged(delta)) {
                 StatisticsService.obtain().addToCounter(profile, REFRESHES, 1);
                 noteConfirmed();

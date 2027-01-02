@@ -35,6 +35,8 @@ import dev.frostguard.vision.convert.ImageConverter;
 import dev.frostguard.vision.match.OpenCvPatternLocator;
 
 import java.time.Instant;
+import java.util.Comparator;
+import java.util.List;
 
 // Screen location verification and cross-screen navigation for
 // primary game views and auxiliary menus.
@@ -146,6 +148,7 @@ public class NavigationHelper {
     // ── alliance menu ────────────────────────────────────────────────
 
     public boolean navigateToAllianceMenu(AllianceMenu menu) {
+        sidebar.clearMapOverlays();
         taps.tapInside(ButtonConstants.BOTTOM_MENU_ALLIANCE_BUTTON);
         interruptibleWait(1000);
 
@@ -311,7 +314,8 @@ public class NavigationHelper {
 
     void swipeToFarmEntry() {
         emu.swipeScreen(device, CommonGameAreas.SURVIVOR_STATUS_FARM_SCROLL_FROM,
-                CommonGameAreas.SURVIVOR_STATUS_FARM_SCROLL_TO);
+                CommonGameAreas.SURVIVOR_STATUS_FARM_SCROLL_TO,
+                CommonGameAreas.SURVIVOR_STATUS_FARM_SCROLL_MS);
     }
 
     void swipeToBakeryEntry() {
@@ -362,6 +366,9 @@ public class NavigationHelper {
     }
 
     boolean scrollUntilFarmEntryVisible() {
+        if (isFarmEntryVisible()) {
+            return true;
+        }
         for (int scroll = 1; scroll <= FARM_ENTRY_SCROLL_ATTEMPTS; scroll++) {
             swipeToFarmEntry();
             waitForBuildingTransition();
@@ -640,11 +647,116 @@ public class NavigationHelper {
                 if (ResearchCenterAnchor.isResearchCenter(title)) {
                     return true;
                 }
+                if (ResearchCenterAnchor.isWarAcademy(title)
+                        && hopFromWarAcademyToResearchCenter()) {
+                    return true;
+                }
             }
             broadcastWarn("Research Center was not centered after sidebar navigation; attempt=" + attempt
                     + "/2, titleOcr='" + title + "'");
+            if (attempt == 1) {
+                // Reopening City resets the list to the top, where Research Center sits
+                // above War Academy. A reused viewport can leave only the lower row.
+                closeSidebar();
+            }
         }
         return false;
+    }
+
+    /**
+     * After regular research is finished, the City Tech Research section keeps
+     * only the War Academy row. The Research Center remains up and to the left
+     * of that selected building.
+     */
+    boolean hopFromWarAcademyToResearchCenter() {
+        broadcastInfo("War Academy was centered; tapping the Research Center up and to the left");
+        tapResearchCenterBesideWarAcademy();
+        waitForResearchCenterTitle();
+        String title = readResearchCenterTitle();
+        if (ResearchCenterAnchor.isResearchCenter(title)) {
+            return true;
+        }
+        broadcastWarn("Research Center hop from War Academy missed; titleOcr='" + title + "'");
+        return false;
+    }
+
+    void tapResearchCenterBesideWarAcademy() {
+        taps.tapInside(CommonGameAreas.RESEARCH_CENTER_BESIDE_WAR_ACADEMY, 1, 800);
+    }
+
+    /**
+     * Centers the city on War Academy. One remaining Research Center icon is
+     * War Academy only when regular research is finished; otherwise that single
+     * row is the Research Center and War Academy is still locked.
+     */
+    public WarAcademyCenterOutcome centerOnWarAcademy() {
+        ensureCorrectScreenLocation(LaunchPoint.HOME);
+        if (!openSidebarSection(SidebarSection.CITY)) {
+            return WarAcademyCenterOutcome.FAILED;
+        }
+        revealWarAcademySidebarRows();
+        List<ImageSearchResultData> rows = locateResearchCenterIcons();
+        if (rows.isEmpty()) {
+            broadcastWarn("No Research Center or War Academy row was visible in the City sidebar");
+            return WarAcademyCenterOutcome.FAILED;
+        }
+        List<ImageSearchResultData> candidates = rows.stream()
+                .sorted(Comparator.comparingInt((ImageSearchResultData row) -> row.getPoint().getY()).reversed())
+                .toList();
+        for (int index = 0; index < candidates.size(); index++) {
+            if (index > 0) {
+                closeSidebar();
+                if (!openSidebarSection(SidebarSection.CITY)) {
+                    return WarAcademyCenterOutcome.FAILED;
+                }
+                revealWarAcademySidebarRows();
+                rows = locateResearchCenterIcons();
+                candidates = rows.stream()
+                        .sorted(Comparator.comparingInt((ImageSearchResultData row) -> row.getPoint().getY()).reversed())
+                        .toList();
+                if (index >= candidates.size()) {
+                    break;
+                }
+            }
+            ImageSearchResultData row = candidates.get(index);
+            taps.tapInside(SidebarNavigator.rowActionAreaFor(row), 1, 1500);
+            String title = "";
+            for (int check = 0; check < 2; check++) {
+                if (check > 0) {
+                    waitForResearchCenterTitle();
+                }
+                title = readResearchCenterTitle();
+                if (ResearchCenterAnchor.isWarAcademy(title)) {
+                    return WarAcademyCenterOutcome.REACHED;
+                }
+            }
+            if (ResearchCenterAnchor.isResearchCenter(title) && candidates.size() == 1) {
+                broadcastInfo("Only the Research Center is present; War Academy is not unlocked");
+                return WarAcademyCenterOutcome.NOT_UNLOCKED;
+            }
+            broadcastWarn("War Academy row " + (index + 1) + "/" + candidates.size()
+                    + " opened titleOcr='" + title + "'");
+        }
+        return WarAcademyCenterOutcome.FAILED;
+    }
+
+    void revealWarAcademySidebarRows() {
+        emu.swipeScreen(device, new PointData(240, 760), new PointData(240, 280), 800);
+        interruptibleWait(400L);
+        emu.swipeScreen(device, new PointData(240, 760), new PointData(240, 280), 800);
+        interruptibleWait(500L);
+    }
+
+    List<ImageSearchResultData> locateResearchCenterIcons() {
+        AreaData column = CommonGameAreas.SIDEBAR_ROW_ICON_COLUMN;
+        List<ImageSearchResultData> rows = emu.locateAllPatterns(
+                device,
+                TemplatesEnum.GAME_HOME_SHORTCUTS_RESEARCH_CENTER,
+                column.topLeft(),
+                column.bottomRight(),
+                85.0,
+                5);
+        return rows == null ? List.of() : rows.stream().filter(ImageSearchResultData::isFound).toList();
     }
 
     String readResearchCenterTitle() {

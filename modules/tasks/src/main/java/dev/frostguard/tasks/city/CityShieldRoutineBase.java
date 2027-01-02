@@ -3,6 +3,7 @@ package dev.frostguard.tasks.city;
 import java.awt.image.BufferedImage;
 import java.time.Duration;
 import java.time.LocalDateTime;
+import java.util.List;
 import java.util.Optional;
 
 import dev.frostguard.api.configs.CityShieldDurationEnum;
@@ -11,6 +12,7 @@ import dev.frostguard.api.configs.TpDailyTaskEnum;
 import dev.frostguard.api.domain.AccountDescriptor;
 import dev.frostguard.api.domain.AreaData;
 import dev.frostguard.api.domain.ImageSearchResultData;
+import dev.frostguard.api.domain.PointData;
 import dev.frostguard.api.domain.RawImageData;
 import dev.frostguard.engine.helper.TemplateSearchHelper.SearchConfig;
 import dev.frostguard.engine.nav.CommonGameAreas;
@@ -32,6 +34,11 @@ abstract class CityShieldRoutineBase extends DelayedTask {
     private static final int APPLY_SETTLE_MS = 1_200;
     private static final int BUY_SETTLE_MS = 1_000;
     private static final int TITLE_THRESHOLD = 78;
+    private static final int CATALOG_SCROLL_ATTEMPTS = 3;
+    private static final int CATALOG_SCROLL_MS = 450;
+    private static final PointData CATALOG_SCROLL_FROM = new PointData(360, 980);
+    private static final PointData CATALOG_SCROLL_TO = new PointData(360, 620);
+    private static final int LINGERING_DIALOG_BACKS = 3;
 
     enum OpenResult {
         OPEN,
@@ -59,6 +66,7 @@ abstract class CityShieldRoutineBase extends DelayedTask {
     }
 
     OpenResult openWarsPanel() {
+        dismissLingeringObtainMore();
         ImageSearchResultData entry = templateSearchHelper.locatePattern(
                 TemplatesEnum.CITY_BONUS_ENTRY, SearchConfigConstants.DEFAULT_SINGLE);
         if (entry != null && entry.isFound()) {
@@ -69,6 +77,7 @@ abstract class CityShieldRoutineBase extends DelayedTask {
         sleepTask(OPEN_SETTLE_MS);
 
         if (!isCityBonusOpen()) {
+            dismissLingeringObtainMore();
             tapInside(CommonGameAreas.CITY_BONUS_ENTRY);
             sleepTask(OPEN_SETTLE_MS);
         }
@@ -137,10 +146,8 @@ abstract class CityShieldRoutineBase extends DelayedTask {
             return new EnsureOutcome(EnsureResult.VERIFY_FAILED, current.remaining());
         }
 
-        BufferedImage catalog = captureFrame();
         boolean preferFree = CityShieldSchedule.preferFree(getProfile());
-        Optional<CityShieldWarsPanel.UseTarget> use =
-                CityShieldWarsPanel.chooseUse(preferFree, duration, catalog);
+        Optional<CityShieldWarsPanel.UseTarget> use = resolveCatalogUse(preferFree, duration);
         if (use.isEmpty()) {
             return new EnsureOutcome(EnsureResult.VERIFY_FAILED, null);
         }
@@ -157,7 +164,7 @@ abstract class CityShieldRoutineBase extends DelayedTask {
         tapInside(use.get().tapArea());
         sleepTask(APPLY_SETTLE_MS);
 
-        EnsureResult buyResult = resolvePostUseBuyFlow(!use.get().rechargeable());
+        EnsureResult buyResult = resolvePostUseBuyFlow(!use.get().rechargeable(), duration);
         if (buyResult == EnsureResult.INVENTORY_EMPTY) {
             return new EnsureOutcome(EnsureResult.INVENTORY_EMPTY, null);
         }
@@ -178,7 +185,44 @@ abstract class CityShieldRoutineBase extends DelayedTask {
             return new EnsureOutcome(EnsureResult.VERIFY_FAILED, null);
         }
         publishStatus(after.remaining());
+        if (!use.get().rechargeable()
+                && !CityShieldWarsPanel.remainingMatchesDuration(after.remaining(), duration)) {
+            logWarning("City shield applied remaining "
+                    + after.remaining()
+                    + " does not match configured " + duration.label());
+            return new EnsureOutcome(EnsureResult.VERIFY_FAILED, after.remaining());
+        }
         return new EnsureOutcome(EnsureResult.APPLIED, after.remaining());
+    }
+
+    private Optional<CityShieldWarsPanel.UseTarget> resolveCatalogUse(
+            boolean preferFree, CityShieldDurationEnum duration) {
+        BufferedImage catalog = captureFrame();
+        if (preferFree) {
+            Optional<CityShieldWarsPanel.UseTarget> free =
+                    CityShieldWarsPanel.rechargeableTarget(catalog);
+            if (free.isPresent() && free.get().enabled()) {
+                return free;
+            }
+        }
+        for (int attempt = 0; attempt < CATALOG_SCROLL_ATTEMPTS; attempt++) {
+            if (attempt > 0) {
+                swipe(CATALOG_SCROLL_FROM, CATALOG_SCROLL_TO, CATALOG_SCROLL_MS);
+                sleepTask(OPEN_SETTLE_MS);
+                catalog = captureFrame();
+            }
+            List<CityShieldWarsPanel.CatalogRow> rows = CityShieldWarsPanel.catalogRows(catalog);
+            Optional<CityShieldWarsPanel.CatalogRow> match =
+                    CityShieldWarsPanel.rowForDuration(catalog, rows, duration);
+            if (match.isPresent()) {
+                logInfo("City shield catalog matched " + duration.catalogTitle()
+                        + " at row midY=" + match.get().midY());
+                return CityShieldWarsPanel.paidTarget(duration, match.get(), catalog);
+            }
+            logInfo("City shield catalog missing " + duration.catalogTitle()
+                    + "; visible paid rows=" + rows.size());
+        }
+        return Optional.empty();
     }
 
     /**
@@ -186,7 +230,7 @@ abstract class CityShieldRoutineBase extends DelayedTask {
      * then Purchase confirm. Returns APPLIED when no buy UI, INVENTORY_EMPTY when
      * gem buy is disabled, VERIFY_FAILED when buy UI is stuck.
      */
-    EnsureResult resolvePostUseBuyFlow(boolean mayNeedGemPurchase) {
+    EnsureResult resolvePostUseBuyFlow(boolean mayNeedGemPurchase, CityShieldDurationEnum duration) {
         BufferedImage frame = captureFrame();
         String title = readBuyDialogTitle();
         CityShieldWarsPanel.BuyDialog dialog = CityShieldWarsPanel.classifyBuyDialog(frame, title);
@@ -202,6 +246,18 @@ abstract class CityShieldRoutineBase extends DelayedTask {
         }
 
         if (dialog == CityShieldWarsPanel.BuyDialog.OBTAIN_MORE) {
+            Optional<CityShieldDurationEnum> offered =
+                    CityShieldWarsPanel.durationFromObtainTitle(readObtainItemTitle());
+            if (offered.isEmpty()) {
+                offered = CityShieldWarsPanel.matchObtainDuration(frame);
+            }
+            if (mayNeedGemPurchase && offered.orElse(null) != duration) {
+                logWarning("City shield Obtain more is "
+                        + offered.map(CityShieldDurationEnum::catalogTitle).orElse("unreadable")
+                        + ", not configured " + duration.catalogTitle());
+                dismissBuyDialog();
+                return EnsureResult.VERIFY_FAILED;
+            }
             Optional<AreaData> buyAndUse = CityShieldWarsPanel.findGemSpendButton(
                     frame, CommonGameAreas.CITY_SHIELD_BUY_DIALOG_SEARCH);
             if (buyAndUse.isEmpty()) {
@@ -235,13 +291,32 @@ abstract class CityShieldRoutineBase extends DelayedTask {
         return EnsureResult.VERIFY_FAILED;
     }
 
+    private String readObtainItemTitle() {
+        return stringHelper.attemptRecognition(
+                CommonGameAreas.CITY_SHIELD_OBTAIN_ITEM_OCR.topLeft(),
+                CommonGameAreas.CITY_SHIELD_OBTAIN_ITEM_OCR.bottomRight(),
+                2,
+                150L,
+                CommonOCRSettings.CITY_SHIELD_OBTAIN_ITEM_SETTINGS,
+                s -> s != null && !s.isBlank(),
+                String::trim);
+    }
+
     private String readBuyDialogTitle() {
+        String header = stringHelper.attemptRecognition(
+                CommonGameAreas.CITY_SHIELD_DIALOG_TITLE_OCR.topLeft(),
+                CommonGameAreas.CITY_SHIELD_DIALOG_TITLE_OCR.bottomRight(),
+                2,
+                150L,
+                CommonOCRSettings.CITY_SHIELD_DIALOG_TITLE_SETTINGS,
+                s -> s != null && !s.isBlank(),
+                String::trim);
         String obtain = stringHelper.attemptRecognition(
                 CommonGameAreas.CITY_SHIELD_OBTAIN_TITLE_OCR.topLeft(),
                 CommonGameAreas.CITY_SHIELD_OBTAIN_TITLE_OCR.bottomRight(),
                 2,
                 150L,
-                CommonOCRSettings.CITY_SHIELD_TIMER_SETTINGS,
+                CommonOCRSettings.CITY_SHIELD_DIALOG_TITLE_SETTINGS,
                 s -> s != null && !s.isBlank(),
                 String::trim);
         String purchase = stringHelper.attemptRecognition(
@@ -249,10 +324,13 @@ abstract class CityShieldRoutineBase extends DelayedTask {
                 CommonGameAreas.CITY_SHIELD_PURCHASE_TITLE_OCR.bottomRight(),
                 2,
                 150L,
-                CommonOCRSettings.CITY_SHIELD_TIMER_SETTINGS,
+                CommonOCRSettings.CITY_SHIELD_DIALOG_TITLE_SETTINGS,
                 s -> s != null && !s.isBlank(),
                 String::trim);
         StringBuilder combined = new StringBuilder();
+        if (header != null) {
+            combined.append(header).append(' ');
+        }
         if (obtain != null) {
             combined.append(obtain).append(' ');
         }
@@ -260,6 +338,25 @@ abstract class CityShieldRoutineBase extends DelayedTask {
             combined.append(purchase);
         }
         return combined.toString().trim();
+    }
+
+    private void dismissLingeringObtainMore() {
+        for (int attempt = 0; attempt < LINGERING_DIALOG_BACKS; attempt++) {
+            String header = stringHelper.attemptRecognition(
+                    CommonGameAreas.CITY_SHIELD_DIALOG_TITLE_OCR.topLeft(),
+                    CommonGameAreas.CITY_SHIELD_DIALOG_TITLE_OCR.bottomRight(),
+                    1,
+                    100L,
+                    CommonOCRSettings.CITY_SHIELD_DIALOG_TITLE_SETTINGS,
+                    s -> s != null && !s.isBlank(),
+                    String::trim);
+            if (!CityShieldWarsPanel.mentionsObtainMore(header)) {
+                return;
+            }
+            logInfo("City shield dismissing leftover Obtain more before City Bonus");
+            pressBack();
+            sleepTask(OPEN_SETTLE_MS);
+        }
     }
 
     private void dismissBuyDialog() {

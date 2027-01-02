@@ -179,9 +179,30 @@ class SidebarNavigatorFrameTest {
         }
     }
 
+    @Test
+    void picksTheUpperResearchCenterWhenTwoRowsShareTheIcon() {
+        ImageSearchResultData chosen = SidebarNavigator.uppermost(java.util.List.of(
+                ImageSearchResultData.hit(47, 821, 99.9),
+                ImageSearchResultData.hit(47, 635, 98.1)));
+
+        assertEquals(635, chosen.getPoint().getY());
+    }
+
     private static FurnacePanelDetector.Matcher matcher(byte[] frame) {
-        return (template, area, threshold) -> OpenCvPatternLocator.locatePattern(
-                frame, template, area.topLeft(), area.bottomRight(), threshold);
+        return new FurnacePanelDetector.Matcher() {
+            @Override
+            public ImageSearchResultData locate(TemplatesEnum template, AreaData area, int threshold) {
+                return OpenCvPatternLocator.locatePattern(
+                        frame, template, area.topLeft(), area.bottomRight(), threshold);
+            }
+
+            @Override
+            public java.util.List<ImageSearchResultData> locateAll(TemplatesEnum template, AreaData area,
+                    int threshold) {
+                return OpenCvPatternLocator.locateAllPatterns(
+                        frame, template, area.topLeft(), area.bottomRight(), threshold, 5);
+            }
+        };
     }
 
     private void assertDestination(byte[] frame, TemplatesEnum template, int expectedX, int expectedY) {

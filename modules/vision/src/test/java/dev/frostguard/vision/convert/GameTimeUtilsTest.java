@@ -35,6 +35,10 @@ class GameTimeUtilsTest {
                 GameTimeUtils.parseDuration("1d 03:25:57"));
         assertEquals(Duration.ofHours(12).plusMinutes(34).plusSeconds(56),
                 GameTimeUtils.parseDuration("12:34:56"));
+        assertEquals(
+                Duration.ofDays(114).plusHours(15).plusMinutes(3).plusSeconds(30),
+                GameTimeUtils.parseDuration("114d 15:03:30"));
+        assertTrue(GameTimeUtils.isAcceptedFormat("114d 15:03:30"));
     }
 
     @Test

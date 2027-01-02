@@ -13,7 +13,11 @@ import dev.frostguard.api.domain.RawImageData;
 import dev.frostguard.engine.error.StopExecutionException;
 import dev.frostguard.engine.error.TaskPreemptedException;
 import dev.frostguard.engine.helper.BearTrapHelper;
+import dev.frostguard.engine.helper.TaskListPanel;
 import dev.frostguard.engine.helper.TemplateSearchHelper.SearchConfig;
+import dev.frostguard.tasks.combat.arrows.TrapArrowScreen;
+import dev.frostguard.vision.ocr.OcrEngine;
+import dev.frostguard.vision.ocr.OcrException;
 import dev.frostguard.engine.nav.CommonGameAreas;
 import dev.frostguard.engine.nav.CommonOCRSettings;
 import dev.frostguard.engine.schedule.DelayedTask;
@@ -95,14 +99,6 @@ private static final PointData ALLIANCE_BUTTON_BR_VALUE = new PointData(561, 124
 private static final PointData SPECIAL_BUILDINGS_BUTTON_TL_VALUE = new PointData(460, 110);
 
 private static final PointData SPECIAL_BUILDINGS_BUTTON_BR_VALUE = new PointData(560, 130);
-
-private static final PointData BEAR_TRAP_1_GO_BUTTON_TL_VALUE = new PointData(570, 350);
-
-private static final PointData BEAR_TRAP_1_GO_BUTTON_BR_VALUE = new PointData(620, 370);
-
-private static final PointData BEAR_TRAP_2_GO_BUTTON_TL_VALUE = new PointData(570, 530);
-
-private static final PointData BEAR_TRAP_2_GO_BUTTON_BR_VALUE = new PointData(620, 550);
 
 private static final PointData BEAR_CENTER_POINT_VALUE = new PointData(370, 507);
 
@@ -873,16 +869,53 @@ private boolean confirmExecutionWindow() {
     }
 
 private boolean touchBearTrapGoButton(int trapNumber) {
-        switch (trapNumber) {
-            case 1:
-                tapInside(BEAR_TRAP_1_GO_BUTTON_TL_VALUE, BEAR_TRAP_1_GO_BUTTON_BR_VALUE, 1, 300);
+        Optional<AreaData> go = waitForTrapGo(trapNumber);
+        if (go.isEmpty()) {
+            tapInside(SPECIAL_BUILDINGS_BUTTON_TL_VALUE, SPECIAL_BUILDINGS_BUTTON_BR_VALUE, 1, 300);
+            sleepTask(500);
+            go = waitForTrapGo(trapNumber);
+        }
+        if (go.isEmpty()) {
+            logWarning(routineLogBearTrapLine("Bear Trap " + trapNumber
+                    + " Go was not on Special Buildings; " + captureFrame("trap-not-reached") + "."));
+            return false;
+        }
+        tapInside(go.get());
+        return true;
+    }
+
+private Optional<AreaData> waitForTrapGo(int trapNumber) {
+        for (int check = 1; check <= 10; check++) {
+            sleepTask(500);
+            Optional<AreaData> go = trapScreen().goToTrapButton(trapNumber);
+            if (go.isPresent()) {
+                return go;
+            }
+        }
+        return Optional.empty();
+    }
+
+private boolean waitForTerritoryPage() {
+        for (int check = 1; check <= 10; check++) {
+            if (trapScreen().isTerritory()) {
                 return true;
-            case 2:
-                tapInside(BEAR_TRAP_2_GO_BUTTON_TL_VALUE, BEAR_TRAP_2_GO_BUTTON_BR_VALUE, 1, 300);
-                return true;
-            default:
-                logError(routineLogBearTrapLine("Invalid trap number: " + trapNumber));
-                return false;
+            }
+            sleepTask(500);
+        }
+        return trapScreen().isTerritory();
+    }
+
+private TrapArrowScreen trapScreen() {
+        return new TrapArrowScreen(emuManager.captureScreen(EMULATOR_NUMBER), this::readTrapText);
+    }
+
+private String readTrapText(RawImageData frame, AreaData area, OcrSettingsData settings) {
+        try {
+            String text = OcrEngine.recognizeText(frame, area.topLeft(), area.bottomRight(), settings);
+            return text == null ? "" : text;
+        } catch (OcrException exception) {
+            logDebug(routineLogBearTrapLine("Trap text could not be read: " + exception.getMessage()));
+            return "";
         }
     }
 
@@ -1307,18 +1340,47 @@ private OpenRally findOpenRally() {
     }
 
 private boolean openJoinFormation(ImageSearchResultData plusIcon) {
-        tapInside(plusIcon.getPoint(), plusIcon.getPoint(), 1, 100);
-        sleepTask(500);
+        if (tapJoinPlus(plusIcon)) {
+            return true;
+        }
+
+        BufferedImage afterTap = currentScreen();
+        boolean leftDetail = false;
+        if (BearTrapJoinScan.rallyDetailOpen(afterTap)) {
+            logInfo(routineLogBearTrapLine(
+                    "Join '+' opened the rally detail instead of the formation. Backing out and tapping the same rally again."));
+            pressBack();
+            sleepTask(500);
+            afterTap = currentScreen();
+            leftDetail = true;
+        }
+        if (BearTrapJoinScan.warRallyListOpen(afterTap)) {
+            if (!leftDetail) {
+                logInfo(routineLogBearTrapLine("Join '+' left the War list open. Tapping the same rally again."));
+            }
+            if (tapJoinPlus(plusIcon)) {
+                logInfo(routineLogBearTrapLine("Join formation opened on the second tap of the same rally."));
+                return true;
+            }
+        }
 
         // Verify the join formation/deploy screen actually opened before tapping any flag.
         // Tapping a flag while still on the War screen hits the rally card or Solo tab.
-        if (!deployVisible(2)) {
-            logInfo(routineLogBearTrapLine(
-                    "Join formation screen did not open after tapping '+' (rally may be full, already joined, or marching); "
-                            + captureFrame("join-refused") + ". Trying the next rally."));
-            return false;
-        }
-        return true;
+        logInfo(routineLogBearTrapLine(
+                "Join formation screen did not open after tapping '+' (rally may be full, already joined, or marching); "
+                        + captureFrame("join-refused") + ". Trying the next rally."));
+        return false;
+    }
+
+private boolean tapJoinPlus(ImageSearchResultData plusIcon) {
+        tapInside(plusIcon.getPoint(), plusIcon.getPoint(), 1, 100);
+        sleepTask(500);
+        return deployVisible(2);
+    }
+
+private BufferedImage currentScreen() {
+        RawImageData captured = emuManager.captureScreen(EMULATOR_NUMBER);
+        return ImageConverter.toBufferedImage(captured);
     }
 
 private BearTrapJoinScan.Sent sendJoinMarch() {
@@ -1357,12 +1419,14 @@ private boolean deployAndVerify(ImageSearchResultData deploy, String refusal) {
         return left;
     }
 
-/** Closes a warning first and the formation screen after it. */
+/** Closes a warning first, then the formation screen, then a rally detail opened by a missed '+'. */
 private void leaveFormationScreen() {
         for (int step = 0; step < FORMATION_BACK_STEPS; step++) {
             if (warningVisible()) {
                 tapInside(BearTrapJoinScan.WARNING_CLOSE);
             } else if (deployVisible(1)) {
+                pressBack();
+            } else if (BearTrapJoinScan.rallyDetailOpen(currentScreen())) {
                 pressBack();
             } else {
                 return;
@@ -1554,6 +1618,8 @@ private List<Integer> decodeJoinFlags() {
     }
 
 private void enablePetsFlow() {
+        navigationHelper.ensureCorrectScreenLocation(LaunchPoint.HOME);
+        TaskListPanel.closeIfOpen(emuManager, EMULATOR_NUMBER);
         ImageSearchResultData petsButton = templateSearchHelper.locatePattern(
                 GAME_HOME_PETS,
                 SearchConfig.builder()
@@ -1632,32 +1698,36 @@ private void dismissAllianceNoticeIfPresent() {
     }
 
 private boolean reachBearTrap(int trapNumber) {
-        ImageSearchResultData territoryButton = findAllianceEntry(ALLIANCE_TERRITORY_BUTTON, "Territory", "territory");
-        if (!territoryButton.isFound()) {
-            return false;
-        }
+        for (int attempt = 1; attempt <= 2; attempt++) {
+            ImageSearchResultData territoryButton = findAllianceEntry(ALLIANCE_TERRITORY_BUTTON, "Territory", "territory");
+            if (!territoryButton.isFound()) {
+                return false;
+            }
 
-        tapInside(territoryButton.getPoint(), territoryButton.getPoint(), 1, 2000);
-        sleepTask(1000);
+            tapInside(territoryButton.getPoint(), territoryButton.getPoint(), 1, 2000);
+            if (!waitForTerritoryPage()) {
+                logWarning(routineLogBearTrapLine("The Territory page did not open (attempt " + attempt
+                        + "/2); " + captureFrame("territory-not-open") + "."));
+                navigationHelper.ensureCorrectScreenLocation(LaunchPoint.WORLD);
+                continue;
+            }
 
+            tapInside(SPECIAL_BUILDINGS_BUTTON_TL_VALUE, SPECIAL_BUILDINGS_BUTTON_BR_VALUE, 1, 300);
 
-        tapInside(SPECIAL_BUILDINGS_BUTTON_TL_VALUE, SPECIAL_BUILDINGS_BUTTON_BR_VALUE, 1, 300);
-        sleepTask(500);
-
-
-        if (!touchBearTrapGoButton(trapNumber)) {
-            navigationHelper.ensureCorrectScreenLocation(LaunchPoint.WORLD);
-            return false;
-        }
-        sleepTask(2000);
-        // The Go position is fixed, so only the world map shows that the jump happened.
-        if (!templateSearchHelper.locatePattern(GAME_HOME_WORLD, BearTrapAllianceMenu.ENTRY_SEARCH).isFound()) {
+            if (!touchBearTrapGoButton(trapNumber)) {
+                navigationHelper.ensureCorrectScreenLocation(LaunchPoint.WORLD);
+                continue;
+            }
+            sleepTask(2000);
+            // Only the world map shows that the jump happened.
+            if (templateSearchHelper.locatePattern(GAME_HOME_WORLD, BearTrapAllianceMenu.ENTRY_SEARCH).isFound()) {
+                return true;
+            }
             logWarning(routineLogBearTrapLine("The world map did not open after going to Bear Trap " + trapNumber
-                    + "; " + captureFrame("trap-not-reached") + "."));
+                    + " (attempt " + attempt + "/2); " + captureFrame("trap-not-reached") + "."));
             navigationHelper.ensureCorrectScreenLocation(LaunchPoint.WORLD);
-            return false;
         }
-        return true;
+        return false;
     }
 
 private long beginOwnRally() {

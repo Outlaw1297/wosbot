@@ -34,10 +34,21 @@ class BuildingNavigationTest {
 
         assertTrue(navigation.navigateToBuilding(BuildingDestination.FARM));
         assertTrue(navigation.navigateToBuilding(BuildingDestination.BAKERY));
-        assertEquals(List.of("home", "survivor", "survivor-settle", "scroll-farm", "wait", "farm-ocr",
+        assertEquals(List.of("home", "survivor", "survivor-settle", "farm-ocr", "scroll-farm", "wait", "farm-ocr",
                 "entry:FARM", "wait", "go:FARM", "wait", "unfocus:FARM", "wait", "city-anchor",
                 "home", "survivor", "survivor-settle", "reset-bakery", "wait", "entry:BAKERY", "wait",
                 "go:BAKERY", "wait", "unfocus:BAKERY", "wait", "city-anchor"), navigation.actions);
+    }
+
+    @Test
+    void opensFarmWithoutScrollingWhenTheEntryIsAlreadyVisible() {
+        RecordingNavigation navigation = new RecordingNavigation(true);
+        navigation.farmAlreadyVisible = true;
+
+        assertTrue(navigation.navigateToBuilding(BuildingDestination.FARM));
+        assertEquals(List.of("home", "survivor", "survivor-settle", "farm-ocr",
+                "entry:FARM", "wait", "go:FARM", "wait", "unfocus:FARM", "wait", "city-anchor"),
+                navigation.actions);
     }
 
     @Test
@@ -45,7 +56,7 @@ class BuildingNavigationTest {
         RecordingNavigation navigation = new RecordingNavigation(true);
 
         assertTrue(navigation.navigateToBuilding(BuildingDestination.FARM));
-        assertEquals(List.of("home", "survivor", "survivor-settle", "scroll-farm", "wait", "farm-ocr",
+        assertEquals(List.of("home", "survivor", "survivor-settle", "farm-ocr", "scroll-farm", "wait", "farm-ocr",
                 "entry:FARM", "wait", "go:FARM", "wait", "unfocus:FARM", "wait", "city-anchor"),
                 navigation.actions);
     }
@@ -55,7 +66,7 @@ class BuildingNavigationTest {
         RecordingNavigation navigation = new RecordingNavigation(false);
 
         assertFalse(navigation.navigateToBuilding(BuildingDestination.FARM));
-        assertEquals(List.of("home", "survivor", "survivor-settle",
+        assertEquals(List.of("home", "survivor", "survivor-settle", "farm-ocr",
                 "scroll-farm", "wait", "farm-ocr",
                 "scroll-farm", "wait", "farm-ocr",
                 "scroll-farm", "wait", "farm-ocr",
@@ -67,7 +78,7 @@ class BuildingNavigationTest {
         RecordingNavigation navigation = new RecordingNavigation(false);
 
         assertFalse(navigation.navigateToBuilding(BuildingDestination.FARM, false));
-        assertEquals(List.of("home", "survivor", "survivor-settle",
+        assertEquals(List.of("home", "survivor", "survivor-settle", "farm-ocr",
                 "scroll-farm", "wait", "farm-ocr",
                 "scroll-farm", "wait", "farm-ocr",
                 "scroll-farm", "wait", "farm-ocr", "back"),
@@ -144,6 +155,7 @@ class BuildingNavigationTest {
         private final boolean farmVisible;
         private final List<String> actions = new ArrayList<>();
         private int coveredChecks;
+        private boolean farmAlreadyVisible;
 
         @Override
         boolean isCityAnchorVisible() {
@@ -187,7 +199,10 @@ class BuildingNavigationTest {
         @Override
         boolean isFarmEntryVisible() {
             actions.add("farm-ocr");
-            return farmVisible;
+            if (farmAlreadyVisible) {
+                return true;
+            }
+            return farmVisible && actions.stream().anyMatch("scroll-farm"::equals);
         }
 
         @Override

@@ -21,8 +21,10 @@ The Research Center sidebar action sometimes leaves the camera elsewhere in the
 city. `NavigationHelper.centerOnResearchCenter` confirms the selected Research
 Center title and repeats the navigation once when it is missing. If the City
 sidebar stays open after the Go retry, it closes the sidebar and uses that same
-second pass. Enlistment and Heal Troops use the same check. A missed Storehouse
-selection recenters and tries once more.
+second pass. A War Academy title also closes the sidebar before that retry,
+because War Academy shares the Research Center icon. Enlistment, Heal Troops,
+and Research use the same check. A missed Storehouse selection recenters and
+tries once more.
 
 After the Research Center centers the city, the Storehouse title crop is verified
 at threshold 78. Night/scaffold title bars score about 81-83, so an 85 cut

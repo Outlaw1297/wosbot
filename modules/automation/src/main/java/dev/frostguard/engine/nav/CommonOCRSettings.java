@@ -44,6 +44,10 @@ public final class CommonOCRSettings {
                     .allowedGlyphs(LATIN_LETTERS)
                     .build();
 
+    // White panel titles such as "Overview" and "Task List" on the blue header.
+    public static final OcrSettingsData WHITE_PANEL_TITLE_SETTINGS =
+            buildConfig(LATIN_LETTERS, true, 255, 255, 255, TextLayout.SINGLE_LINE);
+
     // Result-overlay exit hints can be centered with decorative spacing and are English in this scope.
     public static final OcrSettingsData STARTUP_EXIT_HINT_SETTINGS =
             OcrSettingsData.builder()
@@ -126,10 +130,20 @@ public final class CommonOCRSettings {
     public static final OcrSettingsData CITY_SHIELD_TIMER_SETTINGS =
             buildConfig("0123456789:", true, 255, 255, 255, TextLayout.SINGLE_LINE);
 
-    // Shield catalog titles such as "2h Shield" / "8h Shield".
+    // Shield catalog titles such as "2h Shield" / "24h Shield".
     public static final OcrSettingsData CITY_SHIELD_CATALOG_SETTINGS =
-            buildConfig("0123456789hShieldProtectsyouCityfromallenemyattacksandscoutingfor ",
-                    true, 40, 70, 110, TextLayout.SINGLE_LINE);
+            buildConfig("0123456789hShield ",
+                    false, 255, 255, 255, TextLayout.SINGLE_LINE);
+
+    // Obtain more item name such as "12h Shield" is dark text on a light dialog.
+    public static final OcrSettingsData CITY_SHIELD_OBTAIN_ITEM_SETTINGS =
+            buildConfig("0123456789hShieldOwned: ",
+                    false, 255, 255, 255, TextLayout.TEXT_BLOCK);
+
+    // Obtain more / Purchase dialog headers and leftover blocking dialogs.
+    public static final OcrSettingsData CITY_SHIELD_DIALOG_TITLE_SETTINGS =
+            buildConfig("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ ",
+                    true, 255, 255, 255, TextLayout.SINGLE_LINE);
 
     public static final OcrSettingsData INTEL_COOLDOWN_SETTINGS =
             buildConfig("0123456789:", true, 255, 255, 255, TextLayout.SINGLE_LINE);

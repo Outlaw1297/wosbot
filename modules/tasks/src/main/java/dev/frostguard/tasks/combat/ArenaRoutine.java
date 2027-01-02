@@ -90,8 +90,9 @@ public class ArenaRoutine extends DelayedTask {
     private static final int CITY_CHEST_SEARCH_ATTEMPTS = 6;
     private static final long CITY_CHEST_SEARCH_DELAY_MS = 250L;
 
-    private static final int OPPONENT_BASE_Y_FIRST_RUN = 380;
-    private static final int OPPONENT_BASE_Y_NORMAL = 376;
+    // First-run and later challenge lists share this row origin. A 4px first-run
+    // shift clipped the server line and left 30 December 2026 visits at 0/5.
+    private static final int OPPONENT_BASE_Y = 376;
     private static final int OPPONENT_Y_SPACING = 128;
     private static final int OPPONENT_CHALLENGE_BUTTON_X = 624;
     private static final int OPPONENT_CHALLENGE_BUTTON_HALF_WIDTH = 38;
@@ -106,6 +107,12 @@ public class ArenaRoutine extends DelayedTask {
     private static final int OPPONENT_SERVER_WIDTH = 140;
     private static final int OPPONENT_SERVER_RELATIVE_Y = 12;
     private static final int OPPONENT_SERVER_HEIGHT = 30;
+    // White-threshold OCR dropped the leading 4 from a fully visible "# 4574".
+    // The retry keeps the raw crop and skips that threshold.
+    private static final int OPPONENT_SERVER_RETRY_X = 140;
+    private static final int OPPONENT_SERVER_RETRY_WIDTH = 150;
+    private static final int OPPONENT_SERVER_RETRY_RELATIVE_Y = 8;
+    private static final int OPPONENT_SERVER_RETRY_HEIGHT = 36;
 
     private static final int POWER_TEXT_RELATIVE_X = 180;
     private static final int POWER_TEXT_WIDTH = 130;
@@ -169,11 +176,17 @@ public class ArenaRoutine extends DelayedTask {
     private static final double RED_DOMINANCE_RATIO = 1.5;
     private static final int COLOR_ANALYSIS_STEP_SIZE = 2;
     private static final int MAX_OPPONENTS = 5;
+    private static final int SAME_DAY_RETRY_MINUTES = 30;
+    private static final int ARENA_WINDOW_CUTOFF_HOUR = 23;
+    private static final int ARENA_WINDOW_CUTOFF_MINUTE = 56;
     private static final Map<String, Instant> lastArenaBattleAt = new ConcurrentHashMap<>();
     private static final Pattern ALLIANCE_TAG_PATTERN = Pattern.compile("\\[([A-Za-z0-9]{1,4})]");
     private static final Pattern MALFORMED_ALLIANCE_TAG_PATTERN = Pattern.compile("\\[([A-Za-z0-9]{1,4})");
-    private static final Pattern BRACKETLESS_ALLIANCE_TAG_PATTERN = Pattern.compile("^[\\[\\|Il1t]([A-Z0-9]{2,4})(?=[a-z\\]|Il1~\\-])");
-    private static final Pattern BRACKETLESS_TRAILING_BRACKET_PATTERN = Pattern.compile("^[\\[\\|Il1t]?([A-Z0-9]{2,4})[^\\]]*]");
+    // OCR often reads '[' as i/l/f/I and lowercases part of a mixed-case tag.
+    private static final Pattern BRACKETLESS_ALLIANCE_TAG_PATTERN = Pattern.compile(
+            "^[\\[\\|Il1ifF]([A-Za-z0-9]{2,4})(?=[A-Za-z\\]|Il1~\\-])");
+    private static final Pattern BRACKETLESS_TRAILING_BRACKET_PATTERN = Pattern.compile(
+            "^[\\[\\|Il1ifF]?([A-Za-z0-9]{2,4})[^\\]]*]");
     private static final Pattern SERVER_PATTERN = Pattern.compile("(\\d{3,5})");
     private static final Pattern POWER_VALUE_PATTERN = Pattern.compile("([0-9]+[.,][0-9]+)([KMBkmb])");
     // Below a million the list prints power in full, "660,265" rather than "660K".
@@ -193,7 +206,6 @@ public class ArenaRoutine extends DelayedTask {
     private int attempts;
     private Integer verifiedChallengesRemaining;
     private int dailyBattlesCompleted;
-    private boolean firstRun;
     private boolean openingBattlePending;
     private int freeRefreshCount;
     private int gemRefreshCount;
@@ -253,7 +265,6 @@ public class ArenaRoutine extends DelayedTask {
         this.attempts = 0;
         this.verifiedChallengesRemaining = null;
         this.dailyBattlesCompleted = 0;
-        this.firstRun = false;
         this.openingBattlePending = !battleRecordedThisArenaWeek(
                 lastArenaBattleAt.get(arenaProfileKey()),
                 arenaWeekStart(ZonedDateTime.now(ZoneOffset.UTC)).toInstant());
@@ -314,27 +325,33 @@ public class ArenaRoutine extends DelayedTask {
 
         if (!navigateToArena()) {
             logWarning("Failed to navigate to arena.");
-            rescheduleWithActivationHour();
+            rescheduleAfterIncompleteVisit("Arena navigation did not reach the arena screen");
             return;
         }
 
-        firstRun = detectFirstRun();
+        detectFirstRun();
 
         if (!openChallengeList()) {
             logWarning("Failed to open challenge list.");
-            rescheduleWithActivationHour();
+            rescheduleAfterIncompleteVisit("Arena challenge list did not open");
             return;
         }
 
         if (!readInitialAttempts()) {
             logWarning("Failed to read initial attempts.");
-            rescheduleWithActivationHour();
+            rescheduleAfterIncompleteVisit("Arena remaining-attempt count was unreadable");
             return;
         }
 
         processChallenges();
         claimDailyChallengesChest();
         claimCityRewardChest();
+
+        if (attempts > 0) {
+            rescheduleAfterIncompleteVisit(String.format(
+                    "Arena stopped with %d unused attempt(s) still available today", attempts));
+            return;
+        }
 
         rescheduleWithActivationHour();
     }
@@ -353,7 +370,7 @@ public class ArenaRoutine extends DelayedTask {
                 .atTime(hour, minute)
                 .atZone(ZoneId.of("UTC"));
         ZonedDateTime cutoffTimeUtc = nowUtc.toLocalDate()
-                .atTime(23, 56)
+                .atTime(ARENA_WINDOW_CUTOFF_HOUR, ARENA_WINDOW_CUTOFF_MINUTE)
                 .atZone(ZoneId.of("UTC"));
 
         if (nowUtc.isBefore(scheduledTimeUtc)) {
@@ -917,7 +934,7 @@ public class ArenaRoutine extends DelayedTask {
     }
 
     private List<OpponentCandidate> scanOpponents() {
-        int baseY = firstRun ? OPPONENT_BASE_Y_FIRST_RUN : OPPONENT_BASE_Y_NORMAL;
+        int baseY = OPPONENT_BASE_Y;
         List<OpponentCandidate> opponents = new ArrayList<>(MAX_OPPONENTS);
 
         for (int i = 0; i < MAX_OPPONENTS; i++) {
@@ -1127,6 +1144,89 @@ public class ArenaRoutine extends DelayedTask {
         return powerTextArea(opponentY, POWER_TEXT_SERVER_LAYOUT_Y_OFFSET, POWER_TEXT_SERVER_LAYOUT_HEIGHT);
     }
 
+    static int opponentBaseY() {
+        return OPPONENT_BASE_Y;
+    }
+
+    static AreaData serverTextArea(int opponentY) {
+        return AreaData.of(
+                OPPONENT_SERVER_X,
+                opponentY + OPPONENT_SERVER_RELATIVE_Y,
+                OPPONENT_SERVER_X + OPPONENT_SERVER_WIDTH,
+                opponentY + OPPONENT_SERVER_RELATIVE_Y + OPPONENT_SERVER_HEIGHT);
+    }
+
+    static AreaData serverRetryTextArea(int opponentY) {
+        return AreaData.of(
+                OPPONENT_SERVER_RETRY_X,
+                opponentY + OPPONENT_SERVER_RETRY_RELATIVE_Y,
+                OPPONENT_SERVER_RETRY_X + OPPONENT_SERVER_RETRY_WIDTH,
+                opponentY + OPPONENT_SERVER_RETRY_RELATIVE_Y + OPPONENT_SERVER_RETRY_HEIGHT);
+    }
+
+    static OcrSettingsData serverOcrSettings() {
+        return OcrSettingsData.assembler()
+                .textLayout(OcrSettingsData.TextLayout.SINGLE_LINE)
+                .stripBackground(true)
+                .setTextColor(new Color(255, 255, 255))
+                .charWhitelist("#0123456789")
+                .build();
+    }
+
+    static OcrSettingsData serverRetryOcrSettings() {
+        return OcrSettingsData.assembler()
+                .textLayout(OcrSettingsData.TextLayout.SINGLE_LINE)
+                .charWhitelist("#0123456789")
+                .build();
+    }
+
+    /**
+     * Accepts a complete server number. A 4- or 5-digit profile server rejects a
+     * shorter read such as {@code #116} and a longer read such as {@code #45745}.
+     */
+    static String parseArenaServer(String text, String profileServer) {
+        if (text == null || text.isBlank()) {
+            return null;
+        }
+        Matcher matcher = SERVER_PATTERN.matcher(text);
+        String longest = null;
+        while (matcher.find()) {
+            String digits = matcher.group(1);
+            if (longest == null || digits.length() > longest.length()) {
+                longest = digits;
+            }
+        }
+        if (longest == null) {
+            return null;
+        }
+        String normalizedProfile = normalizeServer(profileServer);
+        if (normalizedProfile != null
+                && normalizedProfile.length() >= 4
+                && longest.length() != normalizedProfile.length()) {
+            return null;
+        }
+        return longest;
+    }
+
+    static String recoverAllianceTag(String text) {
+        if (text == null || text.isBlank()) {
+            return null;
+        }
+        Matcher matcher = ALLIANCE_TAG_PATTERN.matcher(text);
+        if (matcher.find()) {
+            return normalizeAllianceTag(matcher.group(1));
+        }
+        Matcher malformedMatcher = MALFORMED_ALLIANCE_TAG_PATTERN.matcher(text);
+        if (malformedMatcher.find()) {
+            return normalizeAllianceTag(malformedMatcher.group(1));
+        }
+        String bracketlessTag = extractBracketlessAllianceTag(text);
+        if (bracketlessTag != null) {
+            return bracketlessTag;
+        }
+        return extractTrailingBracketAllianceTag(text);
+    }
+
     private static AreaData powerTextArea(int opponentY, int yOffset, int height) {
         int powerY = opponentY + yOffset;
         return AreaData.of(
@@ -1274,23 +1374,21 @@ public class ArenaRoutine extends DelayedTask {
             return new ServerRead(null, ServerStatus.NOT_SHOWN);
         }
 
-        Matcher matcher = SERVER_PATTERN.matcher(text);
-        if (matcher.find()) {
-            return new ServerRead(normalizeServer(matcher.group(1)), ServerStatus.READ);
+        String parsed = parseArenaServer(text, profileServer);
+        if (parsed != null) {
+            return new ServerRead(parsed, ServerStatus.READ);
         }
 
         logDebug(String.format("Opponent %d server OCR failed. Retrying once.", opponentNumber));
         sleepTask(OCR_RETRY_DELAY_MS);
-        String retryText = readOpponentText(
-                new PointData(OPPONENT_SERVER_X, opponentY + OPPONENT_SERVER_RELATIVE_Y),
-                new PointData(OPPONENT_SERVER_X + OPPONENT_SERVER_WIDTH, opponentY + OPPONENT_SERVER_RELATIVE_Y + OPPONENT_SERVER_HEIGHT),
-                "#0123456789",
-                new Color(255, 255, 255),
-                "server retry",
-                opponentNumber);
-        Matcher retryMatcher = SERVER_PATTERN.matcher(retryText == null ? "" : retryText);
-        if (retryMatcher.find()) {
-            return new ServerRead(normalizeServer(retryMatcher.group(1)), ServerStatus.READ);
+        AreaData retryArea = serverRetryTextArea(opponentY);
+        String retryText = readStringValue(
+                retryArea.topLeft(), retryArea.bottomRight(), serverRetryOcrSettings());
+        logDebug(String.format("Opponent %d server retry OCR result: %s",
+                opponentNumber, retryText == null ? "null" : "'" + retryText + "'"));
+        String retryParsed = parseArenaServer(retryText, profileServer);
+        if (retryParsed != null) {
+            return new ServerRead(retryParsed, ServerStatus.READ);
         }
         logWarning(String.format("Opponent %d server OCR failed after retry: '%s'", opponentNumber, retryText));
         return new ServerRead(null, ServerStatus.UNREADABLE);
@@ -1367,7 +1465,7 @@ public class ArenaRoutine extends DelayedTask {
         return differences <= 1;
     }
 
-    private String extractBracketlessAllianceTag(String text) {
+    private static String extractBracketlessAllianceTag(String text) {
         if (text == null || text.isBlank()) {
             return null;
         }
@@ -1380,7 +1478,7 @@ public class ArenaRoutine extends DelayedTask {
         return tag == null || tag.isBlank() ? null : tag;
     }
 
-    private String extractTrailingBracketAllianceTag(String text) {
+    private static String extractTrailingBracketAllianceTag(String text) {
         if (text == null || text.isBlank()) {
             return null;
         }
@@ -1454,7 +1552,6 @@ public class ArenaRoutine extends DelayedTask {
         recordWeeklyArenaBattle();
 
         boolean victory = checkBattleResult();
-        firstRun = false;
         if (victory) {
             StatisticsService.obtain().addToCounter(profile, "Arena Battles Won", 1);
             attemptedOpponentSlots.clear();
@@ -1733,6 +1830,47 @@ public class ArenaRoutine extends DelayedTask {
         }
     }
 
+    private void rescheduleAfterIncompleteVisit(String reason) {
+        ZonedDateTime nowUtc = ZonedDateTime.now(ZoneOffset.UTC);
+        ZonedDateTime nextUtc = nextArenaScheduleUtc(nowUtc, activationTime, true);
+        ZonedDateTime localNext = nextUtc.withZoneSameInstant(ZoneId.systemDefault());
+        boolean sameDayRetry = nextUtc.equals(nowUtc.plusMinutes(SAME_DAY_RETRY_MINUTES));
+        logWarning(String.format(
+                "%s. Expected a finished Arena visit; %s at %s local.",
+                reason,
+                sameDayRetry ? "retrying" : "scheduling tomorrow",
+                localNext.format(DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss"))));
+        reschedule(localNext.toLocalDateTime());
+    }
+
+    /**
+     * Unused attempts and unread Arena screens stay on the same Arena day when a
+     * 30-minute retry still falls before the 23:55 UTC cutoff. A finished visit
+     * waits for tomorrow's activation time.
+     */
+    static ZonedDateTime nextArenaScheduleUtc(ZonedDateTime nowUtc, String activationTime, boolean retrySameDay) {
+        if (retrySameDay) {
+            ZonedDateTime retryUtc = nowUtc.plusMinutes(SAME_DAY_RETRY_MINUTES);
+            ZonedDateTime cutoffUtc = nowUtc.toLocalDate()
+                    .atTime(ARENA_WINDOW_CUTOFF_HOUR, ARENA_WINDOW_CUTOFF_MINUTE)
+                    .atZone(ZoneOffset.UTC);
+            if (retryUtc.isBefore(cutoffUtc)) {
+                return retryUtc;
+            }
+        }
+        return tomorrowActivationUtc(nowUtc, activationTime);
+    }
+
+    static ZonedDateTime tomorrowActivationUtc(ZonedDateTime nowUtc, String activationTime) {
+        String[] timeParts = activationTime.split(":");
+        int hour = Integer.parseInt(timeParts[0]);
+        int minute = Integer.parseInt(timeParts[1]);
+        return nowUtc.toLocalDate()
+                .plusDays(1)
+                .atTime(hour, minute)
+                .atZone(ZoneOffset.UTC);
+    }
+
     private void rescheduleWithActivationHour() {
         if (!isValidTimeFormat(activationTime)) {
             logInfo("Rescheduling Arena task for 5 min before game reset time (invalid activation time)");
@@ -1800,14 +1938,14 @@ public class ArenaRoutine extends DelayedTask {
         }
     }
 
-    private String normalizeAllianceTag(String value) {
+    private static String normalizeAllianceTag(String value) {
         if (value == null || value.isBlank()) {
             return null;
         }
         return value.trim().toUpperCase(Locale.ROOT);
     }
 
-    private String normalizeServer(String value) {
+    private static String normalizeServer(String value) {
         if (value == null || value.isBlank()) {
             return null;
         }

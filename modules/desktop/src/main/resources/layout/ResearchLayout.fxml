@@ -37,6 +37,43 @@
                 </VBox>
             </VBox>
 
+            <VBox styleClass="content-card">
+                <HBox alignment="CENTER_LEFT" maxWidth="Infinity" styleClass="header-green">
+                    <Label text="War Academy Research" />
+                </HBox>
+                <VBox spacing="10" styleClass="task-section-inner">
+                    <Label styleClass="task-card-description"
+                           text="Starts War Academy research after regular Research Center work. Fire Crystal Tech and Flame Tech share one War Academy queue. Missing Fire Crystal Shards or Refined Fire Crystals skip the start instead of buying packs."
+                           wrapText="true" />
+                    <Separator style="-fx-opacity: 0.25;" />
+                    <CheckBox fx:id="checkBoxEnableFireCrystalTech" mnemonicParsing="false"
+                              text="Enable Fire Crystal Tech" />
+                    <HBox spacing="10" alignment="CENTER_LEFT">
+                        <Label text="Fire Crystal tree" />
+                        <ComboBox fx:id="comboBoxFireCrystalFocus" maxWidth="Infinity" prefWidth="180" />
+                    </HBox>
+                    <CheckBox fx:id="checkBoxEnableFlameTech" mnemonicParsing="false"
+                              text="Enable Flame Tech" />
+                    <HBox spacing="10" alignment="CENTER_LEFT">
+                        <Label text="Flame Tech troop" />
+                        <ComboBox fx:id="comboBoxFlameFocus" maxWidth="Infinity" prefWidth="180" />
+                    </HBox>
+                    <Label text="Flame Tech Stat Priorities"
+                           style="-fx-font-size: 12px; -fx-font-weight: bold; -fx-text-fill: #9eaab6;" />
+                    <dev.frostguard.app.shared.PriorityListView fx:id="flameStatPriorities"
+                                                                 prefHeight="150"
+                                                                 maxWidth="Infinity" />
+                    <Label text="Special Skills"
+                           style="-fx-font-size: 12px; -fx-font-weight: bold; -fx-text-fill: #9eaab6;" />
+                    <Label styleClass="task-card-description"
+                           text="Includes healing resource cost, healing time, training cost, and the named Flame Tech skills Indomitable Wall, Meridian Phalanx, Starfire, and Solar Supremacy."
+                           wrapText="true" />
+                    <dev.frostguard.app.shared.PriorityListView fx:id="warAcademySpecialPriorities"
+                                                                 prefHeight="220"
+                                                                 maxWidth="Infinity" />
+                </VBox>
+            </VBox>
+
         </VBox>
     </ScrollPane>
 </AnchorPane>

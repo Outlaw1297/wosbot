@@ -35,6 +35,10 @@ private static final PointData TRAINING_CAMP_TAP_MAX_VALUE = new PointData(450, 
 // Camp taps sent before the camera arrived opened Chief Order or landed on empty ground.
 private static final int CAMP_CAMERA_SETTLE_MS = 1200;
 
+// The wider title box starting at x=140 read "Fiardy iInrantry" on a live Infantry camp.
+private static final PointData CAMP_TITLE_TOP_LEFT = new PointData(180, 20);
+private static final PointData CAMP_TITLE_BOTTOM_RIGHT = new PointData(540, 70);
+
 private static final PointData MINISTRY_CONFIRM_MIN_VALUE = new PointData(440, 770);
 
 private static final PointData MINISTRY_CONFIRM_MAX_VALUE = new PointData(580, 800);
@@ -564,10 +568,20 @@ private boolean attemptTroopPromotionsFlow(TroopTypeShape troopType, int maxLeve
 
             if (templateLevel > 0 && templateLevel < maxLevel) {
                 TrainingTierBarReader.Card card = revealPromotionTier(templateLevel, templates);
+                if (card == null && !campTitleMatches(troopType)) {
+                    logInfo(routineLogTrainingLine("The camp closed while looking for " + template.name()
+                            + "; reopening it."));
+                    if (!reopenTrainingCamp(troopType)) {
+                        logInfo(routineLogTrainingLine("Could not reopen the " + troopType.name()
+                                + " camp; ending the promotion scan."));
+                        return false;
+                    }
+                    card = revealPromotionTier(templateLevel, templates);
+                }
                 if (card == null) {
                     logInfo(routineLogTrainingLine("Could not bring " + template.name()
-                            + " into view; ending the promotion scan."));
-                    return false;
+                            + " into view; skipping that tier."));
+                    continue;
                 }
                 if (attemptSingleTroopPromotionFlow(card)) {
                     return true;
@@ -705,12 +719,13 @@ private Integer extractMaxTroopCountFlow() {
                 }
             } else {
                 logInfo(routineLogTrainingLine("Switching to tab: " + queue.type().name()));
-                switchTrainingTab(queue.type());
-                sleepTask(500); // UI transition delay
-                if (!campTitleMatches(queue.type())) {
-                    logInfo(routineLogTrainingLine("Camp tab did not change; tapping " + queue.type().name() + " again."));
-                    switchTrainingTab(queue.type());
-                    sleepTask(800);
+                if (!ensureCampTab(queue.type())) {
+                    String snapshot = TaskDiagnosticSnapshots.capture(
+                            emuManager, EMULATOR_NUMBER, "training", "camp-tab-unchanged", profile);
+                    logWarning(routineLogTrainingLine("Expected the " + queue.type().name()
+                            + " camp title after the tab tap; the title did not change. Falling back to a single-camp visit. "
+                            + snapshot));
+                    inTrainingInterface = false;
                 }
             }
 
@@ -735,20 +750,30 @@ private Integer extractMaxTroopCountFlow() {
         }
     }
 
+    private boolean ensureCampTab(TroopTypeShape type) {
+        for (int attempt = 1; attempt <= 3; attempt++) {
+            switchTrainingTab(type);
+            sleepTask(attempt == 1 ? 500 : 800);
+            if (campTitleMatches(type)) {
+                return true;
+            }
+            if (attempt < 3) {
+                logInfo(routineLogTrainingLine("Camp tab did not change; tapping " + type.name()
+                        + " again (" + attempt + "/3)."));
+            }
+        }
+        return false;
+    }
+
     private boolean campTitleMatches(TroopTypeShape type) {
-        String title = stringHelper.attemptRecognition(
-                new PointData(140, 24), new PointData(580, 72), 1, 0L,
-                dev.frostguard.engine.nav.CommonOCRSettings.SURVIVOR_STATUS_BUILDING_NAME_SETTINGS,
-                text -> text != null, text -> text);
-        if (title == null) {
+        return campTitleIndicates(type.name(), readCampTitle());
+    }
+
+    static boolean campTitleIndicates(String troopTypeName, String title) {
+        if (troopTypeName == null || title == null || title.isBlank()) {
             return false;
         }
-        String lower = title.toLowerCase(Locale.ROOT);
-        return switch (type) {
-            case INFANTRY -> lower.contains("infantry");
-            case LANCER -> lower.contains("lancer");
-            case MARKSMAN -> lower.contains("marksman");
-        };
+        return title.toLowerCase(Locale.ROOT).contains(troopTypeName.toLowerCase(Locale.ROOT));
     }
 
     private void switchTrainingTab(TroopTypeShape type) {
@@ -794,7 +819,22 @@ private boolean openUpTrainingInterface() {
         }
 
         tapInside(trainingButton.getPoint(), trainingButton.getPoint(), 1, 1000);
-        return true;
+        sleepTask(500);
+        return campTitleOpen();
+    }
+
+    private boolean campTitleOpen() {
+        String title = readCampTitle();
+        return campTitleIndicates("INFANTRY", title)
+                || campTitleIndicates("LANCER", title)
+                || campTitleIndicates("MARKSMAN", title);
+    }
+
+    private String readCampTitle() {
+        return stringHelper.attemptRecognition(
+                CAMP_TITLE_TOP_LEFT, CAMP_TITLE_BOTTOM_RIGHT, 1, 0L,
+                dev.frostguard.engine.nav.CommonOCRSettings.SURVIVOR_STATUS_BUILDING_NAME_SETTINGS,
+                text -> text != null, text -> text);
     }
 
 private boolean manageAllTrainingQueues(List<QueueSlot> queues) {
@@ -996,17 +1036,27 @@ private TrainingTierSelector.TierState probeTroopTier(TrainingTierBarReader.Card
         // Locked greyscale cards still identify as their tier, so identity alone cannot prove that a tier is
         // trainable. Select the card and confirm its lock state separately.
         tapInside(card.match());
-        sleepTask(250);
-        emuManager.captureScreen(EMULATOR_NUMBER);
-        ImageSearchResultData lockedIndicator = templateSearchHelper.locatePattern(
-                TRAINING_TROOP_LOCKED,
-                SearchConfigConstants.DEFAULT_SINGLE);
-        if (lockedIndicator.isFound()) {
+        if (troopLockVisible()) {
+            logInfo(routineLogTrainingLine("Troop level locked: " + card.template().name() + ". Continuing search."));
+            return TrainingTierSelector.TierState.LOCKED;
+        }
+        // A short probe treated a locked T10 card as unlocked; the later reselect
+        // then saw the lock. Recheck once before accepting the tier.
+        sleepTask(400);
+        if (troopLockVisible()) {
             logInfo(routineLogTrainingLine("Troop level locked: " + card.template().name() + ". Continuing search."));
             return TrainingTierSelector.TierState.LOCKED;
         }
 
         return TrainingTierSelector.TierState.UNLOCKED;
+    }
+
+    private boolean troopLockVisible() {
+        sleepTask(500);
+        emuManager.captureScreen(EMULATOR_NUMBER);
+        return templateSearchHelper.locatePattern(
+                TRAINING_TROOP_LOCKED,
+                SearchConfigConstants.DEFAULT_SINGLE).isFound();
     }
 
 private void trainMaximumTroopsFlow(String trainTimeStr, String neededTimeStr, int maxTroops) {
@@ -1232,6 +1282,17 @@ private List<QueueSlot> filterReadyQueuesFlow(List<QueueSlot> queues) {
                 .filter(q -> q.status() == QueueMood.COMPLETE || q.status() == QueueMood.IDLE)
                 .filter(q -> !isReservedForConstruction(q.type()))
                 .toList();
+    }
+
+    private boolean reopenTrainingCamp(TroopTypeShape type) {
+        navigationHelper.ensureCorrectScreenLocation(LaunchPoint.HOME);
+        marchHelper.openLeftMenuCitySection(true);
+        AreaData areaToTap = TrainingSidebarRow.textArea(scanSidebarForRow(type));
+        if (areaToTap == null) {
+            return false;
+        }
+        openCampFromRow(areaToTap);
+        return openUpTrainingInterface() && campTitleMatches(type);
     }
 
 private void trainSingleQueueFlow(QueueSlot queue) {

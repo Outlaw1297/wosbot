@@ -180,6 +180,7 @@ public class LifeEssenceCaringRoutine extends DelayedTask {
 	private boolean findAndCareForIsland() {
 		logInfo("Searching for island that needs caring");
 
+		boolean rankingMoved = false;
 		for (int scrollAttempt = 0; scrollAttempt < MAX_ISLAND_SCROLL_ATTEMPTS; scrollAttempt++) {
 			logDebug("Searching islands on screen (scroll attempt " + (scrollAttempt + 1) +
 					"/" + MAX_ISLAND_SCROLL_ATTEMPTS + ")");
@@ -197,9 +198,10 @@ public class LifeEssenceCaringRoutine extends DelayedTask {
 			// Not found on this screen - scroll the ranking, above the pinned self row.
 			if (scrollAttempt < MAX_ISLAND_SCROLL_ATTEMPTS - 1) {
 				logDebug("No island found on this screen. Scrolling to see more islands.");
-				if (!scrollRanking()) {
+				if (!scrollRanking(rankingMoved)) {
 					break;
 				}
+				rankingMoved = true;
 			}
 		}
 
@@ -343,7 +345,7 @@ public class LifeEssenceCaringRoutine extends DelayedTask {
 	 * bottom does not scroll the list, so a stroke that leaves the sampled
 	 * rows unchanged is retried once higher up and then the search stops.
 	 */
-	private boolean scrollRanking() {
+	private boolean scrollRanking(boolean alreadyMoved) {
 		BufferedImage before = captureRanking();
 		swipe(IslandRankingScroll.START, IslandRankingScroll.END, IslandRankingScroll.DURATION_MS);
 		sleepTask(800);
@@ -357,6 +359,10 @@ public class LifeEssenceCaringRoutine extends DelayedTask {
 		BufferedImage retried = captureRanking();
 		if (IslandRankingScroll.moved(after, retried)) {
 			return true;
+		}
+		if (alreadyMoved) {
+			logInfo("Island ranking is at the end of the list.");
+			return false;
 		}
 		logRetryableWarning("Island ranking did not scroll. "
 				+ TaskDiagnosticSnapshots.capture(emuManager, EMULATOR_NUMBER, "lifeessence", "ranking-scroll", profile));

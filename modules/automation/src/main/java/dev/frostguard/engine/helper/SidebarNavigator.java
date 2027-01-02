@@ -2,6 +2,7 @@ package dev.frostguard.engine.helper;
 
 import java.awt.image.BufferedImage;
 import java.util.Arrays;
+import java.util.List;
 import java.util.Optional;
 import java.util.function.Predicate;
 
@@ -579,10 +580,13 @@ public final class SidebarNavigator {
         return emu.captureScreen(device);
     }
 
-    /** Clears the Overview panel and an expanded Marching list, sharing one capture. */
+    /** Clears the Overview panel, Task List, and an expanded Marching list, sharing one capture. */
     public void clearMapOverlays() {
         RawImageData frame = emu.captureScreen(device);
         if (frame != null && OverviewPanel.closeIfOpen(emu, device, frame)) {
+            frame = emu.captureScreen(device);
+        }
+        if (TaskListPanel.closeIfOpen(emu, device)) {
             frame = emu.captureScreen(device);
         }
         collapseExpandedMarchPanel(frame);
@@ -672,14 +676,30 @@ public final class SidebarNavigator {
     }
 
     private ImageSearchResultData locateRowIcon(SidebarDestination destination, RawImageData frame) {
-        return locateRowIcon(destination, (template, area, threshold) -> emu.locatePattern(
-                device, frame, template, area.topLeft(), area.bottomRight(), threshold));
+        return locateRowIcon(destination, new FurnacePanelDetector.Matcher() {
+            @Override
+            public ImageSearchResultData locate(TemplatesEnum template, AreaData area, int threshold) {
+                return emu.locatePattern(device, frame, template, area.topLeft(), area.bottomRight(), threshold);
+            }
+
+            @Override
+            public List<ImageSearchResultData> locateAll(TemplatesEnum template, AreaData area,
+                    int threshold) {
+                return emu.locateAllPatterns(device, frame, template, area.topLeft(), area.bottomRight(),
+                        threshold, 5);
+            }
+        });
     }
 
     static ImageSearchResultData locateRowIcon(SidebarDestination destination, FurnacePanelDetector.Matcher matcher) {
         ImageSearchResultData icon = ImageSearchResultData.miss();
         for (TemplatesEnum template : destination.rowIcons()) {
-            icon = matcher.locate(template, CommonGameAreas.SIDEBAR_ROW_ICON_COLUMN, ROW_ICON_THRESHOLD);
+            if (destination == SidebarDestination.RESEARCH_CENTER) {
+                icon = uppermost(matcher.locateAll(template, CommonGameAreas.SIDEBAR_ROW_ICON_COLUMN,
+                        ROW_ICON_THRESHOLD));
+            } else {
+                icon = matcher.locate(template, CommonGameAreas.SIDEBAR_ROW_ICON_COLUMN, ROW_ICON_THRESHOLD);
+            }
             if (icon.isFound()) {
                 return icon;
             }
@@ -696,6 +716,23 @@ public final class SidebarNavigator {
             }
         }
         return icon;
+    }
+
+    /** Research Center is the upper of the two rows that share its icon; War Academy is the lower one. */
+    static ImageSearchResultData uppermost(List<ImageSearchResultData> hits) {
+        ImageSearchResultData chosen = ImageSearchResultData.miss();
+        if (hits == null) {
+            return chosen;
+        }
+        for (ImageSearchResultData hit : hits) {
+            if (hit == null || !hit.isFound() || hit.getPoint() == null) {
+                continue;
+            }
+            if (!chosen.isFound() || hit.getPoint().getY() < chosen.getPoint().getY()) {
+                chosen = hit;
+            }
+        }
+        return chosen;
     }
 
     private ImageSearchResultData locateRowAction(SidebarDestination destination, AreaData area,

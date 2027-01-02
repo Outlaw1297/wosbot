@@ -223,6 +223,20 @@ public class ExpertSkillTrainingRoutine extends DelayedTask {
                                 .build());
 
                 if (!expertBadgeResult.isFound()) {
+                    logInfo("Portrait tap did not open " + expert + ". Selecting that expert from the list once more.");
+                    pressBack();
+                    sleepTask(600);
+                    tapInside(EXPERT_LIST_BUTTON.topLeft(), EXPERT_LIST_BUTTON.bottomRight(), 1, 800);
+                    tapNear(listPortrait);
+                    sleepTask(1000);
+                    expertBadgeResult = templateSearchHelper.locatePattern(
+                            expertBadgeTemplate,
+                            SearchConfig.builder()
+                                    .withThreshold(90)
+                                    .withMaxAttempts(2)
+                                    .build());
+                }
+                if (!expertBadgeResult.isFound()) {
                     badgeFailedExperts.add(expert);
                     String snapshot = "";
                     if (!badgeMissSnapshotTaken) {

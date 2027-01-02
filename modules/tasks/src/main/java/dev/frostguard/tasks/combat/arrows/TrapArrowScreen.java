@@ -21,7 +21,7 @@ import dev.frostguard.vision.match.OpenCvPatternLocator;
  * Reads one frame on the way to the Trap Enhancement window, or the window itself. Reads only, never taps. Positions
  * were measured on 720x1280 frames of three accounts on 2026-12-30.
  */
-final class TrapArrowScreen {
+public final class TrapArrowScreen {
 
     /**
      * One tab of the Trap Enhancement window.
@@ -34,7 +34,7 @@ final class TrapArrowScreen {
     }
 
     @FunctionalInterface
-    interface TextSource {
+    public interface TextSource {
         /** Returns an empty text when nothing could be read. */
         String read(RawImageData frame, AreaData area, OcrSettingsData settings);
     }
@@ -98,22 +98,33 @@ final class TrapArrowScreen {
     private final BufferedImage image;
     private final TextSource text;
 
-    TrapArrowScreen(RawImageData frame, TextSource text) {
+    public TrapArrowScreen(RawImageData frame, TextSource text) {
         this.frame = frame;
         this.image = ImageConverter.toBufferedImage(frame);
         this.text = text;
     }
 
-    boolean isTerritory() {
+    public boolean isTerritory() {
         return text.read(frame, PAGE_TITLE, LINE).contains("Territory");
     }
 
     /** The Go button of the first trap that is built. A trap that is not built has another button in that place. */
-    Optional<AreaData> goToTrapButton() {
+    public Optional<AreaData> goToTrapButton() {
         return TRAP_ROWS.stream()
                 .filter(row -> text.read(frame, row.name(), LINE).contains("Trap")
                         && text.read(frame, row.button(), WHITE_LINE).trim().equals("Go"))
                 .map(TerritoryRow::button).findFirst();
+    }
+
+    /** The Go button of trap 1 or 2. Empty when that trap is missing or has another control in that place. */
+    public Optional<AreaData> goToTrapButton(int trap) {
+        if (trap < 1 || trap > TRAP_ROWS.size()) {
+            return Optional.empty();
+        }
+        TerritoryRow row = TRAP_ROWS.get(trap - 1);
+        return text.read(frame, row.name(), LINE).contains("Trap")
+                && text.read(frame, row.button(), WHITE_LINE).trim().equals("Go")
+                ? Optional.of(row.button()) : Optional.empty();
     }
 
     /** Its place depends on the buttons the account's rank adds, so it is only found by its label. */

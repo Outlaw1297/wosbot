@@ -49,8 +49,11 @@ opening that ranking it claims the leaf on the island already on screen.
 That leaf is the current account's essence. A tap counts only when the
 marker is absent from the next capture. The ranking drag runs through the
 chief rows from (320, 860) to (320, 480), above the pinned self row. A
-stroke that leaves those rows unchanged is retried once from (320, 720);
-if the list still does not move, the search stops.
+stroke that leaves those rows unchanged is retried once from (320, 720).
+If the list still does not move after earlier successful scrolls, that is the
+end of the ranking, not a failed scroll. A first-scroll miss still saves
+`ranking-scroll`. On 2026-12-31 nine scrolls reached ranks 34–37 and the tenth
+unchanged stroke was the end of a short list.
 
 A marker is an orange region with a vivid-green leaf in its upper part. On both
 saved island frames the leaf centroid sits 6 to 14 pixels above the box center,

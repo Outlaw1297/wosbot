@@ -141,6 +141,34 @@ class BearTrapParticipationScheduleTest {
                 Clock.fixed(Instant.parse("2026-07-29T19:05:00Z"), ZoneId.of("UTC")), ZoneId.of("UTC")));
     }
 
+    @Test
+    void trapAccountsSkipStaggeredStartupFromArrivalThroughTheEnd() {
+        AccountDescriptor profile = profileWithTrapTwo();
+        profile.setConfig(ConfigurationKeyEnum.BEAR_TRAP_EVENT_BOOL, true);
+        profile.setConfig(ConfigurationKeyEnum.BEAR_TRAP_PRIORITY_SLOT_BOOL, true);
+        profile.setConfig(ConfigurationKeyEnum.BEAR_TRAP_PRIORITY_LEAD_MINUTES_INT, 8);
+
+        Clock beforeArrival = Clock.fixed(Instant.parse("2026-07-29T18:41:00Z"), ZoneId.of("UTC"));
+        Clock atArrival = Clock.fixed(Instant.parse("2026-07-29T18:42:00Z"), ZoneId.of("UTC"));
+        Clock duringTrap = Clock.fixed(Instant.parse("2026-07-29T19:10:00Z"), ZoneId.of("UTC"));
+        Clock afterEnd = Clock.fixed(Instant.parse("2026-07-29T19:31:00Z"), ZoneId.of("UTC"));
+
+        assertFalse(BearTrapParticipationSchedule.inParticipationWindow(profile, beforeArrival));
+        assertTrue(BearTrapParticipationSchedule.inParticipationWindow(profile, atArrival));
+        assertTrue(BearTrapParticipationSchedule.inParticipationWindow(profile, duringTrap));
+        assertFalse(BearTrapParticipationSchedule.inParticipationWindow(profile, afterEnd));
+    }
+
+    @Test
+    void anAccountWithoutTheTrapEventKeepsStaggeredStartup() {
+        AccountDescriptor profile = profileWithTrapTwo();
+        profile.setConfig(ConfigurationKeyEnum.BEAR_TRAP_EVENT_BOOL, false);
+        profile.setConfig(ConfigurationKeyEnum.BEAR_TRAP_PRIORITY_SLOT_BOOL, true);
+
+        assertFalse(BearTrapParticipationSchedule.inParticipationWindow(profile,
+                Clock.fixed(Instant.parse("2026-07-29T19:10:00Z"), ZoneId.of("UTC"))));
+    }
+
     private static AccountDescriptor profileWithTrapTwo() {
         AccountDescriptor profile = new AccountDescriptor(1L);
         profile.setConfig(ConfigurationKeyEnum.BEAR_TRAP_NUMBER_INT, 2);

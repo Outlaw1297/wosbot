@@ -15,6 +15,7 @@ import dev.frostguard.engine.emulator.instance.*;
 import dev.frostguard.api.domain.*;
 import dev.frostguard.engine.input.TapInteractionService;
 import dev.frostguard.engine.schedule.BearTrapOutsideHours;
+import dev.frostguard.engine.schedule.BearTrapParticipationSchedule;
 import dev.frostguard.engine.schedule.EmulatorSlotQueue;
 import dev.frostguard.engine.schedule.QueuedEmulatorTask;
 import dev.frostguard.engine.schedule.SlotUrgency;
@@ -44,7 +45,8 @@ public class EmulatorController {
     // Serializes emulator boots across profile threads. Multiple InitializeRoutine/SkipTutorialRoutine
     // threads can reach launchEmulator() at the same time; booting 3+ instances concurrently spikes
     // host CPU/RAM/IO and causes random freezes. This lock guarantees one boot at a time, followed by
-    // a configurable settle delay before the next launch is permitted.
+    // a configurable settle delay before the next launch is permitted. Bear Trap accounts in their
+    // participation window skip it so the shared slots can fill together.
     private final ReentrantLock emulatorLaunchLock = new ReentrantLock();
     private final EmulatorSlotQueue  queue        = new EmulatorSlotQueue();
     private final Map<Thread, AccountDescriptor> slots = new HashMap<>();
@@ -246,7 +248,11 @@ public class EmulatorController {
         if (addedStarting && backend != null) {
             backend.setStartupInProgress(deviceIndex, true);
         }
-        if (!isStaggeredStartupEnabled()) {
+        if (!isStaggeredStartupEnabled() || trapStartupMayOverlap(deviceIndex)) {
+            if (isStaggeredStartupEnabled() && trapStartupMayOverlap(deviceIndex)) {
+                LOG.info("{} Bear Trap startup skips staggered startup (dev {})",
+                        label(deviceIndex), deviceIndex);
+            }
             try {
                 return startup.getAsBoolean();
             } finally {
@@ -281,11 +287,25 @@ public class EmulatorController {
 
     public void launchEmulator(String i) {
         requireBackend();
+        if (trapStartupMayOverlap(i)) {
+            LOG.info("{} Bear Trap launch does not wait for other emulator boots (dev {})",
+                    label(i), i);
+            launchEmulatorNow(i, false);
+            return;
+        }
         emulatorLaunchLock.lock();
-        boolean nestedUnderStagger = emulatorLaunchLock.getHoldCount() > 1;
-        boolean addedStarting = i != null && !i.isBlank() && startingDevices.add(i);
         try {
             LOG.info("{} acquired emulator launch lock (dev {})", label(i), i);
+            launchEmulatorNow(i, emulatorLaunchLock.getHoldCount() > 1);
+        } finally {
+            emulatorLaunchLock.unlock();
+            LOG.info("{} released emulator launch lock (dev {})", label(i), i);
+        }
+    }
+
+    private void launchEmulatorNow(String i, boolean nestedUnderStagger) {
+        boolean addedStarting = i != null && !i.isBlank() && startingDevices.add(i);
+        try {
             boolean alreadyRunning = backend.isRunning(i);
             if (!alreadyRunning) {
                 backend.launchEmulator(i);
@@ -317,8 +337,26 @@ public class EmulatorController {
             if (addedStarting) {
                 startingDevices.remove(i);
             }
-            emulatorLaunchLock.unlock();
-            LOG.info("{} released emulator launch lock (dev {})", label(i), i);
+        }
+    }
+
+    /** True when this device's slotted account is arriving for or playing a Bear Trap. */
+    private boolean trapStartupMayOverlap(String deviceIndex) {
+        return BearTrapParticipationSchedule.inParticipationWindow(slottedProfile(deviceIndex));
+    }
+
+    private AccountDescriptor slottedProfile(String deviceIndex) {
+        lock.lock();
+        try {
+            AccountDescriptor current = slots.get(Thread.currentThread());
+            if (current != null && (deviceIndex == null || deviceIndex.isBlank()
+                    || deviceIndex.equals(current.getEmulatorNumber()))) {
+                return current;
+            }
+            Thread owner = deviceIndex == null ? null : dev2thread.get(deviceIndex);
+            return owner == null ? null : slots.get(owner);
+        } finally {
+            lock.unlock();
         }
     }
 

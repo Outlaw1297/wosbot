@@ -5,6 +5,7 @@ import org.junit.jupiter.api.Test;
 import java.time.Instant;
 import java.time.ZoneOffset;
 import java.time.ZonedDateTime;
+import java.time.temporal.ChronoUnit;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -65,5 +66,53 @@ class ArenaRoutineAttemptFlowTest {
         assertFalse(ArenaRoutine.battleRecordedThisArenaWeek(Instant.parse("2026-11-08T23:00:00Z"), weekStart));
         assertTrue(ArenaRoutine.battleRecordedThisArenaWeek(Instant.parse("2026-11-09T00:00:00Z"), weekStart));
         assertFalse(ArenaRoutine.battleRecordedThisArenaWeek(null, weekStart));
+    }
+
+    @Test
+    void rejectsClippedServerReadsAgainstAFourDigitProfileServer() {
+        assertEquals("1163", ArenaRoutine.parseArenaServer("# 1163", "1160"));
+        assertEquals("1161", ArenaRoutine.parseArenaServer("#1161", "1160"));
+        assertNull(ArenaRoutine.parseArenaServer("#116", "1160"));
+        assertNull(ArenaRoutine.parseArenaServer("#574", "4576"));
+        assertNull(ArenaRoutine.parseArenaServer("#45745", "4576"));
+        assertNull(ArenaRoutine.parseArenaServer("#16", "1160"));
+        assertNull(ArenaRoutine.parseArenaServer("6", "1160"));
+        assertNull(ArenaRoutine.parseArenaServer("#", "1160"));
+        assertEquals("116", ArenaRoutine.parseArenaServer("#116", "116"));
+    }
+
+    @Test
+    void recoversAllianceTagsWhenTheOpeningBracketIsMisread() {
+        assertEquals("DCK", ArenaRoutine.recoverAllianceTag("iDCK]Zzze"));
+        assertEquals("PNC", ArenaRoutine.recoverAllianceTag("lpnc]PoppySeeds"));
+        assertEquals("ITC", ArenaRoutine.recoverAllianceTag("lItc]Naic"));
+        assertEquals("DCK", ArenaRoutine.recoverAllianceTag("[DCK]Player"));
+        assertNull(ArenaRoutine.recoverAllianceTag("Common Guard"));
+    }
+
+    @Test
+    void retriesUnusedArenaAttemptsLaterTheSameDay() {
+        ZonedDateTime afternoon = ZonedDateTime.of(2026, 12, 31, 3, 18, 0, 0, ZoneOffset.UTC);
+        ZonedDateTime retry = ArenaRoutine.nextArenaScheduleUtc(afternoon, "01:00", true);
+
+        assertEquals(afternoon.plusMinutes(30).truncatedTo(ChronoUnit.MINUTES), retry);
+        assertEquals(afternoon.toLocalDate(), retry.toLocalDate());
+    }
+
+    @Test
+    void schedulesTomorrowWhenASameDayRetryWouldPassTheArenaCutoff() {
+        ZonedDateTime late = ZonedDateTime.of(2026, 12, 31, 23, 40, 0, 0, ZoneOffset.UTC);
+        ZonedDateTime next = ArenaRoutine.nextArenaScheduleUtc(late, "01:00", true);
+
+        assertEquals(ZonedDateTime.of(2027, 1, 1, 1, 0, 0, 0, ZoneOffset.UTC), next);
+    }
+
+    @Test
+    void schedulesTomorrowAfterAFinishedArenaVisit() {
+        ZonedDateTime afternoon = ZonedDateTime.of(2026, 12, 31, 3, 18, 0, 0, ZoneOffset.UTC);
+
+        assertEquals(
+                ZonedDateTime.of(2027, 1, 1, 1, 0, 0, 0, ZoneOffset.UTC),
+                ArenaRoutine.nextArenaScheduleUtc(afternoon, "01:00", false));
     }
 }

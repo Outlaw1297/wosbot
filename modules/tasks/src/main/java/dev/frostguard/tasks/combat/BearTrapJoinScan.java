@@ -1,10 +1,12 @@
 package dev.frostguard.tasks.combat;
 
+import java.awt.Color;
 import java.awt.image.BufferedImage;
 import java.util.function.BooleanSupplier;
 
 import dev.frostguard.api.domain.AreaData;
 import dev.frostguard.api.domain.PointData;
+import dev.frostguard.vision.color.PixelStats;
 
 /**
  * Goes through the open rallies until one takes a march. The game refuses a join when the rally is
@@ -22,6 +24,16 @@ final class BearTrapJoinScan {
 
     /** Part of the War screen in which the rallies scroll. */
     static final AreaData RALLY_LIST = AreaData.of(110, 200, 610, 1110);
+    /**
+     * Solo and Events tabs of the War list. The rally detail page paints the same
+     * strip as the red Rally banner, and a join '+' that misses the formation
+     * often opens that detail page.
+     */
+    static final AreaData WAR_TAB_BAR = AreaData.of(240, 88, 630, 138);
+    static final Color WAR_TAB_BLUE = new Color(107, 159, 216);
+    static final Color RALLY_DETAIL_BANNER = new Color(162, 81, 76);
+    static final int WAR_CHROME_PIXEL_MIN = 5_000;
+    static final int WAR_CHROME_TOLERANCE = 25;
     /** One and a half rally cards, so that a scrolled list never looks like the one before. */
     static final PointData SCROLL_FROM = new PointData(210, 960);
     static final PointData SCROLL_TO = new PointData(210, 350);
@@ -88,6 +100,23 @@ final class BearTrapJoinScan {
             }
         }
         return seenGone == 2;
+    }
+
+    /** True when the War list is showing, including the Rally/Solo/Events tabs. */
+    static boolean warRallyListOpen(BufferedImage frame) {
+        return chromePixels(frame, WAR_TAB_BLUE) >= WAR_CHROME_PIXEL_MIN;
+    }
+
+    /** True when a rally card was opened instead of the join formation. */
+    static boolean rallyDetailOpen(BufferedImage frame) {
+        return chromePixels(frame, RALLY_DETAIL_BANNER) >= WAR_CHROME_PIXEL_MIN;
+    }
+
+    private static int chromePixels(BufferedImage frame, Color color) {
+        if (frame == null) {
+            return 0;
+        }
+        return PixelStats.count(frame, WAR_TAB_BAR, PixelStats.near(color, WAR_CHROME_TOLERANCE));
     }
 
     /** False at the end of the list: only timers and frame effects differ from the look before the swipe. */

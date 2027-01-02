@@ -78,14 +78,11 @@ public class BankRoutine extends DelayedTask {
 	private static final PointData CLOSE_BUTTON_POINT = new PointData(670, 40);
 
 	/**
-	 * Gem amount slider on the deposit dialog. The previous end at x=477 left
-	 * deposits under-funded; the track continues near the right edge / Max control.
+	 * Gem amount slider on the deposit dialog. The left end is the minimum
+	 * deposit; the right end and the circular arrow with the bar max the amount.
 	 */
 	private static final PointData AMOUNT_SLIDER_START = new PointData(168, 762);
 	private static final PointData AMOUNT_SLIDER_END = new PointData(640, 760);
-	/** "Max" label beside the gem amount on the deposit dialog. */
-	private static final PointData MAX_GEMS_OCR_TOP_LEFT = new PointData(520, 700);
-	private static final PointData MAX_GEMS_OCR_BOTTOM_RIGHT = new PointData(700, 800);
 	private static final PointData MAX_GEMS_TAP = new PointData(620, 750);
 	private static final PointData CONFIRM_TAP_MIN = new PointData(410, 877);
 	private static final PointData CONFIRM_TAP_MAX = new PointData(589, 919);
@@ -410,8 +407,8 @@ public class BankRoutine extends DelayedTask {
 	}
 
 	/**
-	 * Maxes the gem deposit amount, then confirms.
-	 * The old confirm swipe stopped near x=477 and left deposits under-funded.
+	 * Maxes the gem deposit amount, then confirms. The dialog opens at the
+	 * minimum, so the circular arrow with the bar is tapped before Deposit.
 	 */
 	private void confirmDeposit() {
 		maxGemDepositAmount();
@@ -420,38 +417,16 @@ public class BankRoutine extends DelayedTask {
 	}
 
 	private void maxGemDepositAmount() {
-		if (tapMaxGemsControlIfPresent()) {
-			logInfo("Bank deposit Max control tapped before confirm");
-			sleepTask(400);
-			return;
-		}
-		// Drag fully across the amount track; a short mid-track pull under-fills gems.
+		PointData maxButton = BankDepositAmount.maxButton(emuManager.captureScreen(EMULATOR_NUMBER))
+				.orElse(MAX_GEMS_TAP);
+		tapNear(maxButton, 8);
+		sleepTask(400);
+		// Drag fully across the amount track in case the Max tap missed.
 		swipe(AMOUNT_SLIDER_START, AMOUNT_SLIDER_END);
 		sleepTask(200);
 		swipe(AMOUNT_SLIDER_START, AMOUNT_SLIDER_END);
 		sleepTask(300);
-		logInfo("Bank deposit amount slider dragged to the right end (Max OCR absent)");
-	}
-
-	private boolean tapMaxGemsControlIfPresent() {
-		try {
-			String label = emuManager.readText(
-					EMULATOR_NUMBER,
-					MAX_GEMS_OCR_TOP_LEFT,
-					MAX_GEMS_OCR_BOTTOM_RIGHT,
-					OcrSettingsData.assembler()
-							.textLayout(OcrSettingsData.TextLayout.SINGLE_LINE)
-							.charWhitelist("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz")
-							.build(),
-					true);
-			if (label != null && label.toLowerCase(java.util.Locale.ROOT).contains("max")) {
-				tapNear(MAX_GEMS_TAP, 8);
-				return true;
-			}
-		} catch (Exception ignored) {
-			// Fall through to the slider drag.
-		}
-		return false;
+		logInfo("Bank deposit amount set to the maximum slider value");
 	}
 
 	/**

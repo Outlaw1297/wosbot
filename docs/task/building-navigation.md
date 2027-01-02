@@ -24,9 +24,11 @@ this is an unverified navigation result until live validation confirms it.
 ## Farm
 
 The Farm entry is below the initial Survivor Status viewport. The helper opens
-the dialog, waits for the list to settle, and swipes up to three times until the
-Farm label is OCR-confirmed in its named region. A swipe sent while the dialog
-is still opening leaves the list at the top. If the Farm read is still missing
+the dialog, waits for the list to settle, reads the Farm label first, and only
+then swipes up to three times until that label is OCR-confirmed. Each swipe
+lasts 800 ms; a default-duration swipe on 2026-12-31 left the list at Status
+Overview. A swipe sent while the dialog is still opening also leaves the list
+at the top. If the Farm read is still missing
 after those swipes, it presses Android Back once to dismiss the dialog and
 returns `false`; it does not tap a possible stale or shifted row. A required Farm miss
 first saves a `buildingnavigation/farm-entry-missing` frame of the list. On confirmation, it

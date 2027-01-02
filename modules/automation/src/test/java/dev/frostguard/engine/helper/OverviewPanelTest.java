@@ -38,6 +38,17 @@ class OverviewPanelTest {
     }
 
     @Test
+    void readsTheScheduleOverviewTitleOnTheSavedFrame() throws Exception {
+        assertTrue(OverviewPanel.isOpen("Overview"));
+        assertTrue(score("overview-schedule-20261231") >= OverviewPanel.THRESHOLD);
+        String title = dev.frostguard.vision.ocr.OcrEngine.recognizeText(frame("overview-schedule-20261231"),
+                CommonGameAreas.OVERVIEW_PANEL_TITLE_OCR.topLeft(),
+                CommonGameAreas.OVERVIEW_PANEL_TITLE_OCR.bottomRight(),
+                dev.frostguard.engine.nav.CommonOCRSettings.WHITE_PANEL_TITLE_SETTINGS);
+        assertTrue(OverviewPanel.isOpen(title), "OCR='" + title + "'");
+    }
+
+    @Test
     void ignoresTheMapWithoutThePanel() throws IOException {
         assertTrue(score("march-panel-high-20261109") < OverviewPanel.THRESHOLD);
         assertTrue(score("world-march-expanded-redacted-20261104") < OverviewPanel.THRESHOLD);

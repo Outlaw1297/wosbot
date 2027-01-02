@@ -1,5 +1,6 @@
 package dev.frostguard.engine.helper;
 
+import java.util.Locale;
 import java.util.concurrent.CancellationException;
 import java.util.function.BooleanSupplier;
 import java.util.function.LongConsumer;
@@ -13,6 +14,8 @@ import dev.frostguard.api.domain.ImageSearchResultData;
 import dev.frostguard.api.domain.RawImageData;
 import dev.frostguard.engine.emulator.EmulatorController;
 import dev.frostguard.engine.nav.CommonGameAreas;
+import dev.frostguard.engine.nav.CommonOCRSettings;
+import dev.frostguard.vision.ocr.OcrEngine;
 
 /**
  * The city Overview panel (Schedule / Resource Production). It leaves the top
@@ -37,7 +40,27 @@ public final class OverviewPanel {
         AreaData area = CommonGameAreas.OVERVIEW_PANEL_TITLE;
         ImageSearchResultData title = emu.locatePattern(device, frame, TemplatesEnum.GAME_HOME_OVERVIEW_TITLE,
                 area.topLeft(), area.bottomRight(), THRESHOLD);
-        return title != null && title.isFound();
+        if (title != null && title.isFound()) {
+            return true;
+        }
+        // The title template can miss a restyled Schedule header, so the word is read too.
+        return isOpen(readTitle(frame));
+    }
+
+    static boolean isOpen(String title) {
+        String normalized = title == null ? "" : title.toLowerCase(Locale.ROOT).replaceAll("[^a-z]", "");
+        return normalized.contains("overview");
+    }
+
+    private static String readTitle(RawImageData frame) {
+        try {
+            String text = OcrEngine.recognizeText(frame, CommonGameAreas.OVERVIEW_PANEL_TITLE_OCR.topLeft(),
+                    CommonGameAreas.OVERVIEW_PANEL_TITLE_OCR.bottomRight(),
+                    CommonOCRSettings.WHITE_PANEL_TITLE_SETTINGS);
+            return text == null ? "" : text;
+        } catch (Exception unreadable) {
+            return "";
+        }
     }
 
     /** Closes the panel when it is open and returns whether a close was attempted. */

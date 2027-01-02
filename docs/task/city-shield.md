@@ -20,6 +20,8 @@ Uses a UTC start (`dd-MM-yyyy HH:mm`) and cooldown days (default 28). The hold
 window is from that start through the next UTC midnight. Incomplete UTC starts
 are not queued. After the window ends, the persisted start advances by the
 cooldown. Inside the window the task stays high priority while cover is thin.
+Gather is also queued at window start so marches can be recalled and stay
+home for the rest of that UTC day.
 
 In the UI, the date/time preview updates while typing; **Apply** is what writes
 the start to the profile. Clear removes the saved start. Cooldown days save on
@@ -27,12 +29,29 @@ their own field binding.
 
 ## Shared settings
 
-- Duration: `2h` / `8h` / `12h` / `24h` / `72h` paid consumables.
+- Duration: `2h` / `8h` / `12h` / `24h` / `72h` paid consumables. The task
+  detects visible Use pills, matches each row title template, and taps only
+  the matching duration. OCR drops the leading digit of those titles. The old
+  fixed Y table was one row high because the rechargeable Left N/M control
+  sits where 2h Use was assumed, so a configured 24h tap opened the 12h row.
+  If the configured title is not visible, the catalog is swiped up to three
+  times.
 - Reapply minutes before expire: wake/apply once remaining cover is at or under
   this many minutes (default 60).
 - Prefer free: when enabled, try the top rechargeable Protection Shield row
   first if its charge control is usable, then fall back to the selected paid
   duration.
+- After a paid apply, remaining cover must be at least 80% of the configured
+  duration. A shorter remaining timer is treated as the wrong shield.
+- Obtain more after Use must name the configured duration. The dialog title
+  is read by OCR (`24h Shield` stays intact there) and by Obtain-more duration
+  templates; catalog title templates do not match that larger dark-on-light
+  text. Buy & Use is the orange button component, not the union of that button
+  with the shield icon. Obtain more is classified before Purchase confirm so a
+  noisy lower-dialog OCR cannot skip Buy & Use.
+- A leftover Obtain more dialog, including the stamina replenish sheet left
+  after the HUD stamina read, is dismissed with Back before City Bonus is
+  opened.
 - Buy with gems (`CITY_SHIELD_BUY_WITH_GEMS_BOOL`, default true): after Use,
   if Obtain more / Purchase appears, complete Buy & Use + confirm, then require
   an active Wars timer.
@@ -60,9 +79,17 @@ Saved frames under `modules/tasks/src/test/resources/city/`:
 
 - `city-bonus-wars-active-20261207.png` — green timer band under Shield
 - `city-bonus-wars-idle-20261207.png` — Wars list without active shield
-- `city-bonus-shield-catalog-20261207.png` — rechargeable + duration Use rows
+- `city-bonus-shield-catalog-20261207.png` — rechargeable Left N/M plus paid
+  2h/8h/12h/24h/72h Use rows. Title templates live under
+  `templates/shield/shieldTitle*.png`.
 - `city-home-bonus-entry-20261207.png` — Home City Bonus entry
 - `city-shield-obtain-more-20261208.png` — Owned: 0 Obtain more + Buy & Use
+- `city-shield-obtain-more-12h-20270101.png` — live 12h Obtain more after a
+  missed 24h tap; Buy & Use is the right-hand orange button
+- `city-shield-obtain-more-24h-20270101.png` — live 24h Obtain more; OCR reads
+  `24h Shield` and Buy & Use sits on the orange button
+- `city-shield-stamina-obtain-more-20270101.png` — leftover stamina Obtain more
+  that blocked City Bonus
 - `city-shield-purchase-confirm-20261208.png` — gem Purchase confirm
 
 Gem counters on City Bonus fixtures are redacted. Active-timer OCR region is

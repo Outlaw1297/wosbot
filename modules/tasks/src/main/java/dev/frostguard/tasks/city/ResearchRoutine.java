@@ -13,7 +13,6 @@ import dev.frostguard.api.domain.ResearchBadgeData;
 import dev.frostguard.api.domain.OcrSettingsData;
 import dev.frostguard.engine.config.PriorityConfigResolver;
 import dev.frostguard.engine.helper.TemplateSearchHelper.SearchConfig;
-import dev.frostguard.engine.nav.SidebarDestination;
 import dev.frostguard.engine.nav.SearchConfigConstants;
 import dev.frostguard.engine.schedule.DelayedTask;
 import dev.frostguard.engine.schedule.LaunchPoint;
@@ -397,7 +396,7 @@ private boolean openResearchTree() {
                 navigationHelper.ensureCorrectScreenLocation(LaunchPoint.HOME);
             }
 
-            if (!navigationHelper.navigateToSidebarDestination(SidebarDestination.RESEARCH_CENTER)) {
+            if (!navigationHelper.centerOnResearchCenter()) {
                 logWarning(routineLogResearchLine("Research Center destination was not reached during entry attempt "
                         + attempt + "/" + RESEARCH_ENTRY_ATTEMPTS + "."));
                 continue;

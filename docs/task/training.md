@@ -29,9 +29,30 @@ A locked T12 card scores about 88 against its colour template, so a card right
 of the highest identified tier is retried in greyscale inside its own slot and
 needs 95.
 
+After a camp tab tap, Training reads the title at (180, 20)–(540, 70) and keeps
+switching until that title names the requested camp. The earlier box starting
+at x=140 garbled `Hardy Infantry` and `Heroic Lancer`. A missed Marksman tab on
+31 December 2026 left Infantry or Lancer on screen, and the Marksman templates
+then found no tier card. Three failed title checks skip that multi-tab camp and
+fall back to a single-camp visit. Fixtures:
+`modules/tasks/src/test/resources/training/camp-title-infantry-while-marksman-20261231.png`
+and
+`modules/tasks/src/test/resources/training/camp-title-lancer-while-marksman-20261231.png`.
+
+Selecting a tier waits 500 ms, then looks for the lock. A later recheck covers
+a lock that was not yet visible; a short probe treated locked Marksman T10 as
+unlocked, and the later reselect then saw T8.
+
+After the Train button is tapped, the camp title must name Infantry, Lancer, or
+Marksman before the visit continues.
+
 Promotion scanning steps the tier bar one card at a time toward higher tiers.
-After that scan, the bar must again show the tier confirmed earlier; a reset
-that stays below it is retried twice and then skips training for that camp.
+A missing T1 card does not always mean the camp closed: on 2026-12-31 one visit
+still had the camp open after that miss. If the title is gone, Training reopens
+the camp and retries that tier. If the camp is still open, that tier is skipped
+and the scan continues. After that scan, the bar must again show the tier
+confirmed earlier; a reset that stays below it is retried twice and then skips
+training for that camp.
 
 On 16 December 2026 these three trees were merged into `nightly-dev`. Credit
 goes to Miker2k, who created them:

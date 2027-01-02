@@ -106,6 +106,20 @@ class BearTrapJoinScanTest {
     }
 
     @Test
+    void theWarListAndTheRallyDetailAreToldApartByTheTabBar() throws Exception {
+        BufferedImage list = image(resource("/events/bearhunt/war-joined-and-open.png"));
+        BufferedImage detail = image(resource("/events/bearhunt/war-detail-rally-label-20261229.png"));
+        BufferedImage warning = image(resource("/events/bearhunt/deploy-late-arrival-warning.png"));
+
+        assertTrue(BearTrapJoinScan.warRallyListOpen(list));
+        assertFalse(BearTrapJoinScan.rallyDetailOpen(list));
+        assertTrue(BearTrapJoinScan.rallyDetailOpen(detail));
+        assertFalse(BearTrapJoinScan.warRallyListOpen(detail));
+        assertFalse(BearTrapJoinScan.warRallyListOpen(warning));
+        assertFalse(BearTrapJoinScan.rallyDetailOpen(warning));
+    }
+
+    @Test
     void openScreensAreNotMistakenForTheWarning() throws Exception {
         for (String name : List.of("/events/bearhunt/war-joined-and-open.png",
                 "/exploration/labyrinth-deploy-empty-hero-20261208.png")) {

@@ -42,6 +42,7 @@ import dev.frostguard.engine.listener.QueueStateListener;
 import dev.frostguard.engine.schedule.BearTrapParticipationSchedule;
 import dev.frostguard.engine.schedule.CityShieldSchedule;
 import dev.frostguard.engine.schedule.DelayedTask;
+import dev.frostguard.engine.schedule.GatherSvsProtection;
 import dev.frostguard.engine.schedule.DelayedTaskRegistry;
 import dev.frostguard.engine.schedule.StaminaDeferral;
 import dev.frostguard.engine.schedule.TaskDispatcher;
@@ -346,6 +347,7 @@ public class ScheduleService {
 			log(TpMessageSeverityEnum.INFO, "City Shield Event", account.getName(),
 					"Event schedule aligned for " + formatTime(plan.nextRun())
 							+ (queueUpdated ? "" : " (persisted for the next queue load)"));
+			wakeGatherForSvsHold(account);
 		}, () -> {
 			TaskQueue queue = dispatcher.getQueue(accountId);
 			boolean removed = queue != null && queue.dequeue(TpDailyTaskEnum.CITY_SHIELD_EVENT);
@@ -484,6 +486,9 @@ public class ScheduleService {
 		}
 		if (CITY_SHIELD_EVENT_KEYS.contains(key)) {
 			realignCityShieldEventSchedule(account.getId());
+		}
+		if (key == ConfigurationKeyEnum.GATHER_TASK_BOOL) {
+			wakeGatherForSvsHold(account);
 		}
 		return affectedTasks.isEmpty() ? "next-task" : "queue-reconciled";
 	}
@@ -637,8 +642,39 @@ public class ScheduleService {
 			log(TpMessageSeverityEnum.INFO, task.getTaskName(), account.getName(),
 					"Schedule restored: " + formatTime(saved.getNextSchedule()));
 		}
+		if (task.getTpTask() == TpDailyTaskEnum.GATHER_RESOURCES
+				&& GatherSvsProtection.shouldWakeGather(account, task.getScheduled())) {
+			LocalDateTime now = LocalDateTime.now();
+			task.reschedule(now);
+			state.setNextExecutionTime(now);
+			persistNextSchedule(account, TpDailyTaskEnum.GATHER_RESOURCES, now, null);
+			log(TpMessageSeverityEnum.INFO, task.getTaskName(), account.getName(),
+					"Gather queued now so SvS protection can recall marches");
+		}
 		TaskManagementService.shared().recordTaskState(account.getId(), state);
 		queue.enqueue(task);
+	}
+
+	private void wakeGatherForSvsHold(AccountDescriptor account) {
+		if (account == null || account.getId() == null) {
+			return;
+		}
+		DailyTaskStatusData saved = safeProgress(account.getId()).stream()
+				.filter(row -> row != null && row.getIdTpDailyTask() == TpDailyTaskEnum.GATHER_RESOURCES.getId())
+				.findFirst()
+				.orElse(null);
+		LocalDateTime gatherNext = saved == null ? null : saved.getNextSchedule();
+		if (!GatherSvsProtection.shouldWakeGather(account, gatherNext)) {
+			return;
+		}
+		LocalDateTime now = LocalDateTime.now();
+		TaskQueue queue = dispatcher.getQueue(account.getId());
+		if (queue != null) {
+			queue.scheduleOrRescheduleQueuedTask(TpDailyTaskEnum.GATHER_RESOURCES, account, now);
+		}
+		persistNextSchedule(account, TpDailyTaskEnum.GATHER_RESOURCES, now, null);
+		log(TpMessageSeverityEnum.INFO, "Gather Resources", account.getName(),
+				"Gather queued now so SvS protection can recall marches");
 	}
 
 	/** A build that runs only once is always meant for now. A stored date is left over from repeated builds. */

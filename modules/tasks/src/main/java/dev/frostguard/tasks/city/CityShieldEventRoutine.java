@@ -51,6 +51,7 @@ public class CityShieldEventRoutine extends CityShieldRoutineBase {
 
         EnsureOutcome outcome = ensureShield(duration, coverNeeded);
         closePanel();
+        recallGatherMarchesForSvs();
 
         switch (outcome.result()) {
             case ALREADY_ACTIVE, APPLIED -> {
@@ -104,6 +105,20 @@ public class CityShieldEventRoutine extends CityShieldRoutineBase {
                         + captureFailure("event-verify-failed"));
             }
         }
+    }
+
+    private void recallGatherMarchesForSvs() {
+        if (!Boolean.TRUE.equals(getProfile().getConfig(
+                ConfigurationKeyEnum.GATHER_TASK_BOOL, Boolean.class))) {
+            return;
+        }
+        var queue = scheduleService.getCoordinator().getQueue(getProfile().getId());
+        if (queue == null) {
+            logWarning("City shield event: Gather is enabled but no queue was available to recall marches");
+            return;
+        }
+        queue.runNow(TpDailyTaskEnum.GATHER_RESOURCES, true);
+        logInfo("City shield event: Gather queued now to recall marches for the SvS window");
     }
 
     private void advanceAfterWindow(CityShieldSchedule.EventPlan plan) {

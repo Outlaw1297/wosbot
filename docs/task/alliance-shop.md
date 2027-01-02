@@ -20,6 +20,13 @@ tapping Alliance let the Alliance Help injection tap through to Alliance Tech.
 A missed Shop button is retried once from the home screen, and an unreadable
 coin balance reopens the coin details once.
 
+Finding the Shop button is not enough. On 31 December 2026 the tap left the
+Alliance hub on screen, and the coin-details tap at (580, 30)–(670, 50) opened
+Alliance info. The visit treats the hub Shop tile as proof that the shop is
+still closed, taps that tile once more, and stops with an
+`allianceshop/shop-unconfirmed` snapshot if the tile remains. Fixture:
+`modules/tasks/src/test/resources/alliance/hub-shop-unopened-20261231.png`.
+
 The expert discount banner moves the grid down by 121 px.
 `AllianceShopCardLocator` owns the grid geometry. A tab without a fourth row
 also sits about 13 px lower, so each tab visit measures the grid offset from

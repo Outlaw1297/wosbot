@@ -131,13 +131,25 @@ public class TrapArrowRoutine extends DelayedTask {
         }
 
         void openEnhancement() {
-            if (!navigationHelper.navigateToAllianceMenu(AllianceMenu.TERRITORY)) {
-                throw new UnexpectedScreenException("the Territory button was not found");
+            boolean territoryOpen = false;
+            for (int attempt = 1; attempt <= 2 && !territoryOpen; attempt++) {
+                if (!navigationHelper.navigateToAllianceMenu(AllianceMenu.TERRITORY)) {
+                    throw new UnexpectedScreenException("the Territory button was not found");
+                }
+                territoryOpen = screen().isTerritory();
+                if (!territoryOpen) {
+                    for (int check = 1; check <= WAIT_CHECKS && !territoryOpen; check++) {
+                        sleepTask(WAIT_MS);
+                        territoryOpen = screen().isTerritory();
+                    }
+                }
             }
-            waitFor("the Territory page did not open",
-                    screen -> screen.isTerritory() ? Optional.of(true) : Optional.empty());
+            if (!territoryOpen) {
+                throw new UnexpectedScreenException("the Territory page did not open");
+            }
             tapInside(SPECIAL_BUILDINGS);
-            tapInside(waitFor("no built trap is on the Special Buildings page", TrapArrowScreen::goToTrapButton));
+            AreaData go = waitFor("no built trap is on the Special Buildings page", TrapArrowScreen::goToTrapButton);
+            tapInside(go);
             sleepTask(MAP_MOVE_MS);
             tapInside(TRAP);
             ImageSearchResultData button = waitFor("the trap has no Trap Enhancement button",

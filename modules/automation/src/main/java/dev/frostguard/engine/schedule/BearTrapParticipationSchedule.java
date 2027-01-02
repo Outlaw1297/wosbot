@@ -188,6 +188,26 @@ public final class BearTrapParticipationSchedule {
                 .orElse(900);
     }
 
+    /**
+     * True while this account is arriving for the trap or playing it. Those
+     * startups skip staggered boot so the shared slots can fill in parallel.
+     */
+    public static boolean inParticipationWindow(AccountDescriptor profile) {
+        return inParticipationWindow(profile, Clock.systemUTC());
+    }
+
+    static boolean inParticipationWindow(AccountDescriptor profile, Clock clock) {
+        if (profile == null
+                || !Boolean.TRUE.equals(profile.getConfig(ConfigurationKeyEnum.BEAR_TRAP_EVENT_BOOL, Boolean.class))) {
+            return false;
+        }
+        return resolve(profile, clock, ZoneId.systemDefault()).map(plan -> {
+            Instant now = clock.instant();
+            Instant end = endOf(plan.activationUtc().toInstant(ZoneOffset.UTC));
+            return !now.isBefore(plan.arrival()) && now.isBefore(end);
+        }).orElse(false);
+    }
+
     /** True when this profile should take the emulator from a same-emulator sibling. */
     public static boolean shouldClaimEmulatorNow(AccountDescriptor profile) {
         return shouldClaimEmulatorNow(profile, Clock.systemUTC());

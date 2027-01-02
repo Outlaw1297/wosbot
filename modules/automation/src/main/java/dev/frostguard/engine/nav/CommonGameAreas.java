@@ -64,6 +64,10 @@ public final class CommonGameAreas {
     // Obtain more / Purchase gem dialogs after tapping Use with Owned: 0.
     public static final AreaData CITY_SHIELD_BUY_DIALOG_SEARCH = region(60, 250, 660, 980);
     public static final AreaData CITY_SHIELD_OBTAIN_TITLE_OCR  = region(180, 250, 540, 330);
+    // Dialog header "Obtain more". Live 720x1280 frames put it near y=140.
+    public static final AreaData CITY_SHIELD_DIALOG_TITLE_OCR  = region(180, 118, 540, 168);
+    // Obtain more item name sits under the dialog title, left of Buy & Use.
+    public static final AreaData CITY_SHIELD_OBTAIN_ITEM_OCR   = region(168, 208, 500, 252);
     public static final AreaData CITY_SHIELD_PURCHASE_TITLE_OCR = region(180, 360, 540, 460);
     public static final AreaData STAMINA_OCR_AREA      = region(324, 255, 477, 289);
     // The fraction's slash reaches this row below the digits.
@@ -71,7 +75,13 @@ public final class CommonGameAreas {
     public static final AreaData WELCOME_BACK_TITLE    = region(170, 170, 550, 340);
     public static final AreaData WELCOME_BACK_CONFIRM  = region(150, 880, 570, 1140);
     public static final AreaData OVERVIEW_PANEL_TITLE  = region(0, 320, 200, 395);
+    // White "Overview" sits on the blue header at y=346-368; the snow cap above it is not the title.
+    public static final AreaData OVERVIEW_PANEL_TITLE_OCR = region(10, 340, 180, 375);
     public static final AreaData OVERVIEW_PANEL_CLOSE  = region(680, 350, 698, 368);
+    // Task List covers the city and the Pets button. Title and close were measured
+    // on the 2026-12-31 MainA frame: the word sits at y=347-369 and the X at x=670-695.
+    public static final AreaData TASK_LIST_TITLE = region(20, 340, 180, 375);
+    public static final AreaData TASK_LIST_CLOSE = region(670, 344, 696, 368);
     public static final AreaData SPENT_STAMINA_OCR_AREA = region(540, 1215, 590, 1245);
     // Start right of the stamina icon, which shifts toward a one-digit cost.
     public static final AreaData SPENT_STAMINA_PLAIN_OCR_AREA = region(544, 1215, 590, 1245);
@@ -117,6 +127,8 @@ public final class CommonGameAreas {
     public static final PointData SURVIVOR_STATUS_BAKERY_RESET_TO = point(351, 900);
     public static final PointData SURVIVOR_STATUS_FARM_SCROLL_FROM = point(344, 934);
     public static final PointData SURVIVOR_STATUS_FARM_SCROLL_TO = point(341, 600);
+    /** Default-duration swipes left Survivor Status at the top on 2026-12-31. */
+    public static final int SURVIVOR_STATUS_FARM_SCROLL_MS = 800;
 
     // Cancel on the "Quit game?" confirmation raised by Back on a bare screen.
     // Measured from the live heal miss frame (720x1280); button spans roughly x=80..335, y=753..823.
@@ -408,4 +420,9 @@ public final class CommonGameAreas {
     public static final int CHARACTER_ROSTER_SERVER_SEARCH_MIN_OFFSET_Y = 90;
     public static final int CHARACTER_ROSTER_SERVER_SEARCH_MAX_OFFSET_Y = 340;
     public static final int CHARACTER_ROSTER_SERVER_SEARCH_STEP_Y = 30;
+
+    // After the City sidebar lands on War Academy, the Research Center sits up
+    // and to the left. Live MainA tap on 2027-01-01 at (180, 280) selected it.
+    public static final AreaData RESEARCH_CENTER_BESIDE_WAR_ACADEMY = region(160, 260, 200, 300);
+    public static final AreaData WAR_ACADEMY_REDEEM = region(590, 120, 680, 210);
 }

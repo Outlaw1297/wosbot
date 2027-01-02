@@ -78,6 +78,14 @@ stays out of this sharing.
   is on. Disabling autojoin, recalling, and pets took about 50 seconds. Other
   tasks of these accounts wait from then on. Accounts not prepared in time
   prepare on their first visit.
+- From arrival through the end of the trap, a participating account skips
+  staggered startup and the emulator launch lock. Its cold start can overlap
+  the other trap accounts already holding slots. Ordinary accounts still start
+  one at a time. On 2027-01-01 staggered startup stayed on during Bear Trap 1:
+  the first five accounts ran, then the fleet was stuck at about two at a time
+  because each returning visit queued behind the previous home-screen wait.
+  Seven accounts missed a second visit. The planner still estimates capacity
+  from the global stagger setting, which keeps preparation early.
 - The recall is started without waiting for the troops, which keep moving after
   sign-out (confirmed by the operator on 2026-12-30). A march that was still on
   its way out is recalled on the next visit. An account that prepares after
@@ -91,9 +99,9 @@ stays out of this sharing.
 - Ordinary accounts on other emulators free one slot per waiting turn between
   two tasks. Their visits took 7 minutes at the median and up to 20. Each visit
   in the shared trap goes ahead in the slot queue without the two-slot limit.
-- A start may take 3 minutes plus 2 for every other slot, because cold starts
-  queue behind each other. After two failed starts or visits in a row the
-  account sits out.
+- A trap start no longer waits for the previous account to reach the home
+  screen. Ordinary cold starts still queue behind each other. After two failed
+  starts or visits in a row the account sits out.
 - After the trap, accounts without a slot plan the next one and resume gathering
   and autojoin without starting their emulator.
 
@@ -191,9 +199,14 @@ An Alliance Notice can cover the Alliance screen, on the way to disable autojoin
 as well as on the way to the trap. When the wanted entry is missing, the notice
 is closed with its close control. Confirmation is not pressed. A menu that still
 lacks the entry is opened once more and then left for the map, so that recall
-and pets do not run on the wrong screen. The jump to the trap counts only when
-the world map shows; otherwise the next call goes there again. Covered by saved
-frames of 2026-12-29.
+and pets do not run on the wrong screen. Pets wait until Home is confirmed and
+the Task List is closed. The trap itself is still reached through Alliance
+Territory and Special Buildings. The Task List can jump to Bear Hunt, but that
+route is unused for now. Territory must show its title before Special Buildings
+is tapped. Go is the detected button for the chosen trap, and the jump counts
+only when the world map shows. A miss retries that path once. On 2026-12-31
+Territory stayed on Bonus Overview and a fixed Go tap missed the map. Covered
+by saved frames of 2026-12-29 and the Special Buildings fixture used by arrows.
 
 After Hold Rally, an empty formation
 read is checked once more after the flag labels have had time to appear.
@@ -210,6 +223,14 @@ The operator reports that an own rally shows as a special rally with "1/1". No
 saved frame shows it, so the first own rally after each start of the bot saves
 the map and the War list as `own-rally-out` and `own-rally-war` under
 `logs/snapshot/beartrap/`.
+
+A join '+' that misses the formation can open the rally detail (Captain, Team,
+Arrived) instead of leaving the War list. The list shows the Rally/Solo/Events
+tabs; the detail page paints that strip as the red Rally banner. After a miss
+the bot backs out of the detail page when that banner is present, then taps
+the same '+' once more if the list is back. A tap that never left the list is
+retried the same way. A second miss still counts as a refused rally. Covered
+by the saved War list and War detail frames; not yet confirmed on a live trap.
 
 ## Priority slot
 

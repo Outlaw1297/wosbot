@@ -21,8 +21,15 @@ The city Overview panel (Schedule / Resource Production) leaves the top bar
 visible, so the Home anchor still matches while it covers the city. It has been
 seen opening while Frostguard sent no input. Home and World checks, and a
 sidebar open that finds no root anchor, close it through its X button. The
-sidebar trigger also closes it before and after each tap, and one covered tap
-is not counted against the trigger limit.
+title template matches the 2026-12-31 Schedule frame; the word Overview is also
+read from `(10, 340)`–`(180, 375)` in case the template misses. The Task List
+covers Pets and other city buttons the same way; its title is read at
+`(20, 340)`–`(180, 375)` and the close X sits at about `(683, 356)`. Leftover
+lists are closed so those city controls can be used. The list itself can jump
+to Bear Hunt and other events; that route is unused for now. The sidebar
+trigger also closes Overview before and after each tap, and one covered tap is
+not counted against the trigger limit. Alliance hub navigation closes Overview
+and Task List first.
 An expanded list can sit above the original header box. The older caret
 template misses that bar, so the left strip is also searched for the current caret and
 only a detected caret is tapped. A side button is not used while that caret is still visible. A trigger tap is allowed only while a Home or World anchor is present.
@@ -71,7 +78,8 @@ Code that deliberately reuses an already-open section preserves its current posi
 recovery closes and reopens Wilderness once when no visible row contains reliable queue evidence.
 
 City destination icons use the same row-relative Go association. Research Center is migrated
-through its detected Center Research icon. After the Go transition, the building's detected
+through its detected Center Research icon. War Academy reuses that icon on the
+lower row, so Research Center keeps the uppermost match. After the Go transition, the building's detected
 Research button is preferred; the detected tutorial hand supplies a relative target only while
 the onboarding overlay occludes that button.
 

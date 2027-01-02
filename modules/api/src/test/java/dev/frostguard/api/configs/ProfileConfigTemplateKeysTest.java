@@ -27,6 +27,8 @@ class ProfileConfigTemplateKeysTest {
         assertFalse(ProfileConfigTemplateKeys.isTemplateEligible(
                 ConfigurationKeyEnum.CITY_UPGRADE_CONSTRUCTION_LOCK_STRING));
         assertFalse(ProfileConfigTemplateKeys.isTemplateEligible(ConfigurationKeyEnum.GIFT_CODE_STATE_JSON));
+        assertFalse(ProfileConfigTemplateKeys.isTemplateEligible(
+                ConfigurationKeyEnum.VIP_NEXT_MONTHLY_BUY_TIME_STRING));
     }
 
     @Test

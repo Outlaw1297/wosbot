@@ -62,6 +62,7 @@ public class TaskRegistrations {
             case HEAL_TROOPS -> new HealTroopsRoutine(profile, type);
             case ENLISTMENT -> new EnlistmentRoutine(profile, type);
             case RESEARCH -> new ResearchRoutine(profile, type);
+            case FIRE_CRYSTAL_TECH, FLAME_TECH -> new WarAcademyResearchRoutine(profile, type);
 
             // Dailies
             case VIP_POINTS -> new VipRoutine(profile, type);

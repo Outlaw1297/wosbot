@@ -56,6 +56,8 @@ public enum TpDailyTaskEnum {
     CITY_SHIELD_MAINTAIN                (74, "City Shield Maintain", ConfigurationKeyEnum.CITY_SHIELD_MAINTAIN_BOOL,           RoutineCategory.CITY),
     CITY_SHIELD_EVENT                   (75, "City Shield Event",  ConfigurationKeyEnum.CITY_SHIELD_EVENT_BOOL,                RoutineCategory.CITY),
     RESEARCH                            (73, "Research",           ConfigurationKeyEnum.RESEARCH_ENABLED_BOOL,                 RoutineCategory.CITY),
+    FIRE_CRYSTAL_TECH                   (76, "Fire Crystal Tech",  ConfigurationKeyEnum.FIRE_CRYSTAL_TECH_ENABLED_BOOL,        RoutineCategory.CITY),
+    FLAME_TECH                          (77, "Flame Tech",         ConfigurationKeyEnum.FLAME_TECH_ENABLED_BOOL,               RoutineCategory.CITY),
 
     /* ── custom ── */
 

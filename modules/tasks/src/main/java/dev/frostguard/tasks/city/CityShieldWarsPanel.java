@@ -2,15 +2,23 @@ package dev.frostguard.tasks.city;
 
 import java.awt.image.BufferedImage;
 import java.time.Duration;
+import java.util.ArrayDeque;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.Locale;
 import java.util.Optional;
 
 import dev.frostguard.api.configs.CityShieldDurationEnum;
+import dev.frostguard.api.configs.TemplatesEnum;
 import dev.frostguard.api.domain.AreaData;
+import dev.frostguard.api.domain.ImageSearchResultData;
 import dev.frostguard.api.domain.PointData;
+import dev.frostguard.api.domain.RawImageData;
 import dev.frostguard.engine.nav.CommonGameAreas;
 import dev.frostguard.vision.color.GameColors;
 import dev.frostguard.vision.convert.GameTimeUtils;
+import dev.frostguard.vision.convert.ImageConverter;
+import dev.frostguard.vision.match.OpenCvPatternLocator;
 
 /**
  * Frame evidence for City Bonus → Wars shield status and catalog Use rows.
@@ -40,6 +48,9 @@ final class CityShieldWarsPanel {
             return presence == Presence.ACTIVE && remaining != null && !remaining.isZero()
                     && !remaining.isNegative();
         }
+    }
+
+    record CatalogRow(AreaData useArea, AreaData titleArea, int midY) {
     }
 
     record UseTarget(CityShieldDurationEnum duration, AreaData tapArea, boolean enabled, boolean rechargeable) {
@@ -103,6 +114,8 @@ final class CityShieldWarsPanel {
 
     /** Minimum pale-cyan pixels for a usable rechargeable Left N/M charge pill. */
     static final int RECHARGEABLE_CHARGE_MIN_PIXELS = 400;
+    static final double TITLE_MATCH_THRESHOLD = 82.0;
+    static final double TITLE_MATCH_MARGIN = 4.0;
     /** Minimum gem-orange pixels for Buy & Use / Purchase confirm. */
     /** Dense enough for Buy &amp; Use / Purchase, above catalog chrome noise. */
     static final int GEM_ORANGE_MIN_PIXELS = 2_500;
@@ -153,6 +166,55 @@ final class CityShieldWarsPanel {
         return AreaData.of(USE_LEFT, midY - 24, USE_RIGHT, midY + 24);
     }
 
+    /**
+     * Visible paid Use pills on the Wars catalog. The rechargeable Left N/M
+     * control sits near y=415 and matches the same blue test, so paid-row
+     * scanning starts below it. The old fixed Y table treated that control as
+     * the 2h Use row, so a configured 24h tap landed on 12h.
+     */
+    static List<CatalogRow> catalogRows(BufferedImage frame) {
+        List<CatalogRow> rows = new ArrayList<>();
+        if (frame == null) {
+            return rows;
+        }
+        int height = frame.getHeight();
+        int width = frame.getWidth();
+        int scanTop = 470;
+        int scanBottom = Math.min(height, 1200);
+        boolean[] inBand = new boolean[height];
+        for (int y = scanTop; y < scanBottom; y++) {
+            int blue = 0;
+            for (int x = USE_LEFT; x < Math.min(width, USE_RIGHT); x++) {
+                if (isUseBlue(frame.getRGB(x, y))) {
+                    blue++;
+                }
+            }
+            inBand[y] = blue >= 40;
+        }
+        int y = scanTop;
+        while (y < scanBottom) {
+            if (!inBand[y]) {
+                y++;
+                continue;
+            }
+            int top = y;
+            while (y < scanBottom && inBand[y]) {
+                y++;
+            }
+            int bottom = y - 1;
+            int band = bottom - top + 1;
+            if (band < 48 || band > 80) {
+                continue;
+            }
+            int midY = (top + bottom) / 2;
+            AreaData use = AreaData.of(USE_LEFT, top, USE_RIGHT, bottom);
+            // Duration title sits in the upper half of the card, left of Use.
+            AreaData title = AreaData.of(170, Math.max(0, midY - 55), 310, Math.max(1, midY - 10));
+            rows.add(new CatalogRow(use, title, midY));
+        }
+        return rows;
+    }
+
     static Optional<UseTarget> chooseUse(boolean preferFree, CityShieldDurationEnum duration, BufferedImage frame) {
         if (preferFree) {
             Optional<UseTarget> free = rechargeableTarget(frame);
@@ -160,7 +222,184 @@ final class CityShieldWarsPanel {
                 return free;
             }
         }
-        return useTarget(duration, frame);
+        // Paid rows are selected from OCR titles. The old fixed Y table was one
+        // row high: configured 24h tapped the 12h Use pill on 2027-01-01.
+        return Optional.empty();
+    }
+
+    static Optional<UseTarget> paidTarget(CityShieldDurationEnum duration, CatalogRow row, BufferedImage frame) {
+        if (duration == null || row == null) {
+            return Optional.empty();
+        }
+        boolean enabled = frame == null || isUseEnabled(frame, row.useArea());
+        return Optional.of(UseTarget.paid(duration, row.useArea(), enabled));
+    }
+
+    static Optional<CatalogRow> rowForDuration(BufferedImage frame, List<CatalogRow> rows,
+            CityShieldDurationEnum duration) {
+        if (frame == null || rows == null || duration == null) {
+            return Optional.empty();
+        }
+        RawImageData raw = ImageConverter.enlarge(frame, AreaData.fullScreen(), 1);
+        for (CatalogRow row : rows) {
+            if (duration == matchCatalogDuration(raw, row.titleArea()).orElse(null)) {
+                return Optional.of(row);
+            }
+        }
+        return Optional.empty();
+    }
+
+    static Optional<CityShieldDurationEnum> matchCatalogDuration(RawImageData frame, AreaData titleArea) {
+        return bestDurationMatch(frame, titleArea, false);
+    }
+
+    static Optional<CityShieldDurationEnum> matchObtainDuration(BufferedImage frame) {
+        if (frame == null) {
+            return Optional.empty();
+        }
+        RawImageData raw = ImageConverter.enlarge(frame, AreaData.fullScreen(), 1);
+        AreaData item = CommonGameAreas.CITY_SHIELD_OBTAIN_ITEM_OCR;
+        Optional<CityShieldDurationEnum> obtainStyle = bestObtainDurationMatch(raw, item);
+        if (obtainStyle.isPresent()) {
+            return obtainStyle;
+        }
+        return bestDurationMatch(invertRegion(raw, item), item, true);
+    }
+
+    /**
+     * Obtain more titles are larger dark-on-light glyphs. Catalog templates
+     * miss them, and OCR of this dialog keeps the leading duration digit.
+     */
+    static Optional<CityShieldDurationEnum> durationFromObtainTitle(String ocrText) {
+        if (ocrText == null || ocrText.isBlank()) {
+            return Optional.empty();
+        }
+        CityShieldDurationEnum found = null;
+        for (CityShieldDurationEnum duration : CityShieldDurationEnum.values()) {
+            if (!catalogTitleMentions(ocrText, duration)) {
+                continue;
+            }
+            if (found != null) {
+                return Optional.empty();
+            }
+            found = duration;
+        }
+        return Optional.ofNullable(found);
+    }
+
+    private static Optional<CityShieldDurationEnum> bestObtainDurationMatch(
+            RawImageData frame, AreaData item) {
+        CityShieldDurationEnum best = null;
+        double bestScore = 0;
+        double second = 0;
+        for (CityShieldDurationEnum duration : new CityShieldDurationEnum[] {
+                CityShieldDurationEnum.HOURS_12, CityShieldDurationEnum.HOURS_24}) {
+            String template = duration == CityShieldDurationEnum.HOURS_12
+                    ? TemplatesEnum.CITY_SHIELD_OBTAIN_TITLE_12H.getTemplate()
+                    : TemplatesEnum.CITY_SHIELD_OBTAIN_TITLE_24H.getTemplate();
+            ImageSearchResultData hit = OpenCvPatternLocator.locatePattern(
+                    frame, template, item.topLeft(), item.bottomRight(), TITLE_MATCH_THRESHOLD);
+            if (hit == null || !hit.isFound() || hit.getMatchScore() < TITLE_MATCH_THRESHOLD) {
+                continue;
+            }
+            if (hit.getMatchScore() > bestScore) {
+                second = bestScore;
+                bestScore = hit.getMatchScore();
+                best = duration;
+            } else if (hit.getMatchScore() > second) {
+                second = hit.getMatchScore();
+            }
+        }
+        if (best == null || bestScore - second < TITLE_MATCH_MARGIN) {
+            return Optional.empty();
+        }
+        return Optional.of(best);
+    }
+
+    private static Optional<CityShieldDurationEnum> bestDurationMatch(
+            RawImageData frame, AreaData area, boolean alreadyLocal) {
+        if (frame == null || area == null) {
+            return Optional.empty();
+        }
+        CityShieldDurationEnum best = null;
+        double bestScore = 0;
+        double second = 0;
+        PointData tl = alreadyLocal ? new PointData(0, 0) : area.topLeft();
+        PointData br = alreadyLocal
+                ? new PointData(frame.getWidth(), frame.getHeight())
+                : area.bottomRight();
+        for (CityShieldDurationEnum duration : CityShieldDurationEnum.values()) {
+            ImageSearchResultData hit = OpenCvPatternLocator.locatePattern(
+                    frame, catalogTitleTemplate(duration), tl, br, TITLE_MATCH_THRESHOLD);
+            if (hit == null || !hit.isFound()) {
+                continue;
+            }
+            // "2h" is a suffix of "12h" and "72h". Keep only a match that starts
+            // at the left edge of the duration title.
+            int leftLimit = alreadyLocal ? 24 : area.origin().getX() + 24;
+            int hitX = hit.getHitX();
+            if (hitX > leftLimit) {
+                continue;
+            }
+            if (hit.getMatchScore() > bestScore) {
+                second = bestScore;
+                bestScore = hit.getMatchScore();
+                best = duration;
+            } else if (hit.getMatchScore() > second) {
+                second = hit.getMatchScore();
+            }
+        }
+        if (best == null || bestScore < TITLE_MATCH_THRESHOLD
+                || bestScore - second < TITLE_MATCH_MARGIN) {
+            return Optional.empty();
+        }
+        return Optional.of(best);
+    }
+
+    private static String catalogTitleTemplate(CityShieldDurationEnum duration) {
+        return switch (duration) {
+            case HOURS_2 -> TemplatesEnum.CITY_SHIELD_TITLE_2H.getTemplate();
+            case HOURS_8 -> TemplatesEnum.CITY_SHIELD_TITLE_8H.getTemplate();
+            case HOURS_12 -> TemplatesEnum.CITY_SHIELD_TITLE_12H.getTemplate();
+            case HOURS_24 -> TemplatesEnum.CITY_SHIELD_TITLE_24H.getTemplate();
+            case HOURS_72 -> TemplatesEnum.CITY_SHIELD_TITLE_72H.getTemplate();
+        };
+    }
+
+    private static RawImageData invertRegion(RawImageData frame, AreaData area) {
+        int x0 = Math.max(0, area.origin().getX());
+        int y0 = Math.max(0, area.origin().getY());
+        int x1 = Math.min(frame.getWidth(), area.extent().getX());
+        int y1 = Math.min(frame.getHeight(), area.extent().getY());
+        int w = Math.max(1, x1 - x0);
+        int h = Math.max(1, y1 - y0);
+        BufferedImage inverted = new BufferedImage(w, h, BufferedImage.TYPE_INT_RGB);
+        BufferedImage source = ImageConverter.toBufferedImage(frame);
+        for (int y = 0; y < h; y++) {
+            for (int x = 0; x < w; x++) {
+                int rgb = source.getRGB(x0 + x, y0 + y);
+                int r = 255 - ((rgb >> 16) & 0xFF);
+                int g = 255 - ((rgb >> 8) & 0xFF);
+                int b = 255 - (rgb & 0xFF);
+                inverted.setRGB(x, y, (r << 16) | (g << 8) | b);
+            }
+        }
+        return ImageConverter.enlarge(inverted, AreaData.of(0, 0, w, h), 1);
+    }
+
+    static boolean remainingMatchesDuration(Duration remaining, CityShieldDurationEnum duration) {
+        if (remaining == null || duration == null) {
+            return false;
+        }
+        Duration floor = duration.duration().multipliedBy(8).dividedBy(10);
+        return remaining.compareTo(floor) >= 0;
+    }
+
+    private static boolean isUseBlue(int rgb) {
+        int r = (rgb >> 16) & 0xFF;
+        int g = (rgb >> 8) & 0xFF;
+        int b = rgb & 0xFF;
+        return b > 170 && g > 130 && r < 140 && b > r + 50;
     }
 
     static boolean catalogTitleMentions(String ocrText, CityShieldDurationEnum duration) {
@@ -240,11 +479,13 @@ final class CityShieldWarsPanel {
                 || normalized.contains("confirm to spend")
                 || normalized.contains("spend");
         Optional<AreaData> orange = findGemSpendButton(frame, CommonGameAreas.CITY_SHIELD_BUY_DIALOG_SEARCH);
-        if (purchaseText && orange.isPresent()) {
-            return BuyDialog.PURCHASE_CONFIRM;
-        }
+        // Obtain more is the first gem dialog. A noisy Purchase-region OCR must
+        // not skip Buy & Use and treat that orange button as the later confirm.
         if (obtainText && orange.isPresent()) {
             return BuyDialog.OBTAIN_MORE;
+        }
+        if (purchaseText && orange.isPresent()) {
+            return BuyDialog.PURCHASE_CONFIRM;
         }
         // Color-only fallback when OCR misses the title but the orange CTA is present.
         if (orange.isPresent()) {
@@ -264,33 +505,77 @@ final class CityShieldWarsPanel {
         int y0 = Math.max(0, search.origin().getY());
         int x1 = Math.min(frame.getWidth() - 1, search.extent().getX());
         int y1 = Math.min(frame.getHeight() - 1, search.extent().getY());
-        int count = 0;
-        int minX = Integer.MAX_VALUE;
-        int minY = Integer.MAX_VALUE;
-        int maxX = 0;
-        int maxY = 0;
+        boolean[][] orange = new boolean[y1 - y0 + 1][x1 - x0 + 1];
         for (int y = y0; y <= y1; y++) {
             for (int x = x0; x <= x1; x++) {
-                if (GameColors.isGemSpendOrange(frame.getRGB(x, y))
-                        || GameColors.isActionOrange(frame.getRGB(x, y))) {
-                    count++;
-                    minX = Math.min(minX, x);
-                    minY = Math.min(minY, y);
-                    maxX = Math.max(maxX, x);
-                    maxY = Math.max(maxY, y);
+                orange[y - y0][x - x0] = GameColors.isGemSpendOrange(frame.getRGB(x, y))
+                        || GameColors.isActionOrange(frame.getRGB(x, y));
+            }
+        }
+        AreaData best = null;
+        int bestPixels = 0;
+        boolean[][] seen = new boolean[orange.length][orange[0].length];
+        for (int y = 0; y < orange.length; y++) {
+            for (int x = 0; x < orange[0].length; x++) {
+                if (!orange[y][x] || seen[y][x]) {
+                    continue;
+                }
+                int[] box = floodOrange(orange, seen, x, y);
+                int pixels = box[4];
+                int width = box[2] - box[0];
+                int height = box[3] - box[1];
+                // The 12h shield icon has an orange frame. Unioning it with Buy & Use
+                // made the tap miss the button on 2027-01-01.
+                if (pixels < GEM_ORANGE_MIN_PIXELS
+                        || width < GEM_ORANGE_MIN_WIDTH
+                        || height < 40
+                        || height > GEM_ORANGE_MAX_HEIGHT) {
+                    continue;
+                }
+                if (pixels > bestPixels) {
+                    bestPixels = pixels;
+                    best = AreaData.of(box[0] + x0, box[1] + y0, box[2] + x0, box[3] + y0);
                 }
             }
         }
-        if (count < GEM_ORANGE_MIN_PIXELS) {
-            return Optional.empty();
+        return Optional.ofNullable(best);
+    }
+
+    private static int[] floodOrange(boolean[][] orange, boolean[][] seen, int startX, int startY) {
+        ArrayDeque<int[]> queue = new ArrayDeque<>();
+        queue.add(new int[] {startX, startY});
+        seen[startY][startX] = true;
+        int minX = startX;
+        int minY = startY;
+        int maxX = startX;
+        int maxY = startY;
+        int pixels = 0;
+        while (!queue.isEmpty()) {
+            int[] point = queue.removeFirst();
+            pixels++;
+            minX = Math.min(minX, point[0]);
+            minY = Math.min(minY, point[1]);
+            maxX = Math.max(maxX, point[0]);
+            maxY = Math.max(maxY, point[1]);
+            for (int[] step : new int[][] {{1, 0}, {-1, 0}, {0, 1}, {0, -1}}) {
+                int nx = point[0] + step[0];
+                int ny = point[1] + step[1];
+                if (nx < 0 || ny < 0 || ny >= orange.length || nx >= orange[0].length
+                        || seen[ny][nx] || !orange[ny][nx]) {
+                    continue;
+                }
+                seen[ny][nx] = true;
+                queue.add(new int[] {nx, ny});
+            }
         }
-        int width = maxX - minX;
-        int height = maxY - minY;
-        // Reject scattered chrome that spans the whole dialog search (catalog noise).
-        if (width < GEM_ORANGE_MIN_WIDTH || height < 40 || height > GEM_ORANGE_MAX_HEIGHT) {
-            return Optional.empty();
+        return new int[] {minX, minY, maxX, maxY, pixels};
+    }
+
+    static boolean mentionsObtainMore(String ocrText) {
+        if (ocrText == null || ocrText.isBlank()) {
+            return false;
         }
-        return Optional.of(AreaData.of(minX, minY, maxX, maxY));
+        return ocrText.toLowerCase(Locale.ROOT).contains("obtain");
     }
 
     static boolean mentionsOwnedZero(String ocrText) {

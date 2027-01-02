@@ -336,6 +336,25 @@ private boolean reachShopAndReadCoins() {
             }
         }
 
+        if (!allianceShopScreenOpen()) {
+            logInfo(routineLogAllianceShopLine("Alliance Shop did not open; tapping the hub Shop tile again."));
+            ImageSearchResultData shopTile = templateSearchHelper.locatePattern(
+                    ALLIANCE_SHOP_BUTTON,
+                    SearchConfig.builder().withMaxAttempts(2).withDelay(300).build());
+            if (shopTile.isFound()) {
+                tapInside(shopTile, 1, 1000);
+            } else if (!navigationHelper.navigateToAllianceMenu(NavigationHelper.AllianceMenu.SHOP)) {
+                logWarning(routineLogAllianceShopLine("Alliance Shop screen was not confirmed. Task ending. "
+                        + TaskDiagnosticSnapshots.capture(emuManager, EMULATOR_NUMBER, "allianceshop", "shop-unconfirmed", profile)));
+                return false;
+            }
+            if (!allianceShopScreenOpen()) {
+                logWarning(routineLogAllianceShopLine("Alliance Shop screen was not confirmed. Task ending. "
+                        + TaskDiagnosticSnapshots.capture(emuManager, EMULATOR_NUMBER, "allianceshop", "shop-unconfirmed", profile)));
+                return false;
+            }
+        }
+
         currentCoins = readCoinsFromShopDetails();
         if (currentCoins == null) {
             logInfo(routineLogAllianceShopLine("Alliance coins were unreadable; reopening the coin details."));
@@ -499,6 +518,14 @@ static boolean isPlausiblePrice(int basePrice, int price) {
 
 static boolean coinsConfirmPurchase(Integer observedCoins, int expectedCoins) {
         return observedCoins != null && observedCoins == expectedCoins;
+    }
+
+    private boolean allianceShopScreenOpen() {
+        // The hub Shop tile stays visible when the tap never left Alliance.
+        // Coin details sit at the shop header; the same tap on the hub opens Alliance info.
+        return !templateSearchHelper.locatePattern(
+                ALLIANCE_SHOP_BUTTON,
+                SearchConfig.builder().withMaxAttempts(2).withDelay(300).build()).isFound();
     }
 
 private Integer readCoinsFromShopDetails() {

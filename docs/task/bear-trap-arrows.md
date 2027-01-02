@@ -3,6 +3,9 @@
 Gives an account's Explosive Arrowheads to the alliance's traps. Off by default,
 set per account on the Bear Trap page, and independent of Bear Trap automation.
 
+- Territory is opened from the Alliance hub. If the hub is still showing after
+  the Territory tap, that tap is retried once. On 2026-12-31 the hub tile was
+  found and the Territory page never opened.
 - One window has a tab for each trap. It opens on a trap with room, not on the
   one that was tapped, so the task always selects the tab and checks which one is
   lit.

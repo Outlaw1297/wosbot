@@ -40,7 +40,8 @@ public final class ProfileConfigTemplateKeys {
             ConfigurationKeyEnum.GATHER_LAST_RECALL_TIME_STRING,
             ConfigurationKeyEnum.LIFE_ESSENCE_CONSECUTIVE_FAILURES_INT,
             ConfigurationKeyEnum.PET_SKILL_GATHERING_LAST_DEPLOYED_AT_STRING,
-            ConfigurationKeyEnum.GIFT_CODE_STATE_JSON);
+            ConfigurationKeyEnum.GIFT_CODE_STATE_JSON,
+            ConfigurationKeyEnum.VIP_NEXT_MONTHLY_BUY_TIME_STRING);
 
     private static final Set<ConfigurationKeyEnum> ALLOWED;
 

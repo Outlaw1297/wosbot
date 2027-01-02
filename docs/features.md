@@ -25,9 +25,10 @@ the release notes for recent changes.
 - Research automation
 - Furnace and city upgrade priorities
 - Intel missions and Expert management
-- Resource gathering
+- Resource gathering, recalled and paused for the SvS shield day
 - Hero recruitment
 - Crystal Lab and War Academy collection
+- War Academy Fire Crystal Tech and Flame Tech research, including troop focus, Flame stat order, and special skills
 - Daily missions, Mail, VIP, and recurring city rewards
 
 ## Pets and exploration
@@ -77,7 +78,8 @@ interfaces and ADB. It observes the visible game UI using OCR and image
 recognition and performs configured screen interactions through the emulator.
 It does not modify the game client. Optional staggered startup keeps the next
 emulator from launching until ADB reports the game package running on the
-previous starter.
+previous starter. Bear Trap accounts skip that wait while they are arriving
+for the trap or playing it.
 
 For required emulator and game settings, see the
 [installation guide](installation.md). For implementation boundaries and

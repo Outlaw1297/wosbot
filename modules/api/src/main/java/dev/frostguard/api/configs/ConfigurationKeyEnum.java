@@ -120,6 +120,12 @@ public enum ConfigurationKeyEnum {
     RESEARCH_ENABLED_BOOL                       ("false",   Boolean.class,  ConfigCategory.CITY),
     RESEARCH_GROWTH_BOOL                        ("false",   Boolean.class,  ConfigCategory.CITY),
     RESEARCH_PRIORITIES_STRING                  ("growth:Growth:1:true|economy:Economy:2:true|battle:Battle:3:true", String.class, ConfigCategory.CITY),
+    FIRE_CRYSTAL_TECH_ENABLED_BOOL              ("false",   Boolean.class,  ConfigCategory.CITY),
+    FIRE_CRYSTAL_TECH_FOCUS_STRING              ("Even/Auto", String.class, ConfigCategory.CITY),
+    FLAME_TECH_ENABLED_BOOL                     ("false",   Boolean.class,  ConfigCategory.CITY),
+    FLAME_TECH_FOCUS_STRING                     ("Even/Auto", String.class, ConfigCategory.CITY),
+    FLAME_TECH_STAT_PRIORITIES_STRING           ("attack:Attack:1:true|lethality:Lethality:2:true|defense:Defense:3:true|health:Health:4:true", String.class, ConfigCategory.CITY),
+    WAR_ACADEMY_SPECIAL_PRIORITIES_STRING       ("starfire:Marksman Starfire:1:true|healing-cost:Healing Resource Cost:2:true|healing-time:Healing Time:3:true|training-cost:Training Cost:4:true|indomitable-wall:Indomitable Wall:5:true|meridian-phalanx:Meridian Phalanx:6:true|solar-supremacy:Solar Supremacy:7:true", String.class, ConfigCategory.CITY),
 
     /* ─────────── dailies ─────────── */
 

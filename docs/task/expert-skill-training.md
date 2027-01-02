@@ -16,9 +16,10 @@ templates for verification and carousel moves.
 
 Priority tags accept both `cyrille_skill_1` config keys and `CYRILLE_SLOT_1`
 enum names. After a portrait tap or carousel move, the skill-page badge must
-confirm the expert. The first badge miss in a visit saves `badge-missing` and
-skips the rest of that expert's priorities so the carousel is not retried for
-every skill row. An empty Expert List parks for six hours with `list-empty`. A
+confirm the expert. A missed badge reopens Expert List and taps that portrait
+once more. On 2026-12-31 a Baldur tap left Agnes on screen. The first remaining
+badge miss in a visit saves `badge-missing` and skips the rest of that expert's
+priorities so the carousel is not retried for every skill row. An empty Expert List parks for six hours with `list-empty`. A
 visit that trains nothing parks for one hour instead of leaving the schedule
 unchanged. Live confirmation is still required for selection → Skills tab
 transition and for training-start outcomes before merge readiness.

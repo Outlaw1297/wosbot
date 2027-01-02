@@ -1,5 +1,7 @@
 package dev.frostguard.engine.helper;
 
+import java.util.List;
+
 import dev.frostguard.api.configs.TemplatesEnum;
 import dev.frostguard.api.domain.AreaData;
 import dev.frostguard.api.domain.ImageSearchResultData;
@@ -16,6 +18,12 @@ public final class FurnacePanelDetector {
     @FunctionalInterface
     public interface Matcher {
         ImageSearchResultData locate(TemplatesEnum template, AreaData area, int threshold);
+
+        /** Single-hit search is enough for most rows. Research Center overrides this to see both buildings. */
+        default List<ImageSearchResultData> locateAll(TemplatesEnum template, AreaData area, int threshold) {
+            ImageSearchResultData hit = locate(template, area, threshold);
+            return hit != null && hit.isFound() ? List.of(hit) : List.of();
+        }
     }
 
     /** Both controls must be evaluated against the same captured frame. */

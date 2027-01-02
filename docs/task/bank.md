@@ -1,5 +1,9 @@
 # Bank
 
+The deposit dialog opens at the minimum gem amount. The circular arrow with
+the bar is Max and fills the configured cap. Frostguard taps that control,
+then drags the slider to the right end, and confirms the deposit.
+
 The 1-day deposit is locked on some accounts and shows an orange Unlock button
 where Deposit would be. Unlock leads to a purchase offer, so Frostguard never
 taps it. When that button is confirmed by its orange fill and label, Frostguard

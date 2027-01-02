@@ -3,30 +3,22 @@ package dev.frostguard.tasks.city;
 import dev.frostguard.api.configs.TemplatesEnum;
 import dev.frostguard.api.configs.TpDailyTaskEnum;
 import dev.frostguard.api.domain.AccountDescriptor;
-import dev.frostguard.api.domain.AreaData;
 import dev.frostguard.api.domain.ImageSearchResultData;
 import dev.frostguard.api.domain.PointData;
+import dev.frostguard.api.domain.RawImageData;
 import dev.frostguard.api.domain.OcrSettingsData;
-import dev.frostguard.engine.helper.SidebarNavigator;
-import dev.frostguard.engine.helper.TemplateSearchHelper;
+import dev.frostguard.engine.helper.FurnacePanelDetector;
 import dev.frostguard.engine.nav.SearchConfigConstants;
 import dev.frostguard.engine.schedule.DelayedTask;
 import dev.frostguard.engine.schedule.LaunchPoint;
 import dev.frostguard.tasks.diagnostics.TaskDiagnosticSnapshots;
 import dev.frostguard.vision.convert.GameTimeUtils;
+import dev.frostguard.vision.convert.ImageConverter;
 import dev.frostguard.vision.convert.RegexNumberParser;
 import java.time.LocalDateTime;
-import java.util.Comparator;
-import java.util.List;
 import java.util.regex.Pattern;
 
 public class WarAcademyRoutine extends DelayedTask {
-
-private static final PointData LEFT_MENU_SWIPE_START_VALUE = new PointData(255, 477);
-
-private static final PointData LEFT_MENU_SWIPE_END_VALUE = new PointData(255, 425);
-
-private static final PointData BUILDING_TAP_CENTER_VALUE = new PointData(360, 790);
 
 private static final PointData REDEEM_TAB_BUTTON_VALUE = new PointData(642, 164);
 
@@ -39,12 +31,6 @@ private static final PointData REDEEM_BUTTON_VALUE = new PointData(545, 520);
 private static final PointData MAX_SHARDS_BUTTON_LIMIT = new PointData(614, 705);
 
 private static final PointData CONFIRM_BUTTON_VALUE = new PointData(358, 828);
-
-private static final int MIN_RESEARCH_CENTERS_REQUIRED_FLOOR = 2;
-
-private static final int BUILDING_TAP_COUNT_VALUE = 5;
-
-private static final int BUILDING_TAP_DELAY_MS = 100;
 
 private static final int RETRY_DELAY_MINUTES_MS = 5;
 
@@ -71,13 +57,18 @@ public WarAcademyRoutine(AccountDescriptor profile, TpDailyTaskEnum tpDailyTask)
         if (navigation == NavigationOutcome.NOT_UNLOCKED) {
             LocalDateTime nextCheck = GameTimeUtils.dailyResetTime();
             logInfo(routineLogWarAcademyLine(
-                    "War Academy is not unlocked on this account (only 1 Research Center found in the City sidebar). "
-                            + "Next check at " + nextCheck + "."));
+                    "War Academy is not unlocked on this account. Next check at " + nextCheck + "."));
             reschedule(nextCheck);
             return;
         }
         if (navigation != NavigationOutcome.REACHED) {
             logWarning(routineLogWarAcademyLine("Could not navigate to War Academy."));
+            reschedule(LocalDateTime.now().plusMinutes(RETRY_DELAY_MINUTES_MS));
+            return;
+        }
+
+        if (!openFireCrystalTechForRedeem()) {
+            logWarning(routineLogWarAcademyLine("Could not open Fire Crystal Tech for Redeem."));
             reschedule(LocalDateTime.now().plusMinutes(RETRY_DELAY_MINUTES_MS));
             return;
         }
@@ -209,136 +200,51 @@ private boolean openUpRedeemSection() {
 
     NavigationOutcome reachWarAcademy() {
         logInfo(routineLogWarAcademyLine("Moving to War Academy."));
-
-        List<ImageSearchResultData> researchCenters = locateResearchCenterRows();
-        if (researchCenters.size() == 1) {
-            return NavigationOutcome.NOT_UNLOCKED;
-        }
-        if (researchCenters.size() < MIN_RESEARCH_CENTERS_REQUIRED_FLOOR) {
-            logWarning(routineLogWarAcademyLine(String.format("Only detected %d Research Centers, need at least %d.",
-                    researchCenters.size(), MIN_RESEARCH_CENTERS_REQUIRED_FLOOR)));
-            return NavigationOutcome.FAILED;
-        }
-
-        logInfo(routineLogWarAcademyLine(String.format("Detected %d Research Centers.", researchCenters.size())));
-
-        // Bottommost first (War Academy), then any other Research Center row if Go
-        // on the first row still does not expose the Research building button.
-        List<ImageSearchResultData> candidates = researchCenters.stream()
-                .sorted(Comparator.comparingInt((ImageSearchResultData r) -> r.getPoint().getY()).reversed())
-                .toList();
-
-        for (int index = 0; index < candidates.size(); index++) {
-            if (index > 0) {
-                pressBack();
-                sleepTask(500);
-                researchCenters = locateResearchCenterRows();
-                candidates = researchCenters.stream()
-                        .sorted(Comparator.comparingInt((ImageSearchResultData r) -> r.getPoint().getY()).reversed())
-                        .toList();
-                if (index >= candidates.size()) {
-                    break;
-                }
-            }
-            ImageSearchResultData row = candidates.get(index);
-            logInfo(routineLogWarAcademyLine(String.format(
-                    "Opening Research Center row %d/%d at y=%d via Go.",
-                    index + 1, candidates.size(), row.getPoint().getY())));
-            if (enterWarAcademyFromResearchRow(row)) {
-                return NavigationOutcome.REACHED;
-            }
-        }
-
-        String snapshot = TaskDiagnosticSnapshots.capture(
-                emuManager, EMULATOR_NUMBER, "waracademy", "research-button-missing", profile);
-        logError(routineLogWarAcademyLine("Research button not detected after Go on Research Center rows. "
-                + snapshot));
-        return NavigationOutcome.FAILED;
+        return switch (navigationHelper.centerOnWarAcademy()) {
+            case REACHED -> NavigationOutcome.REACHED;
+            case NOT_UNLOCKED -> NavigationOutcome.NOT_UNLOCKED;
+            case FAILED -> NavigationOutcome.FAILED;
+        };
     }
 
-    private List<ImageSearchResultData> locateResearchCenterRows() {
-        marchHelper.openLeftMenuCitySection(true);
-
-        logDebug(routineLogWarAcademyLine("Swiping to reveal Research Centers"));
-        // War Academy is below the first City viewport. A short swipe leaves only one Research Center.
-        swipe(new PointData(240, 760), new PointData(240, 280), 800);
-        sleepTask(400);
-        swipe(new PointData(240, 760), new PointData(240, 280), 800);
-        sleepTask(500);
-
-        return templateSearchHelper.locateAllPatterns(
-                TemplatesEnum.GAME_HOME_SHORTCUTS_RESEARCH_CENTER,
-                SearchConfigConstants.MULTIPLE_RESULTS);
-    }
-
-    /**
-     * Research rows open through the blue Go control, not the left icon. Tapping
-     * the icon left the camera on the wrong building and never showed Research.
-     */
-    private boolean enterWarAcademyFromResearchRow(ImageSearchResultData researchRow) {
-        if (!tapResearchRowGo(researchRow)) {
+    private boolean openFireCrystalTechForRedeem() {
+        logDebug(routineLogWarAcademyLine("Entering Fire Crystal Tech to reach Redeem"));
+        WarAcademyRadial.Menu radial = readRadial();
+        if (!radial.visible() || radial.fireCrystal() == null) {
             logWarning(routineLogWarAcademyLine(
-                    "Go control missing on Research Center row; falling back to icon + building taps."));
-            tapInside(researchRow);
-            sleepTask(1000);
-            tapInside(BUILDING_TAP_CENTER_VALUE, BUILDING_TAP_CENTER_VALUE,
-                    BUILDING_TAP_COUNT_VALUE, BUILDING_TAP_DELAY_MS);
-            sleepTask(1000);
-        }
-
-        ImageSearchResultData researchButton = templateSearchHelper.locatePattern(
-                TemplatesEnum.BUILDING_BUTTON_RESEARCH,
-                SearchConfigConstants.SINGLE_WITH_RETRIES);
-        if (!researchButton.isFound()) {
-            logDebug(routineLogWarAcademyLine(
-                    "Research button missing after Go; retrying one building-center tap."));
-            tapInside(BUILDING_TAP_CENTER_VALUE, BUILDING_TAP_CENTER_VALUE, 1, BUILDING_TAP_DELAY_MS);
-            sleepTask(800);
-            researchButton = templateSearchHelper.locatePattern(
-                    TemplatesEnum.BUILDING_BUTTON_RESEARCH,
-                    SearchConfigConstants.SINGLE_WITH_RETRIES);
-        }
-        if (!researchButton.isFound()) {
+                    "War Academy radial was not readable; " + radial.evidence() + "."));
             return false;
         }
-
-        logDebug(routineLogWarAcademyLine("Entering Research section"));
-        tapInside(researchButton);
-        sleepTask(500);
-
+        tapNear(radial.fireCrystal());
+        sleepTask(1500);
         ImageSearchResultData warAcademyUI = templateSearchHelper.locatePattern(
                 TemplatesEnum.VALIDATION_WAR_ACADEMY_UI,
                 SearchConfigConstants.SINGLE_WITH_RETRIES);
         if (!warAcademyUI.isFound()) {
-            logWarning(routineLogWarAcademyLine("War Academy UI validation did not complete for this row."));
+            logWarning(routineLogWarAcademyLine("War Academy UI validation did not complete after Fire Crystal Tech."));
             return false;
         }
-
-        logInfo(routineLogWarAcademyLine("Successfully navigated to War Academy."));
         return true;
     }
 
-    private boolean tapResearchRowGo(ImageSearchResultData researchRow) {
-        AreaData goArea = SidebarNavigator.rowActionAreaFor(researchRow);
-        TemplateSearchHelper.SearchConfig goSearch = TemplateSearchHelper.SearchConfig.builder()
-                .withArea(goArea)
-                .withMaxAttempts(2)
-                .withThreshold(88)
-                .withDelay(200L)
-                .build();
+    private WarAcademyRadial.Menu readRadial() {
+        WarAcademyRadial.Menu menu = WarAcademyRadial.Menu.missing("radial was not read");
+        for (int attempt = 0; attempt < 3; attempt++) {
+            if (attempt > 0) {
+                sleepTask(500);
+            }
+            RawImageData frame = emuManager.captureScreen(EMULATOR_NUMBER);
+            menu = WarAcademyRadial.inspect(matcher(frame), ImageConverter.toBufferedImage(frame));
+            if (menu.visible()) {
+                return menu;
+            }
+        }
+        return menu;
+    }
 
-        ImageSearchResultData go = templateSearchHelper.locatePattern(
-                TemplatesEnum.SIDEBAR_GO_ACTION, goSearch);
-        if (!go.isFound()) {
-            go = templateSearchHelper.locatePattern(
-                    TemplatesEnum.SIDEBAR_GO_ACTION_NOTIFICATION, goSearch);
-        }
-        if (!go.isFound()) {
-            return false;
-        }
-        tapInside(go);
-        sleepTask(2000);
-        return true;
+    private FurnacePanelDetector.Matcher matcher(RawImageData frame) {
+        return (template, area, threshold) -> emuManager.locatePattern(
+                EMULATOR_NUMBER, frame, template, area.topLeft(), area.bottomRight(), threshold);
     }
 
 static LocalDateTime nextVisitAfterSuccessfulRedeem() {

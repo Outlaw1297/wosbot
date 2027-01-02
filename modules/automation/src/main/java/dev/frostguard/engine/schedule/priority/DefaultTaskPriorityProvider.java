@@ -5,6 +5,7 @@ import dev.frostguard.api.configs.TpDailyTaskEnum;
 import dev.frostguard.engine.schedule.BearTrapParticipationSchedule;
 import dev.frostguard.engine.schedule.CityShieldSchedule;
 import dev.frostguard.engine.schedule.DelayedTask;
+import dev.frostguard.engine.schedule.GatherSvsProtection;
 
 import java.util.Map;
 
@@ -39,6 +40,13 @@ public class DefaultTaskPriorityProvider implements TaskPriorityProvider {
 
         if (kind == TpDailyTaskEnum.BEAR_TRAP) {
             return BearTrapParticipationSchedule.taskPriority(task.getProfile());
+        }
+
+        if (kind == TpDailyTaskEnum.GATHER_RESOURCES) {
+            int holdPriority = GatherSvsProtection.taskPriority(task.getProfile());
+            if (holdPriority > 0) {
+                return holdPriority;
+            }
         }
 
         // Check the static lookup first

@@ -30,9 +30,25 @@ individual controls.
 Opponent rows have two supported layouts. The server-row layout shows a server
 number below the power value and moves both power and score upward; the compact
 layout omits that row. Arena detects the score-star position per opponent and
-uses layout-specific power geometry. The compact geometry remains based on live
-log evidence only. The server-row geometry has saved-frame OCR coverage using an
-anonymized 720x1280 real frame.
+uses layout-specific power geometry. First-run and later challenge lists share
+the same row origin at Y 376. A first-run shift to Y 380 clipped the server line
+on 30 December 2026 and is not used. The server crop is (145, Y+12) with width
+140 and height 30. A 4- or 5-digit profile server rejects a shorter or longer
+OCR read such as `#116`, `#574`, or `#45745`. White-threshold OCR still read a
+fully visible `# 4574` as `#574`, so the retry uses the raw crop
+(140, Y+8) with width 150 and height 36 and does not threshold the text to
+white. The compact geometry remains based on live log evidence only.
+The server-row geometry has saved-frame OCR coverage using an anonymized
+720x1280 real frame. The 30 December 2026 challenge-list fixture keeps opponent stars and
+servers after portrait, name, and account-power redaction:
+`modules/tasks/src/test/resources/arena/challenge-list-server-rows-20261230.png`.
+The 31 December 2026 fixture keeps the cross-server `# 4574` line after
+portrait, name, and account-power redaction:
+`modules/tasks/src/test/resources/arena/challenge-list-cross-server-20261231.png`.
+
+Alliance OCR may read `[` as `i`, `l`, `f`, or `I` and may lowercase part of a
+mixed-case tag. The parser recovers those tags when a closing `]` is still
+present, as in `iDCK]Zzze`, `lpnc]PoppySeeds`, and `lItc]Naic`.
 
 Daily challenges remaining is the line `Daily challenges: N` at (214, 940)-(438, 991)
 on a 720x1280 challenge list. A clipped digit from that line is not a remaining
@@ -69,3 +85,10 @@ from the list when its attempts end and still checks the city chest afterward.
 
 Power below one million is printed in full (`660,265`) instead of with a unit
 suffix, and both forms rank together.
+
+Arena runs from the configured activation time through 23:55 UTC. A finished
+visit with no remaining attempts schedules tomorrow's activation. Unused
+attempts, a failed navigation, a closed challenge list, or an unread attempt
+count retry in 30 minutes when that retry still falls before 23:55 UTC. After
+that cutoff the next run is tomorrow's activation. A leftover-attempt stop is
+not recorded as a completed daily visit.
